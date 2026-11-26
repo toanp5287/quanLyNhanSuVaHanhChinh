@@ -332,29 +332,26 @@ const ensureViewMounted = () => {
 
   const doc = new DOMParser().parseFromString(contractsHtml, "text/html");
   const view = doc.querySelector("main > div");
-  const formModal = doc.getElementById("modal-contract-form");
-  const terminateModal = doc.getElementById("modal-contract-terminate");
-  const detailModal = doc.getElementById("modal-contract-detail");
-  const signModal = doc.getElementById("modal-contract-sign");
-  const signingRevisionModal = doc.getElementById("modal-contract-signing-revision");
+  const modalIds = [
+    "modal-contract-form",
+    "modal-contract-terminate",
+    "modal-contract-detail",
+    "modal-contract-submit-approval",
+    "modal-contract-review",
+    "modal-contract-sign",
+    "modal-contract-signing-revision",
+  ];
+  const modals = modalIds
+    .map((id) => doc.getElementById(id))
+    .filter(Boolean);
 
   state.templateEditor.generation += 1;
   destroyTemplateEditor();
   main.innerHTML = "";
-  document.getElementById("modal-contract-form")?.remove();
-  document.getElementById("modal-contract-terminate")?.remove();
-  document.getElementById("modal-contract-detail")?.remove();
-  document.getElementById("modal-contract-sign")?.remove();
-  document.getElementById("modal-contract-signing-revision")?.remove();
+  modalIds.forEach((id) => document.getElementById(id)?.remove());
 
   if (view) main.appendChild(document.importNode(view, true));
-  if (formModal) document.body.appendChild(document.importNode(formModal, true));
-  if (terminateModal) {
-    document.body.appendChild(document.importNode(terminateModal, true));
-  }
-  if (detailModal) {
-    document.body.appendChild(document.importNode(detailModal, true));
-  }
+  modals.forEach((modal) => document.body.appendChild(document.importNode(modal, true)));
 
   const renewalMount = document.getElementById("contractRenewalMount");
   if (renewalMount) renewalMount.innerHTML = renderContractRenewalSection();

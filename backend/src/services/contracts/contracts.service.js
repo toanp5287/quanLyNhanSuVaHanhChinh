@@ -2406,7 +2406,7 @@ export const signContract = async (user, contractId, payload = {}) => {
            VALUES (?, 'CONTRACT', ?, 'SIGN_OFFICIAL', ?)`,
           [
             contractPk,
-            actorId,
+            signerId,
             `Giám đốc ký chính thức phiên bản v${Number(
               context.approvedSubmission.version_no || 0,
             )} (${officialFileName}); chữ ký: ${signatureFileName}`,
@@ -3118,10 +3118,11 @@ export const getContractEditorConfig = async (
     context.contract.employee_id;
   const tokenPayload = {
     user_id: user?.user_id || null,
-    employee_id: actorId,
+    employee_id: Number(user?.employee_id) || null,
     role_id: user?.role_id || "",
-    data_scope: "ALL",
-    permissions: user?.permissions || [],
+    data_scope: user?.data_scope || "SELF",
+    department_id: user?.department_id ?? null,
+    permissions: Array.isArray(user?.permissions) ? user.permissions : [],
   };
 
   const fileToken = buildDocToken({
@@ -3211,7 +3212,8 @@ export const getContractFileForToken = async (token) => {
     user_id: payload.user_id,
     employee_id: payload.employee_id,
     role_id: payload.role_id,
-    data_scope: "ALL",
+    data_scope: payload.data_scope || "SELF",
+    department_id: payload.department_id ?? null,
     permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
   };
   const requestedFileId = parsePositiveInt(payload.file_id);
@@ -3266,7 +3268,8 @@ export const saveOnlyOfficeCallbackFile = async (payload, body = {}) => {
     user_id: payload.user_id,
     employee_id: payload.employee_id,
     role_id: payload.role_id,
-    data_scope: "ALL",
+    data_scope: payload.data_scope || "SELF",
+    department_id: payload.department_id ?? null,
     permissions: Array.isArray(payload.permissions) ? payload.permissions : [],
     full_name: payload.user_name || "",
   };
