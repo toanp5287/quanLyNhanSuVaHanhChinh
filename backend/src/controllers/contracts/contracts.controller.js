@@ -93,7 +93,7 @@ export const listContracts = async (req, res) => {
       data_scope: user.data_scope,
       can_manage: canManage,
       can_approve: canApproveContracts(user),
-      can_sign: hasPermission(user?.permissions, "HR.CONTRACT_SIGN"),
+      can_sign: String(user?.role_id || "").toUpperCase() === "DIRECTOR",
       total: contracts.length,
       summary,
       suggested_contract_code: suggestedContractCode,
@@ -520,10 +520,10 @@ export const signContractHandler = async (req, res) => {
       });
     }
 
-    if (result.forbidden || result.missingSigner) {
+    if (result.forbidden || result.missingReviewer) {
       return res.status(403).json({
         success: false,
-        message: result.reason || "Bạn không có quyền ký hợp đồng",
+        message: "Chỉ Giám đốc được phê duyệt hoặc từ chối hợp đồng",
       });
     }
 
@@ -609,7 +609,7 @@ export const requestContractSigningRevisionHandler = async (req, res) => {
     if (result.forbidden || result.missingSigner) {
       return res.status(403).json({
         success: false,
-        message: result.reason || "Bạn không có quyền yêu cầu chỉnh sửa hợp đồng",
+        message: "Chỉ Giám đốc được yêu cầu chỉnh sửa hợp đồng",
       });
     }
 
@@ -1070,12 +1070,12 @@ export const getContractTemplateEditorConfigHandler = async (req, res) => {
   try {
     const result = await getContractTemplateEditorConfig(req.user, templateId);
 
-    if (result.forbidden) {
-      return res.status(403).json({
-        success: false,
-        message: "Bạn không có quyền chỉnh sửa mẫu hợp đồng",
-      });
-    }
+  if (result.forbidden) {
+    return res.status(403).json({
+      success: false,
+      message: "Chỉ Giám đốc được yêu cầu chỉnh sửa hợp đồng",
+    });
+  }
 
     if (result.notFound || result.missingFile) {
       return res.status(404).json({

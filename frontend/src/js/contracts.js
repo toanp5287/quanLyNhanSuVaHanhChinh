@@ -3212,8 +3212,9 @@ const loadContracts = async (user) => {
       hasPermission("HR.CONTRACT_MANAGE", user) &&
       hasPermission("HR.PROFILE_MANAGE", user);
     state.canApprove = Boolean(payload.can_approve);
-    state.canSign =
-      Boolean(payload.can_sign) && hasPermission("HR.CONTRACT_SIGN", user);
+  state.canSign =
+    Boolean(payload.can_sign) &&
+    String(user?.role_id || "").toUpperCase() === "DIRECTOR";
     state.currentUser = user;
 
     renderDepartmentOptions();
@@ -3996,7 +3997,7 @@ export const initContracts = (user = getCurrentUser(), status = "ALL") => {
     hasPermission("HR.CONTRACT_MANAGE", user) &&
     hasPermission("HR.PROFILE_MANAGE", user);
   state.canApprove = String(user?.role_id || "").toUpperCase() === "DIRECTOR";
-  state.canSign = hasPermission("HR.CONTRACT_SIGN", user);
+  state.canSign = state.canApprove;
   state.currentUser = user;
 
   const search = document.getElementById("contractSearch");
