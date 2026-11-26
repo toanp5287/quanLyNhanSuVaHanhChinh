@@ -11,6 +11,11 @@ import {
   createContractSigningRevisionNotifications,
   createContractSubmissionNotifications,
 } from "../notifications/notifications.service.js";
+import {
+  convertDocxToPdfWithOnlyOffice,
+  isPdfBuffer,
+  stampSignatureOnPdf,
+} from "./contract-pdf.service.js";
 import { buildEmployeeScope, hasPermission } from "../../utils/helper.js";
 
 const CONTRACT_STATUSES = [
@@ -2210,7 +2215,7 @@ export const signContract = async (user, contractId, payload = {}) => {
     "hop_dong";
   const extension = normalizeExtension(context.approvedSubmission.file_name);
   const stamp = Date.now();
-  const officialFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${stamp}.${extension}`;
+  const officialFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${stamp}.pdf`;
   const officialPath = path.join(directory, officialFileName);
   const signatureFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${stamp}_signature.${signature.ext}`;
   const signaturePath = path.join(directory, signatureFileName);
@@ -2230,11 +2235,57 @@ export const signContract = async (user, contractId, payload = {}) => {
   await fs.promises.mkdir(directoryPath, { recursive: true });
   await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
   await fs.promises.chmod(signaturePath, 0o600).catch(() => {});
+
   try {
-    await fs.promises.copyFile(sourcePath, officialPath, fs.constants.COPYFILE_EXCL);
+    const sourceIsPdf = isPdfBuffer(await fs.promises.readFile(sourcePath).catch(() => Buffer.alloc(0)));
+    let officialPdfBuffer = null;
+
+    if (sourceIsPdf) {
+      officialPdfBuffer = await stampSignatureOnPdf({
+        pdfBuffer: await fs.promises.readFile(sourcePath),
+        signatureBuffer: signature.buffer,
+        placement: payload.signaturePlacement,
+      });
+    } else if (extension === "docx") {
+      const fileToken = buildDocToken({
+        purpose: "contract_file",
+        contractId: contractPk,
+        file_id: Number(context.approvedSubmission.version_id),
+        user_id: user?.user_id || null,
+        employee_id: Number(user?.employee_id || signerId || 0) || null,
+        role_id: user?.role_id || "",
+        data_scope: "ALL",
+        permissions: Array.isArray(user?.permissions) ? user.permissions : [],
+      });
+      const sourceUrl = `${CONTRACT_PUBLIC_API_URL}/contracts/files/${fileToken}`;
+      const converted = await convertDocxToPdfWithOnlyOffice({
+        sourceUrl,
+        key: `contract-sign-${contractPk}-${context.approvedSubmission.version_id}-${stamp}`,
+      });
+      officialPdfBuffer = await stampSignatureOnPdf({
+        pdfBuffer: converted.buffer,
+        signatureBuffer: signature.buffer,
+        placement: payload.signaturePlacement,
+      });
+    } else {
+      throw Object.assign(new Error("UNSUPPORTED_OFFICIAL_PDF_SOURCE"), {
+        code: "UNSUPPORTED_OFFICIAL_PDF_SOURCE",
+      });
+    }
+
+    await fs.promises.writeFile(officialPath, officialPdfBuffer, { flag: "wx", mode: 0o600 });
     await fs.promises.chmod(officialPath, 0o600).catch(() => {});
   } catch (error) {
-    await fs.promises.unlink(signaturePath).catch(() => {});
+    await cleanupFiles([officialPath, signaturePath]);
+    if (error?.code === "PDF_SIGN_NOT_IMPLEMENTED") {
+      return { officialPdfRequired: true };
+    }
+    if (error?.code === "INVALID_PLACEMENT") {
+      return { invalidSignaturePlacement: true };
+    }
+    if (error?.code === "UNSUPPORTED_OFFICIAL_PDF_SOURCE") {
+      return { unsupportedOfficialSource: true };
+    }
     throw error;
   }
 
@@ -2245,6 +2296,7 @@ export const signContract = async (user, contractId, payload = {}) => {
   const signerRole = normalizeText(user?.role_id || "").toUpperCase() || "UNKNOWN";
   const signedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
   const transactionRef = normalizeText(payload.transactionRef).slice(0, 100) || null;
+  const generatedFiles = [officialPath, signaturePath];
   try {
     return await runInTransactionWithCleanup(
       async (connection) => {
@@ -2315,6 +2367,7 @@ export const signContract = async (user, contractId, payload = {}) => {
             Number(signature.buffer.length || 0),
           );
         }
+        const officialFileStat = await fs.promises.stat(officialPath);
         signatureInsertColumns.push(
           "official_file_path",
           "official_file_name",
@@ -2324,8 +2377,8 @@ export const signContract = async (user, contractId, payload = {}) => {
         signatureInsertValues.push(
           officialRelativePath,
           officialFileName,
-          context.approvedSubmission.mime_type || "application/octet-stream",
-          Number(context.approvedSubmission.file_size || 0),
+          "application/pdf",
+          Number(officialFileStat.size || 0),
         );
 
         const [signatureResult] = await connection.query(
@@ -2374,7 +2427,7 @@ export const signContract = async (user, contractId, payload = {}) => {
           versionId: Number(context.approvedSubmission.version_id),
           versionNo: Number(context.approvedSubmission.version_no || 0),
           signatureId,
-          signatureMethod: "INTERNAL_CONFIRMATION",
+          signatureMethod: "DRAWN_SIGNATURE",
           officialFileName,
           submitterId: Number(user?.employee_id || user?.user_id) || null,
         });
@@ -2386,7 +2439,7 @@ export const signContract = async (user, contractId, payload = {}) => {
           signer_id: signerId,
           signer_name: signerName,
           signer_role: signerRole,
-          signature_method: "INTERNAL_CONFIRMATION",
+          signature_method: "DRAWN_SIGNATURE",
           submission_id: Number(context.approvedSubmission.id),
           version_id: Number(context.approvedSubmission.version_id),
           version_no: Number(context.approvedSubmission.version_no || 0),
@@ -2400,10 +2453,10 @@ export const signContract = async (user, contractId, payload = {}) => {
           },
         };
       },
-      (result) => (result?.success ? [] : [officialPath]),
+      (result) => (result?.success ? [] : generatedFiles),
     );
   } catch (error) {
-    await cleanupFiles([officialPath]);
+    await cleanupFiles(generatedFiles);
     throw error;
   }
 };

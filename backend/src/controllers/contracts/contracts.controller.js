@@ -565,6 +565,27 @@ export const signContractHandler = async (req, res) => {
       });
     }
 
+    if (result.invalidSignaturePlacement) {
+      return res.status(422).json({
+        success: false,
+        message: "Vị trí chữ ký trên PDF không hợp lệ",
+      });
+    }
+
+    if (result.officialPdfRequired) {
+      return res.status(501).json({
+        success: false,
+        message: "Chưa thể tạo PDF chính thức đã chèn chữ ký. Cần hoàn thiện bước chèn chữ ký PDF trước khi chuyển SIGNED.",
+      });
+    }
+
+    if (result.unsupportedOfficialSource) {
+      return res.status(422).json({
+        success: false,
+        message: "Không thể tạo PDF chính thức từ định dạng file hiện tại",
+      });
+    }
+
     return res.status(200).json({
       success: true,
       message:
