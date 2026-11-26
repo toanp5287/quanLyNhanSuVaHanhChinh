@@ -2363,11 +2363,10 @@ const renderContractDetail = () => {
     "contractDetailRequestSigningRevision",
   );
 
-  for (const button of [signButton, revisionButton]) {
-    if (!button) continue;
-    button.hidden = !canSign;
-    button.classList.toggle("hidden", !canSign);
-    button.classList.toggle("flex", canSign);
+  if (signButton) {
+    signButton.hidden = !canSign;
+    signButton.classList.toggle("hidden", !canSign);
+    signButton.classList.toggle("flex", canSign);
   }
   if (revisionButton) {
     revisionButton.hidden = !canRequestSigningRevision;
@@ -2976,6 +2975,88 @@ const renderContractSignErrors = (errors = []) => {
     </ul>`;
 };
 
+const contractSignaturePad = {
+  canvas: null,
+  ctx: null,
+  drawing: false,
+  hasInk: false,
+  pointerId: null,
+  resizeHandler: null,
+};
+
+const initContractSignaturePad = () => {
+  const canvas = document.getElementById("contractSignatureCanvas");
+  if (!canvas || contractSignaturePad.canvas === canvas) return;
+  contractSignaturePad.canvas = canvas;
+  contractSignaturePad.ctx = canvas.getContext("2d");
+  const getPoint = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!contractSignaturePad.ctx) return;
+    contractSignaturePad.drawing = true;
+    contractSignaturePad.pointerId = event.pointerId;
+    canvas.setPointerCapture?.(event.pointerId);
+    const p = getPoint(event);
+    contractSignaturePad.ctx.beginPath();
+    contractSignaturePad.ctx.moveTo(p.x, p.y);
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!contractSignaturePad.drawing || event.pointerId !== contractSignaturePad.pointerId) return;
+    const p = getPoint(event);
+    contractSignaturePad.ctx.lineTo(p.x, p.y);
+    contractSignaturePad.ctx.stroke();
+    contractSignaturePad.hasInk = true;
+  });
+  const stop = (event) => {
+    if (event?.pointerId != null && event.pointerId !== contractSignaturePad.pointerId) return;
+    contractSignaturePad.drawing = false;
+    contractSignaturePad.pointerId = null;
+  };
+  canvas.addEventListener("pointerup", stop);
+  canvas.addEventListener("pointercancel", stop);
+  canvas.addEventListener("pointerleave", stop);
+  contractSignaturePad.resizeHandler = () => {
+    if (contractSignaturePad.hasInk) return;
+    resizeContractSignaturePad();
+  };
+  window.addEventListener("resize", contractSignaturePad.resizeHandler);
+};
+
+const resizeContractSignaturePad = () => {
+  const canvas = contractSignaturePad.canvas || document.getElementById("contractSignatureCanvas");
+  const ctx = canvas?.getContext("2d");
+  if (!canvas || !ctx) return;
+  const rect = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  const width = Math.max(300, Math.floor(rect.width * ratio));
+  const height = Math.max(160, Math.floor(rect.height * ratio));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#111827";
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  contractSignaturePad.ctx = ctx;
+  contractSignaturePad.hasInk = false;
+};
+
+const clearContractSignaturePad = () => {
+  contractSignaturePad.hasInk = false;
+  resizeContractSignaturePad();
+};
+
+const getContractSignatureData = () => {
+  const canvas = contractSignaturePad.canvas || document.getElementById("contractSignatureCanvas");
+  if (!canvas || !contractSignaturePad.hasInk) return "";
+  return canvas.toDataURL("image/png");
+};
+
 const openContractSignModal = () => {
   const contract = state.detailContract;
   const signing = state.detailSigning;
@@ -2998,6 +3079,8 @@ const openContractSignModal = () => {
   if (transactionRef) transactionRef.value = "";
   renderContractSignErrors([]);
   openModal("modal-contract-sign");
+  initContractSignaturePad();
+  requestAnimationFrame(clearContractSignaturePad);
 };
 
 const closeContractSignModal = () => {
@@ -3008,8 +3091,12 @@ const confirmContractSign = async () => {
   if (!state.detailContract || !state.detailSigning?.can_sign) return;
 
   const confirmInput = document.getElementById("contractConfirmSignCheck");
-  if (!confirmInput?.checked) {
-    renderContractSignErrors(["Vui lòng xác nhận trước khi ký hợp đồng"]);
+  const signatureData = getContractSignatureData();
+  const errors = [];
+  if (!signatureData) errors.push("Vui lòng ký vào khung chữ ký trước khi xác nhận");
+  if (!confirmInput?.checked) errors.push("Vui lòng xác nhận trước khi ký hợp đồng");
+  if (errors.length) {
+    renderContractSignErrors(errors);
     return;
   }
 
@@ -3020,6 +3107,7 @@ const confirmContractSign = async () => {
   try {
     const response = await api.post(`/contracts/${state.detailContract.id}/sign`, {
       confirm: true,
+      signatureData,
       transactionRef:
         document.getElementById("contractSignTransactionRef")?.value.trim() || "",
     });
@@ -3911,6 +3999,9 @@ const bindEvents = (user) => {
   document
     .getElementById("btnCancelContractSign")
     ?.addEventListener("click", closeContractSignModal);
+  document
+    .getElementById("btnClearContractSignature")
+    ?.addEventListener("click", clearContractSignaturePad);
   document
     .getElementById("btnConfirmContractSign")
     ?.addEventListener("click", confirmContractSign);
