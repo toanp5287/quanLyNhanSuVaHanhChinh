@@ -1528,7 +1528,20 @@
           <div class="rounded-lg border border-sky-300 bg-sky-50 p-space-md font-body-sm text-body-sm text-sky-900">
             Hệ thống sẽ sao chép đúng file đã được Giám đốc phê duyệt thành bản chính thức, lưu thông tin người ký và cập nhật trạng thái hợp đồng. Đây là xác nhận nội bộ, không tạo chữ ký điện tử.
           </div>
-          <div id="contractSignErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-md"></div>
+                    <div id="contractSignErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-md"></div>
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center justify-between gap-space-sm">
+              <span class="font-label-md text-label-md font-semibold text-on-surface">Chữ ký Giám đốc <span class="text-error">*</span></span>
+              <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" id="btnClearContractSignature" type="button">
+                <span class="material-symbols-outlined text-[16px]">ink_eraser</span>
+                Xóa chữ ký
+              </button>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2">
+              <canvas id="contractSignatureCanvas" class="block w-full h-40 rounded bg-white touch-none cursor-crosshair" style="touch-action:none;"></canvas>
+            </div>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">Ký bằng chuột, bút cảm ứng hoặc màn hình cảm ứng.</p>
+          </div>
           <label class="flex items-start gap-2 cursor-pointer">
             <input class="mt-0.5 w-4 h-4 accent-primary" id="contractConfirmSignCheck" type="checkbox" />
             <span class="font-body-sm text-body-sm text-on-surface">Tôi xác nhận đã kiểm tra nội dung hợp đồng và ký chính thức với tư cách người có thẩm quyền.</span>

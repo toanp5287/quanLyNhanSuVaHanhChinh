@@ -802,7 +802,7 @@ export const saveContractTemplate = async (user, payload = {}, file = null) => {
       template: await getTemplateSummaryById(insertResult.insertId),
     };
   } catch (error) {
-    await fs.promises.unlink(file.path).catch(() => {});
+    await cleanupFiles([officialPath, signaturePath]);
     throw error;
   }
 };
@@ -1089,6 +1089,28 @@ const CONTRACT_FILE_EXTENSIONS = ["docx", "pdf"];
 const CONTRACT_FILE_ROOT = path.resolve(process.cwd(), "uploads", "contracts");
 const CONTRACT_OFFICIAL_ROOT = path.resolve(process.cwd(), "uploads", "officials");
 const CONTRACT_SIGN_PERMISSION = "HR.CONTRACT_SIGN";
+const contractSignatureColumnSetCache = new Map();
+
+const getContractSignatureColumnSet = async (executor = db) => {
+  const key = executor === db ? "db" : "trx";
+  if (contractSignatureColumnSetCache.has(key)) {
+    return contractSignatureColumnSetCache.get(key);
+  }
+  try {
+    const [rows] = await executor.query(
+      `SELECT COLUMN_NAME
+       FROM INFORMATION_SCHEMA.COLUMNS
+       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'contract_signatures'`,
+    );
+    const set = new Set(rows.map((row) => String(row.COLUMN_NAME || "")));
+    contractSignatureColumnSetCache.set(key, set);
+    return set;
+  } catch {
+    const fallback = new Set();
+    contractSignatureColumnSetCache.set(key, fallback);
+    return fallback;
+  }
+};
 
 const normalizeBaseUrl = (value) =>
   String(value || "")
@@ -2112,10 +2134,47 @@ export const getMyOfficialContractEditorConfig = async (user, contractId) => {
   };
 };
 
+const SIGNATURE_PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+const parseSignatureData = (value) => {
+  const raw = normalizeText(value);
+  if (!raw) return { missing: true };
+  const match = raw.match(/^data:image\/png;base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return { invalid: true };
+
+  let buffer;
+  try {
+    buffer = Buffer.from(match[1], "base64");
+  } catch {
+    return { invalid: true };
+  }
+  if (!buffer.length || buffer.length > 2 * 1024 * 1024) return { invalid: true };
+  if (buffer.length < 24 || !buffer.subarray(0, 8).equals(SIGNATURE_PNG_MAGIC)) {
+    return { invalid: true };
+  }
+
+  const width = buffer.readUInt32BE(16);
+  const height = buffer.readUInt32BE(20);
+  if (!width || !height || width > 4000 || height > 2000) {
+    return { invalid: true };
+  }
+
+  return {
+    buffer,
+    ext: "png",
+    mimeType: "image/png",
+    width,
+    height,
+  };
+};
+
 export const signContract = async (user, contractId, payload = {}) => {
   const confirmed =
     payload.confirm === true || String(payload.confirm || "").toLowerCase() === "true";
   if (!confirmed) return { confirmationRequired: true };
+  const signature = parseSignatureData(payload.signatureData);
+  if (signature.missing) return { signatureRequired: true };
+  if (signature.invalid) return { invalidSignature: true };
 
   const contractPk = Number(contractId);
   const context = await getContractAccessContext(user, contractPk);
@@ -2146,18 +2205,38 @@ export const signContract = async (user, contractId, payload = {}) => {
 
   const year = String(new Date().getFullYear());
   const directory = path.resolve(process.cwd(), "uploads", "officials", year);
-  await fs.promises.mkdir(directory, { recursive: true });
   const safeCode =
     normalizeText(context.contract.contract_code).replace(/[^a-zA-Z0-9_-]/g, "_") ||
     "hop_dong";
   const extension = normalizeExtension(context.approvedSubmission.file_name);
-  const officialFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${Date.now()}.${extension}`;
+  const stamp = Date.now();
+  const officialFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${stamp}.${extension}`;
   const officialPath = path.join(directory, officialFileName);
-  await fs.promises.copyFile(sourcePath, officialPath);
+  const signatureFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${stamp}_signature.${signature.ext}`;
+  const signaturePath = path.join(directory, signatureFileName);
   const officialRelativePath = path
     .relative(process.cwd(), officialPath)
     .split(path.sep)
     .join("/");
+  const signatureRelativePath = path
+    .relative(process.cwd(), signaturePath)
+    .split(path.sep)
+    .join("/");
+  const directoryPath = path.resolve(directory);
+  const officialsRoot = path.resolve(CONTRACT_OFFICIAL_ROOT);
+  if (directoryPath !== officialsRoot && !directoryPath.startsWith(`${officialsRoot}${path.sep}`)) {
+    return { invalidFile: true };
+  }
+  await fs.promises.mkdir(directoryPath, { recursive: true });
+  await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
+  await fs.promises.chmod(signaturePath, 0o600).catch(() => {});
+  try {
+    await fs.promises.copyFile(sourcePath, officialPath, fs.constants.COPYFILE_EXCL);
+    await fs.promises.chmod(officialPath, 0o600).catch(() => {});
+  } catch (error) {
+    await fs.promises.unlink(signaturePath).catch(() => {});
+    throw error;
+  }
 
   const signerName =
     normalizeText(user?.full_name || user?.username) ||
@@ -2191,29 +2270,69 @@ export const signContract = async (user, contractId, payload = {}) => {
           return { alreadySigned: true };
         }
 
+        const signatureColumns = await getContractSignatureColumnSet(connection);
+        const signatureInsertColumns = [
+          "contract_id",
+          "contract_code",
+          "employee_id",
+          "submission_id",
+          "file_id",
+          "version_no",
+          "signer_id",
+          "signer_role",
+          "signer_name",
+          "signed_at",
+          "result",
+          "signature_method",
+          "transaction_ref",
+        ];
+        const signatureInsertValues = [
+          contractPk,
+          context.contract.contract_code,
+          Number(context.contract.employee_id),
+          Number(context.approvedSubmission.id),
+          Number(context.approvedSubmission.version_id),
+          Number(context.approvedSubmission.version_no || 0),
+          signerId,
+          signerRole,
+          signerName,
+          signedAt,
+          "SUCCESS",
+          "DRAWN_SIGNATURE",
+          transactionRef,
+        ];
+        if (signatureColumns.has("signature_file_path")) {
+          signatureInsertColumns.push(
+            "signature_file_path",
+            "signature_file_name",
+            "signature_mime_type",
+            "signature_file_size",
+          );
+          signatureInsertValues.push(
+            signatureRelativePath,
+            signatureFileName,
+            signature.mimeType,
+            Number(signature.buffer.length || 0),
+          );
+        }
+        signatureInsertColumns.push(
+          "official_file_path",
+          "official_file_name",
+          "mime_type",
+          "file_size",
+        );
+        signatureInsertValues.push(
+          officialRelativePath,
+          officialFileName,
+          context.approvedSubmission.mime_type || "application/octet-stream",
+          Number(context.approvedSubmission.file_size || 0),
+        );
+
         const [signatureResult] = await connection.query(
           `INSERT INTO contract_signatures
-            (contract_id, contract_code, employee_id, submission_id, file_id, version_no,
-             signer_id, signer_role, signer_name, signed_at, result, signature_method,
-             transaction_ref, official_file_path, official_file_name, mime_type, file_size)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SUCCESS', 'INTERNAL_CONFIRMATION', ?, ?, ?, ?, ?)`,
-          [
-            contractPk,
-            context.contract.contract_code,
-            Number(context.contract.employee_id),
-            Number(context.approvedSubmission.id),
-            Number(context.approvedSubmission.version_id),
-            Number(context.approvedSubmission.version_no || 0),
-            signerId,
-            signerRole,
-            signerName,
-            signedAt,
-            transactionRef,
-            officialRelativePath,
-            officialFileName,
-            context.approvedSubmission.mime_type || "application/octet-stream",
-            Number(context.approvedSubmission.file_size || 0),
-          ],
+            (${signatureInsertColumns.join(", ")})
+           VALUES (${signatureInsertColumns.map(() => "?").join(", ")})`,
+          signatureInsertValues,
         );
         const signatureId = Number(signatureResult.insertId);
 
@@ -2234,8 +2353,10 @@ export const signContract = async (user, contractId, payload = {}) => {
            VALUES (?, 'CONTRACT', ?, 'SIGN_OFFICIAL', ?)`,
           [
             contractPk,
-            signerId,
-            `KA� chA-nh th��cc phiA�n b���n v${Number(context.approvedSubmission.version_no || 0)} b��Yi ${signerName}. XA�c nh��-n n��Ti b��T, khA'ng ph���i ch��_ kA� s��.`.slice(0,1000),
+            actorId,
+            `Giám đốc ký chính thức phiên bản v${Number(
+              context.approvedSubmission.version_no || 0,
+            )} (${officialFileName}); chữ ký: ${signatureFileName}`,
           ],
         );
 

@@ -556,6 +556,15 @@ export const signContractHandler = async (req, res) => {
       });
     }
 
+    if (result.signatureRequired || result.invalidSignature) {
+      return res.status(422).json({
+        success: false,
+        message: result.signatureRequired
+          ? "Vui lòng ký vào khung chữ ký trước khi xác nhận"
+          : "Chữ ký không hợp lệ. Vui lòng ký lại.",
+      });
+    }
+
     return res.status(200).json({
       success: true,
       message:
