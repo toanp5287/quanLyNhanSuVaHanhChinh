@@ -847,17 +847,6 @@ export const createDraftContract = async (user, payload, file = null) => {
     }
   }
 
-  const editorHtmlContent = `${template?.default_html_content || ""}${buildEmployeeSummaryHtml(payload)}`;
-  const draftDocxPath = generatedFile?.draftDocxPath
-    ? generatedFile.draftDocxPath
-    : file
-      ? path.posix.join(
-          "uploads",
-          "drafts",
-          String(new Date().getFullYear()),
-          path.basename(file.filename),
-        )
-      : null;
   const createdBy = Number(user?.employee_id || user?.user_id || 0) || null;
 
   if (!createdBy) {
@@ -867,62 +856,104 @@ export const createDraftContract = async (user, payload, file = null) => {
     return { missingCreator: true };
   }
 
-  const connection = await db.getConnection();
+  const sourceFile = generatedFile
+    ? {
+        absolutePath: generatedFile.absolutePath,
+        originalName: `${payload.contract_code || "contract"}.docx`,
+        mimeType:
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        size: generatedFile.size || (await fs.promises.stat(generatedFile.absolutePath)).size,
+      }
+    : file
+      ? {
+          absolutePath: file.path,
+          originalName: file.originalname || path.basename(file.path),
+          mimeType:
+            file.mimetype ||
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          size: file.size || (await fs.promises.stat(file.path)).size,
+        }
+      : null;
+
+  if (!sourceFile?.absolutePath) return { invalidFile: true };
+
+  const year = String(new Date().getFullYear());
+  const contractDirectory = path.resolve(process.cwd(), "uploads", "contracts", year);
+  await fs.promises.mkdir(contractDirectory, { recursive: true });
+  const storedName = `${crypto.randomUUID()}.docx`;
+  const contractAbsolutePath = path.join(contractDirectory, storedName);
+  const contractRelativePath = path.posix.join(
+    "uploads",
+    "contracts",
+    year,
+    storedName,
+  );
+
+  await fs.promises.copyFile(sourceFile.absolutePath, contractAbsolutePath);
 
   try {
-    await connection.beginTransaction();
+    const result = await runInTransactionWithCleanup(
+      async (connection) => {
+        const [insertResult] = await connection.query(
+          `INSERT INTO contracts
+            (contract_code, employee_id, contract_type, start_date, end_date,
+             signed_salary, insurance_salary, status, note, approval_status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, 'DRAFT')`,
+          [
+            payload.contract_code,
+            payload.employee_id,
+            payload.contract_type,
+            payload.start_date,
+            payload.end_date,
+            payload.base_salary,
+            payload.allowance,
+            payload.note || null,
+          ],
+        );
 
-    const [insertResult] = await connection.query(
-      `INSERT INTO employment_contracts
-        (contract_code, employee_id, creation_method, template_id, contract_type,
-         start_date, end_date, base_salary, allowance, editor_html_content,
-         draft_docx_path, status, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?)`,
-      [
-        payload.contract_code,
-        payload.employee_id,
-        payload.creation_method,
-        payload.template_id,
-        payload.contract_type,
-        payload.start_date,
-        payload.end_date,
-        payload.base_salary,
-        payload.allowance,
-        editorHtmlContent,
-        draftDocxPath,
-        createdBy,
-      ],
+        const contractId = Number(insertResult.insertId);
+
+        await connection.query(
+          `INSERT INTO contract_files
+            (contract_id, version_no, file_name, stored_name, file_path, file_ext,
+             mime_type, file_size, uploaded_by)
+           VALUES (?, 1, ?, ?, ?, 'docx', ?, ?, ?)`,
+          [
+            contractId,
+            sourceFile.originalName,
+            storedName,
+            contractRelativePath,
+            sourceFile.mimeType,
+            sourceFile.size,
+            createdBy,
+          ],
+        );
+
+        const actorId = Number(user?.employee_id || 0) || Number(createdBy) || null;
+        await connection.query(
+          `INSERT INTO contract_approval_logs
+            (contract_id, contract_source, actor_id, action, note)
+           VALUES (?, 'CONTRACT', ?, 'CREATE', ?)`,
+          [
+            contractId,
+            actorId,
+            payload.creation_method === "FROM_TEMPLATE"
+              ? "Tạo bản nháp từ mẫu Word"
+              : "Tạo bản nháp từ file DOCX upload",
+          ],
+        );
+
+        return { success: true, contract_id: contractId };
+      },
+      () => [contractAbsolutePath],
     );
 
-    await connection.query(
-      `INSERT INTO contract_approval_logs (contract_id, actor_id, action, note)
-       VALUES (?, ?, 'CREATE', ?)`,
-      [
-        insertResult.insertId,
-        createdBy,
-        payload.creation_method === "FROM_TEMPLATE"
-          ? "Tạo từ mẫu Word"
-          : "Upload file DOCX",
-      ],
-    );
-
-    await connection.commit();
-
-    return { success: true, contract_id: insertResult.insertId };
+    return result;
   } catch (error) {
-    await connection.rollback();
-
     if (error.code === "ER_DUP_ENTRY") return { duplicateCode: true };
-    if (file?.path) {
-      await fs.promises.unlink(file.path).catch(() => {});
-    }
-    if (generatedFile?.absolutePath) {
-      await fs.promises.unlink(generatedFile.absolutePath).catch(() => {});
-    }
-
     throw error;
   } finally {
-    connection.release();
+    await cleanupFiles([file?.path, generatedFile?.absolutePath]);
   }
 };
 
@@ -1104,6 +1135,83 @@ const isAllowedOnlyOfficeUrl = (value) => {
 const normalizeExtension = (value) =>
   path.extname(String(value || "")).slice(1).toLowerCase();
 
+const cleanupFiles = async (paths = []) => {
+  const uniquePaths = [...new Set(paths.filter(Boolean).map((item) => String(item)))];
+  await Promise.allSettled(uniquePaths.map((filePath) => fs.promises.unlink(filePath)));
+};
+
+const runInTransactionWithCleanup = async (work, getCleanupPaths) => {
+  const connection = await db.getConnection();
+  let result;
+  try {
+    await connection.beginTransaction();
+    result = await work(connection);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    const cleanupPaths =
+      typeof getCleanupPaths === "function" ? await getCleanupPaths(result, error) : [];
+    await cleanupFiles(cleanupPaths);
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
+const CONTRACT_STATUS_SYNC = {
+  DRAFT: { approvalStatus: "DRAFT", legacyStatus: "DRAFT" },
+  PENDING_APPROVAL: {
+    approvalStatus: "PENDING_APPROVAL",
+    legacyStatus: "PENDING_APPROVAL",
+  },
+  APPROVED: {
+    approvalStatus: "APPROVED",
+    legacyStatus: "APPROVED_WAITING_SIGN",
+  },
+  REJECTED: { approvalStatus: "REJECTED", legacyStatus: "REJECTED" },
+  SIGNED: { approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
+  ACTIVE: { approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
+};
+
+const syncContractStatus = async (
+  executor,
+  { contractId = null, contractCode = null, status, extraContract = {}, extraLegacy = {} },
+) => {
+  const mapped = CONTRACT_STATUS_SYNC[String(status || "").toUpperCase()];
+  if (!mapped) return { updated: false };
+
+  const contractAssignments = ["approval_status = ?"];
+  const contractParams = [mapped.approvalStatus];
+  for (const [column, value] of Object.entries(extraContract)) {
+    contractAssignments.push(`${column} = ?`);
+    contractParams.push(value);
+  }
+  if (contractId) {
+    contractParams.push(contractId);
+    await executor.query(
+      `UPDATE contracts SET ${contractAssignments.join(", ")} WHERE id = ?`,
+      contractParams,
+    );
+  }
+
+  if (contractCode) {
+    const legacyAssignments = ["status = ?"];
+    const legacyParams = [mapped.legacyStatus];
+    for (const [column, value] of Object.entries(extraLegacy)) {
+      legacyAssignments.push(`${column} = ?`);
+      legacyParams.push(value);
+    }
+    legacyParams.push(contractCode);
+    await executor.query(
+      `UPDATE employment_contracts SET ${legacyAssignments.join(", ")} WHERE contract_code = ?`,
+      legacyParams,
+    );
+  }
+
+  return { updated: true, ...mapped };
+};
+
 const resolveContractFilePath = (storedPath) => {
   if (!storedPath) return null;
 
@@ -1140,8 +1248,7 @@ const buildContractAccess = (user) => {
     hasPermission(user?.permissions, "HR.CONTRACT_MANAGE") &&
     hasPermission(user?.permissions, "HR.PROFILE_MANAGE");
   const isDirector = role === "DIRECTOR";
-  const isSigner =
-    hasPermission(user?.permissions, CONTRACT_SIGN_PERMISSION) && !isHr;
+  const isSigner = isDirector;
   const isEmployee =
     role === "EMPLOYEE" ||
     (!isHr && !isDirector && !isSigner && user?.data_scope === "SELF");
@@ -1164,10 +1271,13 @@ const deriveApprovalState = (history = [], legacyStatus = "", contract = {}) => 
   if (latest?.action === "SIGN_OFFICIAL") {
     return { state: "SIGNED", reason: "", revisionRequest: "" };
   }
+  const latestRejection = history.find((entry) =>
+    ["DIRECTOR_REJECT", "SIGN_REVISION_REQUEST"].includes(entry.action),
+  );
   if (["DIRECTOR_REJECT", "SIGN_REVISION_REQUEST"].includes(latest?.action)) {
     return {
       state: "REJECTED",
-      reason: normalizeText(contract.rejection_reason) || latest.note || "",
+      reason: normalizeText(contract.rejection_reason) || latestRejection?.note || "",
       revisionRequest: normalizeText(contract.revision_request),
       rejectedBy: contract.rejected_by || latest.actor_id || null,
       rejectedByName: normalizeText(contract.rejected_by_name) || latest.actor_name || "",
@@ -1589,7 +1699,7 @@ export const getContractAccessContext = async (user, contractId) => {
   const canApprove =
     access.isDirector && approval.state === "PENDING_APPROVAL";
   const canSign =
-    access.isSigner && approval.state === "APPROVED" && !latestSignature;
+    access.isDirector && approval.state === "APPROVED" && !latestSignature;
   const canDownloadOfficial = canView && Boolean(latestSignature);
 
   return {
@@ -1620,10 +1730,17 @@ export const getContractDetail = async (user, contractId) => {
   if (context.notFound) return { notFound: true };
   if (!context.permissions.canView) return { forbidden: true };
 
-  const fileRow = await getContractFileRow(contractId);
   const versions = await getContractFileVersions(contractId);
   const submissions = await getContractSubmissions(contractId);
   const latestSubmission = submissions[0] || null;
+  const isPendingDirectorReview = context.approval?.state === "PENDING_APPROVAL";
+  const pendingVersionId = isPendingDirectorReview
+    ? parsePositiveInt(latestSubmission?.version_id)
+    : null;
+  const fileRow = pendingVersionId
+    ? (await getContractFileVersionRow(contractId, pendingVersionId)) ||
+      (await getContractFileRow(contractId))
+    : await getContractFileRow(contractId);
 
   return {
     contract: context.contract,
@@ -1637,9 +1754,13 @@ export const getContractDetail = async (user, contractId) => {
       submitted_by_name: latestSubmission?.submitted_by_name || null,
       approval_round: latestSubmission?.approval_round || null,
       version_id: latestSubmission?.version_id || null,
+      version_no: latestSubmission?.version_no || Number(fileRow?.version_no || 0) || null,
       note: latestSubmission?.note || "",
       approved_at: context.contract.approved_at || null,
       approver_name: context.contract.approver_name || "",
+      reviewing_submitted_version: Boolean(
+        pendingVersionId && Number(fileRow?.id) === Number(pendingVersionId),
+      ),
     },
     permissions: context.permissions,
     signing: {
@@ -1672,7 +1793,16 @@ export const getContractFile = async (user, contractId) => {
   if (context.notFound) return { notFound: true };
   if (!context.permissions.canView) return { forbidden: true };
 
-  const fileRow = await getContractFileRow(contractId);
+  const submissions = await getContractSubmissions(contractId);
+  const latestSubmission = submissions[0] || null;
+  const pendingVersionId =
+    context.approval?.state === "PENDING_APPROVAL"
+      ? parsePositiveInt(latestSubmission?.version_id)
+      : null;
+  const fileRow = pendingVersionId
+    ? (await getContractFileVersionRow(contractId, pendingVersionId)) ||
+      (await getContractFileRow(contractId))
+    : await getContractFileRow(contractId);
   if (!fileRow) return { missingFile: true };
 
   const absolutePath = resolveContractFilePath(fileRow.file_path);
@@ -1990,10 +2120,10 @@ export const signContract = async (user, contractId, payload = {}) => {
   const contractPk = Number(contractId);
   const context = await getContractAccessContext(user, contractPk);
   if (context.notFound) return { notFound: true };
-  if (!context.permissions.canView || !context.access.isSigner) {
+  if (!context.access.isDirector) {
     return {
       forbidden: true,
-      reason: "Bạn không có quyền ký hợp đồng",
+      reason: "Chỉ Giám đốc được ký hợp đồng",
     };
   }
   if (context.approval?.state !== "APPROVED") {
@@ -2036,129 +2166,124 @@ export const signContract = async (user, contractId, payload = {}) => {
   const signerRole = normalizeText(user?.role_id || "").toUpperCase() || "UNKNOWN";
   const signedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
   const transactionRef = normalizeText(payload.transactionRef).slice(0, 100) || null;
-  const connection = await db.getConnection();
-
   try {
-    await connection.beginTransaction();
-    const [contractRows] = await connection.query(
-      "SELECT approval_status FROM contracts WHERE id = ? FOR UPDATE",
-      [contractPk],
-    );
-    if (contractRows[0]?.approval_status !== "APPROVED") {
-      await connection.rollback();
-      return { invalidState: true, state: contractRows[0]?.approval_status || "DRAFT" };
-    }
+    return await runInTransactionWithCleanup(
+      async (connection) => {
+        const [contractRows] = await connection.query(
+          "SELECT approval_status FROM contracts WHERE id = ? FOR UPDATE",
+          [contractPk],
+        );
+        if (contractRows[0]?.approval_status !== "APPROVED") {
+          return { invalidState: true, state: contractRows[0]?.approval_status || "DRAFT" };
+        }
 
-    const [signatureRows] = await connection.query(
-      `SELECT id FROM contract_signatures
-       WHERE submission_id = ? OR (contract_id = ? AND version_no = ?)
-       LIMIT 1 FOR UPDATE`,
-      [
-        context.approvedSubmission.id,
-        contractPk,
-        Number(context.approvedSubmission.version_no || 0),
-      ],
-    );
-    if (signatureRows.length) {
-      await connection.rollback();
-      return { alreadySigned: true };
-    }
+        const [signatureRows] = await connection.query(
+          `SELECT id FROM contract_signatures
+           WHERE submission_id = ? OR (contract_id = ? AND version_no = ?)
+           LIMIT 1 FOR UPDATE`,
+          [
+            context.approvedSubmission.id,
+            contractPk,
+            Number(context.approvedSubmission.version_no || 0),
+          ],
+        );
+        if (signatureRows.length) {
+          return { alreadySigned: true };
+        }
 
-    const [signatureResult] = await connection.query(
-      `INSERT INTO contract_signatures
-        (contract_id, contract_code, employee_id, submission_id, file_id, version_no,
-         signer_id, signer_role, signer_name, signed_at, result, signature_method,
-         transaction_ref, official_file_path, official_file_name, mime_type, file_size)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SUCCESS', 'INTERNAL_CONFIRMATION', ?, ?, ?, ?, ?)`,
-      [
-        contractPk,
-        context.contract.contract_code,
-        Number(context.contract.employee_id),
-        Number(context.approvedSubmission.id),
-        Number(context.approvedSubmission.version_id),
-        Number(context.approvedSubmission.version_no || 0),
-        signerId,
-        signerRole,
-        signerName,
-        signedAt,
-        transactionRef,
-        officialRelativePath,
-        officialFileName,
-        context.approvedSubmission.mime_type || "application/octet-stream",
-        Number(context.approvedSubmission.file_size || 0),
-      ],
-    );
-    const signatureId = Number(signatureResult.insertId);
+        const [signatureResult] = await connection.query(
+          `INSERT INTO contract_signatures
+            (contract_id, contract_code, employee_id, submission_id, file_id, version_no,
+             signer_id, signer_role, signer_name, signed_at, result, signature_method,
+             transaction_ref, official_file_path, official_file_name, mime_type, file_size)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'SUCCESS', 'INTERNAL_CONFIRMATION', ?, ?, ?, ?, ?)`,
+          [
+            contractPk,
+            context.contract.contract_code,
+            Number(context.contract.employee_id),
+            Number(context.approvedSubmission.id),
+            Number(context.approvedSubmission.version_id),
+            Number(context.approvedSubmission.version_no || 0),
+            signerId,
+            signerRole,
+            signerName,
+            signedAt,
+            transactionRef,
+            officialRelativePath,
+            officialFileName,
+            context.approvedSubmission.mime_type || "application/octet-stream",
+            Number(context.approvedSubmission.file_size || 0),
+          ],
+        );
+        const signatureId = Number(signatureResult.insertId);
 
-    await connection.query(
-      "UPDATE contracts SET approval_status = 'SIGNED' WHERE id = ?",
-      [contractPk],
-    );
-    await connection.query(
-      `UPDATE employment_contracts
-       SET status = 'ACTIVE', signer_id = ?, signed_at = ?, official_file_path = ?,
-           is_visible_to_employee = 1
-       WHERE contract_code = ?`,
-      [signerId, signedAt, officialRelativePath, context.contract.contract_code],
-    );
-    await connection.query(
-      `INSERT INTO contract_approval_logs
-        (contract_id, contract_source, actor_id, action, note)
-       VALUES (?, 'CONTRACT', ?, 'SIGN_OFFICIAL', ?)`,
-      [
-        contractPk,
-        signerId,
-        `Ký chính thức phiên bản v${Number(context.approvedSubmission.version_no || 0)} bởi ${signerName}. Xác nhận nội bộ, không phải chữ ký số.`,
-      ].map((value, index) => (index === 2 ? String(value).slice(0, 1000) : value)),
-    );
+        await syncContractStatus(connection, {
+          contractId: contractPk,
+          contractCode: context.contract.contract_code,
+          status: "SIGNED",
+          extraLegacy: {
+            signer_id: signerId,
+            signed_at: signedAt,
+            official_file_path: officialRelativePath,
+            is_visible_to_employee: 1,
+          },
+        });
+        await connection.query(
+          `INSERT INTO contract_approval_logs
+            (contract_id, contract_source, actor_id, action, note)
+           VALUES (?, 'CONTRACT', ?, 'SIGN_OFFICIAL', ?)`,
+          [
+            contractPk,
+            signerId,
+            `KA� chA-nh th��cc phiA�n b���n v${Number(context.approvedSubmission.version_no || 0)} b��Yi ${signerName}. XA�c nh��-n n��Ti b��T, khA'ng ph���i ch��_ kA� s��.`.slice(0,1000),
+          ],
+        );
 
-    await createContractSigningNotifications(connection, {
-      contractId: contractPk,
-      contractCode: context.contract.contract_code,
-      contractType: context.contract.contract_type,
-      employeeId: Number(context.contract.employee_id),
-      employeeName: context.contract.full_name,
-      signerId,
-      signerName,
-      signerRole,
-      signedAt,
-      submissionId: Number(context.approvedSubmission.id),
-      versionId: Number(context.approvedSubmission.version_id),
-      versionNo: Number(context.approvedSubmission.version_no || 0),
-      signatureId,
-      signatureMethod: "INTERNAL_CONFIRMATION",
-      officialFileName,
-      submitterId: Number(user?.employee_id || user?.user_id) || null,
-    });
+        await createContractSigningNotifications(connection, {
+          contractId: contractPk,
+          contractCode: context.contract.contract_code,
+          contractType: context.contract.contract_type,
+          employeeId: Number(context.contract.employee_id),
+          employeeName: context.contract.full_name,
+          signerId,
+          signerName,
+          signerRole,
+          signedAt,
+          submissionId: Number(context.approvedSubmission.id),
+          versionId: Number(context.approvedSubmission.version_id),
+          versionNo: Number(context.approvedSubmission.version_no || 0),
+          signatureId,
+          signatureMethod: "INTERNAL_CONFIRMATION",
+          officialFileName,
+          submitterId: Number(user?.employee_id || user?.user_id) || null,
+        });
 
-    await connection.commit();
-
-    return {
-      success: true,
-      signature_id: signatureId,
-      signed_at: signedAt,
-      signer_id: signerId,
-      signer_name: signerName,
-      signer_role: signerRole,
-      signature_method: "INTERNAL_CONFIRMATION",
-      submission_id: Number(context.approvedSubmission.id),
-      version_id: Number(context.approvedSubmission.version_id),
-      version_no: Number(context.approvedSubmission.version_no || 0),
-      official_file_name: officialFileName,
-      approval: { state: "SIGNED" },
-      permissions: {
-        ...context.permissions,
-        canSign: false,
-        canRequestSigningRevision: false,
-        canDownloadOfficial: true,
+        return {
+          success: true,
+          signature_id: signatureId,
+          signed_at: signedAt,
+          signer_id: signerId,
+          signer_name: signerName,
+          signer_role: signerRole,
+          signature_method: "INTERNAL_CONFIRMATION",
+          submission_id: Number(context.approvedSubmission.id),
+          version_id: Number(context.approvedSubmission.version_id),
+          version_no: Number(context.approvedSubmission.version_no || 0),
+          official_file_name: officialFileName,
+          approval: { state: "SIGNED" },
+          permissions: {
+            ...context.permissions,
+            canSign: false,
+            canRequestSigningRevision: false,
+            canDownloadOfficial: true,
+          },
+        };
       },
-    };
+      (result) => (result?.success ? [] : [officialPath]),
+    );
   } catch (error) {
-    await connection.rollback();
-    await fs.promises.unlink(officialPath).catch(() => {});
+    await cleanupFiles([officialPath]);
     throw error;
-  } finally {
-    connection.release();
   }
 };
 
@@ -2170,8 +2295,8 @@ export const requestContractSigningRevision = async (
   const contractPk = Number(contractId);
   const context = await getContractAccessContext(user, contractPk);
   if (context.notFound) return { notFound: true };
-  if (!context.permissions.canView || !context.access.isSigner) {
-    return { forbidden: true, reason: "Bạn không có quyền yêu cầu chỉnh sửa hợp đồng" };
+  if (!context.access.isDirector) {
+    return { forbidden: true, reason: "Chỉ Giám đốc được yêu cầu chỉnh sửa hợp đồng" };
   }
   if (context.approval?.state !== "APPROVED") {
     return { invalidState: true, state: context.approval?.state || "DRAFT" };
@@ -2229,19 +2354,21 @@ export const requestContractSigningRevision = async (
         Number(context.approvedSubmission.id),
       ],
     );
-    await connection.query(
-      `UPDATE contracts
-       SET approval_status = 'REJECTED', rejected_by = ?, rejected_at = NOW(),
-           rejection_reason = ?, revision_request = ?
-       WHERE id = ?`,
-      [signerId, rejectionReason, revisionRequest, contractPk],
-    );
-    await connection.query(
-      `UPDATE employment_contracts
-       SET status = 'REJECTED', rejection_reason = ?, revision_request = ?
-       WHERE contract_code = ?`,
-      [rejectionReason, revisionRequest, context.contract.contract_code],
-    );
+    await syncContractStatus(connection, {
+      contractId: contractPk,
+      contractCode: context.contract.contract_code,
+      status: "REJECTED",
+      extraContract: {
+        rejected_by: signerId,
+        rejected_at: new Date(),
+        rejection_reason: rejectionReason,
+        revision_request: revisionRequest,
+      },
+      extraLegacy: {
+        rejection_reason: rejectionReason,
+        revision_request: revisionRequest,
+      },
+    });
     await connection.query(
       `INSERT INTO contract_approval_logs
         (contract_id, contract_source, actor_id, action, note)
@@ -2363,14 +2490,11 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
     );
 
     if (context.approval?.state === "REJECTED") {
-      await connection.query(
-        "UPDATE contracts SET approval_status = 'DRAFT' WHERE id = ?",
-        [contractId],
-      );
-      await connection.query(
-        "UPDATE employment_contracts SET status = 'DRAFT' WHERE contract_code = ?",
-        [contract.contract_code],
-      );
+      await syncContractStatus(connection, {
+        contractId,
+        contractCode: contract.contract_code,
+        status: "DRAFT",
+      });
     }
 
     await connection.commit();
@@ -2421,6 +2545,30 @@ export const submitContractApproval = async (user, contractId, note = "") => {
   try {
     await connection.beginTransaction();
 
+    const [contractStatusRows] = await connection.query(
+      `SELECT id, contract_code, employee_id, approval_status
+       FROM contracts WHERE id = ? FOR UPDATE`,
+      [contractPk],
+    );
+    const lockedContract = contractStatusRows[0] || null;
+    if (!lockedContract) {
+      await connection.rollback();
+      return { notFound: true };
+    }
+
+    const currentApprovalStatus = String(lockedContract.approval_status || "DRAFT").toUpperCase();
+    if (currentApprovalStatus === "PENDING_APPROVAL") {
+      await connection.rollback();
+      return { alreadyPending: true };
+    }
+    if (!["DRAFT", "REJECTED"].includes(currentApprovalStatus)) {
+      await connection.rollback();
+      return {
+        forbidden: true,
+        reason: "Trạng thái hợp đồng hiện tại không cho phép gửi duyệt",
+      };
+    }
+
     const [rejectedRows] = await connection.query(
       `SELECT s.id, s.version_id, s.rejection_reason, s.revision_request,
               cf.version_no AS rejected_version_no
@@ -2438,8 +2586,9 @@ export const submitContractApproval = async (user, contractId, note = "") => {
     );
     const currentFileVersion = Number(currentFileRows[0]?.version_no || 0);
     if (
-      rejectedSubmission &&
-      (!currentFileVersion ||
+      currentApprovalStatus === "REJECTED" &&
+      (!rejectedSubmission ||
+        !currentFileVersion ||
         currentFileVersion <= Number(rejectedSubmission.rejected_version_no || 0))
     ) {
       await connection.rollback();
@@ -2494,15 +2643,11 @@ export const submitContractApproval = async (user, contractId, note = "") => {
     );
     const submissionId = Number(submissionResult.insertId);
 
-    await connection.query(
-      "UPDATE contracts SET approval_status = 'PENDING_APPROVAL' WHERE id = ?",
-      [contractPk],
-    );
-    await connection.query(
-      "UPDATE employment_contracts SET status = 'PENDING_APPROVAL' WHERE contract_code = ?",
-      [contract.contract_code],
-    );
-
+    await syncContractStatus(connection, {
+      contractId: contractPk,
+      contractCode: contract.contract_code,
+      status: "PENDING_APPROVAL",
+    });
     await connection.query(
       `INSERT INTO contract_approval_logs
         (contract_id, contract_source, actor_id, action, note)
@@ -2689,20 +2834,18 @@ export const reviewContractApproval = async (
       );
     }
 
-    await connection.query(
-      `UPDATE employment_contracts
-       SET status = ?, approver_id = ?, approved_at = ?,
-           rejection_reason = ?, revision_request = ?
-       WHERE contract_code = ?`,
-      [
-        legacyStatus,
-        reviewerId,
-        isApprove ? decidedAt : null,
-        isApprove ? null : rejectionReason,
-        isApprove ? null : revisionRequest,
-        context.contract.contract_code,
-      ],
-    );
+    await syncContractStatus(connection, {
+      contractId: contractPk,
+      contractCode: context.contract.contract_code,
+      status: isApprove ? "APPROVED" : "REJECTED",
+      extraContract: isApprove ? {} : { rejected_by: reviewerId, rejected_at: new Date(), rejection_reason: rejectionReason, revision_request: revisionRequest },
+      extraLegacy: {
+        approver_id: reviewerId,
+        approved_at: isApprove ? decidedAt : null,
+        rejection_reason: isApprove ? null : rejectionReason,
+        revision_request: isApprove ? null : revisionRequest,
+      },
+    });
 
     const decisionNote = isApprove
       ? normalizeText(payload.note).slice(0, 1000) ||
@@ -3269,11 +3412,22 @@ export const createContract = async (user, payload) => {
       );
     }
 
+    const contractId = Number(insertResult.insertId);
+    const actorId = Number(user?.employee_id || user?.user_id || 0) || null;
+    if (actorId) {
+      await connection.query(
+        `INSERT INTO contract_approval_logs
+          (contract_id, contract_source, actor_id, action, note)
+         VALUES (?, 'CONTRACT', ?, 'CREATE', ?)`,
+        [contractId, actorId, "Tạo hợp đồng"],
+      );
+    }
+
     await connection.commit();
 
     return {
       success: true,
-      contract_id: insertResult.insertId,
+      contract_id: contractId,
       employee: employeeRows[0],
     };
   } catch (error) {
@@ -3302,9 +3456,28 @@ export const terminateContract = async (user, contractId) => {
   if (!rows.length) return { notFound: true };
 
   if (rows[0].status !== "TERMINATED") {
-    await db.query("UPDATE contracts SET status = 'TERMINATED' WHERE id = ?", [
-      contractId,
-    ]);
+    const actorId = Number(user?.employee_id || user?.user_id || 0) || null;
+    const connection = await db.getConnection();
+    try {
+      await connection.beginTransaction();
+      await connection.query("UPDATE contracts SET status = 'TERMINATED' WHERE id = ?", [
+        contractId,
+      ]);
+      if (actorId) {
+        await connection.query(
+          `INSERT INTO contract_approval_logs
+            (contract_id, contract_source, actor_id, action, note)
+           VALUES (?, 'CONTRACT', ?, 'TERMINATE', ?)`,
+          [contractId, actorId, "Thanh lý hợp đồng"],
+        );
+      }
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
   }
 
   return { success: true, contract_id: contractId };

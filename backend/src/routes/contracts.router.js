@@ -35,6 +35,7 @@ import {
 } from "../controllers/contracts/contracts.controller.js";
 import {
   requirePermission,
+  requireRole,
   verifyToken,
 } from "../middlewares/auth.middleware.js";
 import { hasPermission } from "../utils/helper.js";
@@ -305,14 +306,14 @@ routerContracts.get("/:id/file", verifyToken, downloadContractFileHandler);
 routerContracts.post(
   "/:id/sign",
   verifyToken,
-  requirePermission("HR.CONTRACT_SIGN"),
+  requireRole("DIRECTOR"),
   signContractHandler,
 );
 
 routerContracts.post(
   "/:id/request-signing-revision",
   verifyToken,
-  requirePermission("HR.CONTRACT_SIGN"),
+  requireRole("DIRECTOR"),
   requestContractSigningRevisionHandler,
 );
 
@@ -336,12 +337,14 @@ routerContracts.post(
 routerContracts.post(
   "/:id/approve",
   verifyToken,
+  requireRole("DIRECTOR"),
   approveContractApprovalHandler,
 );
 
 routerContracts.post(
   "/:id/reject",
   verifyToken,
+  requireRole("DIRECTOR"),
   rejectContractApprovalHandler,
 );
 
