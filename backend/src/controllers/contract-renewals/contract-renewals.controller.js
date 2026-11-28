@@ -1,5 +1,9 @@
 ﻿import {
+  createContractRenewalCase,
   getContractRenewalCandidates,
+  getEmployeeRenewalRequests,
+  sendContractRenewalIntentRequest,
+  submitEmployeeRenewalResponse,
   validateCandidateFilters,
 } from "../../services/contract-renewals/contract-renewals.service.js";
 
@@ -35,8 +39,8 @@ export const listContractRenewalCandidates = async (req, res) => {
       total: result.total,
       candidates: result.candidates,
       limitations: [
-        "API chỉ đọc dữ liệu hiện có từ contracts/employees/departments/positions; không tạo hồ sơ tái ký, không ghi nhật ký, không gửi thông báo.",
-        "Không sử dụng các bảng migration mới nếu chưa tồn tại.",
+        "Endpoint này chỉ đọc dữ liệu hiện có; việc ghi yêu cầu bước 3 được thực hiện qua POST /contract-renewals/intent-requests.",
+        "Thông tin hồ sơ tái ký sẽ là null nếu bảng migration chưa tồn tại; các endpoint tạo hồ sơ/gửi yêu cầu sẽ báo lỗi nếu thiếu schema.",
         "Số lần ký HĐ xác định thời hạn là số liệu tham khảo đếm từ contract_type hiện có; chưa kiểm tra ngoại lệ pháp lý, phụ lục/thỏa thuận, hoặc dữ liệu lịch sử ngoài bảng contracts.",
         "Trạng thái hiển thị được suy từ end_date so với ngày hiện tại và khoảng lọc; không cập nhật trạng thái trong database.",
         "Không tự kết luận hợp đồng đủ/không đủ điều kiện tái ký; HR phải xem xét các trường hợp đặc biệt theo taiKyHopDong1.md.",
@@ -47,6 +51,124 @@ export const listContractRenewalCandidates = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi lấy danh sách hợp đồng cần xem xét tái ký",
+    });
+  }
+};
+
+export const listEmployeeRenewalRequests = async (req, res) => {
+  try {
+    const requests = await getEmployeeRenewalRequests(req.user);
+    return res.status(200).json({
+      success: true,
+      requests,
+      limitations: [
+        "Chỉ gồm hồ sơ có yêu cầu xác nhận nguyện vọng đã được gửi cho nhân viên đang đăng nhập.",
+        "Trạng thái phản hồi được suy từ thời điểm phản hồi; không dùng result_code hoặc status mới.",
+      ],
+    });
+  } catch (error) {
+    if (!error.status) {
+      console.error("Lỗi lấy yêu cầu tái ký của nhân viên:", error);
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status
+        ? error.message
+        : "Có lỗi xảy ra khi lấy yêu cầu tái ký của nhân viên",
+    });
+  }
+};
+
+export const submitEmployeeResponse = async (req, res) => {
+  try {
+    const result = await submitEmployeeRenewalResponse(req.user, {
+      ...(req.body || {}),
+      case_id: req.params.caseId,
+    });
+    const limitations = [
+      "Không tự cập nhật status/current_stage/result_code của hồ sơ.",
+    ];
+    if (!result.notification?.sent) {
+      limitations.unshift(
+        result.notification?.reason ||
+          "Không gửi được thông báo cho HR phụ trách hồ sơ.",
+      );
+    }
+    return res.status(200).json({
+      success: true,
+      message: "Đã lưu phản hồi nguyện vọng tái ký.",
+      data: result,
+      limitations,
+    });
+  } catch (error) {
+    if (!error.status) {
+      console.error("Lỗi lưu phản hồi nguyện vọng tái ký:", error);
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status
+        ? error.message
+        : "Có lỗi xảy ra khi lưu phản hồi nguyện vọng tái ký",
+    });
+  }
+};
+
+export const createRenewalCase = async (req, res) => {
+  try {
+    const result = await createContractRenewalCase(
+      req.user,
+      req.body || {},
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: "Đã tạo hồ sơ tái ký hợp đồng.",
+      data: result,
+      limitations: [
+        "Chưa gửi thông báo phát hiện tự động; HR đang tạo hồ sơ từ danh sách ứng viên.",
+        "Hồ sơ chỉ dùng để tiếp tục bước 3; chưa tự kết luận đủ điều kiện pháp lý hoặc tạo hợp đồng mới.",
+      ],
+    });
+  } catch (error) {
+    if (!error.status) {
+      console.error("Lỗi tạo hồ sơ tái ký hợp đồng:", error);
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status
+        ? error.message
+        : "Có lỗi xảy ra khi tạo hồ sơ tái ký hợp đồng",
+      ...(error.existing_case ? { existing_case: error.existing_case } : {}),
+    });
+  }
+};
+
+export const sendIntentRequest = async (req, res) => {
+  try {
+    const result = await sendContractRenewalIntentRequest(
+      req.user,
+      req.body || {},
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: "Đã lưu yêu cầu xác nhận tái ký cho nhân viên.",
+      data: result,
+      limitations: [
+        "Chưa gửi thông báo tự động: event_key/dedupe của notification service chưa được duyệt.",
+        "Chưa cập nhật status/current_stage của hồ sơ vì enum bước 3 chưa được chốt.",
+        "Chưa sinh hợp đồng mới hoặc thay đổi luồng hợp đồng cũ.",
+      ],
+    });
+  } catch (error) {
+    if (!error.status) {
+      console.error("Lỗi gửi yêu cầu xác nhận tái ký:", error);
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status
+        ? error.message
+        : "Có lỗi xảy ra khi gửi yêu cầu xác nhận tái ký",
     });
   }
 };
