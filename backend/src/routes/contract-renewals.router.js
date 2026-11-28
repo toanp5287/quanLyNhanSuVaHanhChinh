@@ -1,6 +1,7 @@
 ﻿import express from "express";
 import {
   getCaseDetail,
+  getContractSource,
   reviewCaseProfile,
 } from "../controllers/contract-renewals/contract-renewals-case-detail.controller.js";
 import {
@@ -61,6 +62,8 @@ routerContractRenewals.get(
   requirePermission("HR.CONTRACT_MANAGE"),
   listContractRenewalCandidates,
 );
+
+routerContractRenewals.get("/contract-source", verifyToken, getContractSource);
 
 routerContractRenewals.get("/case-detail", verifyToken, getCaseDetail);
 

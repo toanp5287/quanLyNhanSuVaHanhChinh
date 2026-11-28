@@ -36,6 +36,8 @@ export const readRecordedSignatures = async (connection, caseId) => {
       result[party] = {
         signature_id: Number(payload.signature_id) || null,
         signer_user_id: Number(payload.signer_user_id) || null,
+        signer_name: payload.signer_name || null,
+        employee_id: Number(payload.employee_id) || null,
         signed_at: payload.signed_at || null,
       };
     }

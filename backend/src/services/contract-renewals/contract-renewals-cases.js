@@ -7,6 +7,7 @@ import {
   runInTransaction,
 } from "./contract-renewals-common.js";
 import { buildBaseConditions } from "./contract-renewals-candidates.js";
+import { appendRenewalReadinessConditions } from "./contract-renewals-eligibility.js";
 
 export const createContractRenewalCase = async (user, body = {}) => {
   const contractId = parsePositiveInt(body.contract_id);
@@ -21,6 +22,7 @@ export const createContractRenewalCase = async (user, body = {}) => {
     asOfDate: null,
   };
   const { conditions, params } = buildBaseConditions(user, filters);
+  await appendRenewalReadinessConditions(conditions, params);
 
   const actorUserId = Number(user?.user_id ?? user?.id) || null;
   const caseCode = `CR-${Date.now()}-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;

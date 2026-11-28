@@ -21,6 +21,8 @@ export const state = {
   requestSeq: 0,
   selectedIntent: null,
   intentLoading: false,
+  selectedSource: null,
+  sourceLoading: false,
 };
 
 export const employeeState = {

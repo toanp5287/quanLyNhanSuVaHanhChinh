@@ -6,6 +6,7 @@ import {
   viewHandlers,
 } from "./state.js";
 import { esc, fmtDate, fmtMoney, setText } from "./format.js";
+import { openSourcePanel } from "./source.js";
 
 const statusOf = (item) => {
   const c = item?.contract || {};
@@ -109,9 +110,10 @@ const renderBody = () => {
         <td class="px-3 py-2 text-right whitespace-nowrap">${fmtMoney(c.signed_salary)}</td>
         <td class="px-3 py-2"><div class="flex items-center justify-center gap-1">
           <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-case" data-id="${esc(c.id)}">Chi tiết</button>
+          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-source" data-id="${esc(c.id)}">Xem HĐ cũ</button>
           <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-contract" data-id="${esc(c.id)}">Xem HĐ</button>
           <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-employee" data-id="${esc(c.id)}">Xem NV</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-primary text-on-primary hover:bg-primary-container" data-action="${item.renewal_case?.id ? "send-intent" : "create-case"}" data-id="${esc(c.id)}">${item.renewal_case?.id ? "Gửi yêu cầu" : "Bắt đầu"}</button>
+          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-primary text-on-primary hover:bg-primary-container" data-action="${item.renewal_case?.id ? "send-intent" : "create-case"}" data-id="${esc(c.id)}">${item.renewal_case?.id ? "Gửi yêu cầu" : "Tạo hồ sơ"}</button>
         </div></td>
       </tr>`;
     })
@@ -197,7 +199,12 @@ export const bindCandidateEvents = () => {
         return;
       }
       if (action === "create-case") {
-        if (item) await renewalUiActions.createRenewalCase(item, actionBtn);
+        if (item) await openSourcePanel(item, "create");
+        else window.alert("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
+        return;
+      }
+      if (action === "view-source") {
+        if (item) await openSourcePanel(item, "view");
         else window.alert("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
         return;
       }
