@@ -1,11 +1,17 @@
 import {
   getContractRenewalProposal,
+  getContractRenewalProposalHistory,
   listContractRenewalProposals,
 } from "../../services/contract-renewals/contract-renewals-proposals-read.js";
 import {
   saveContractRenewalProposalDraft,
   submitContractRenewalProposal,
 } from "../../services/contract-renewals/contract-renewals-proposals-write.js";
+import { resubmitContractRenewalProposal } from "../../services/contract-renewals/contract-renewals-proposals-return.js";
+import {
+  recordApprovalDecision,
+  recordCbReview,
+} from "../../services/contract-renewals/contract-renewals-proposals-review.js";
 
 const errorResponse = (res, error, message) => {
   if (!error.status) console.error(message, error);
@@ -77,5 +83,56 @@ export const submitProposal = async (req, res) => {
     });
   } catch (error) {
     return errorResponse(res, error, "Có lỗi xảy ra khi gửi đề xuất tái ký");
+  }
+};
+
+export const resubmitProposal = async (req, res) => {
+  try {
+    const result = await resubmitContractRenewalProposal(
+      req.user,
+      withBodyContext(req),
+    );
+    return res.status(200).json({
+      success: true,
+      message: "Đã gửi lại đề xuất sau bổ sung.",
+      data: result,
+    });
+  } catch (error) {
+    return errorResponse(res, error, "Có lỗi xảy ra khi gửi lại đề xuất");
+  }
+};
+
+export const reviewCb = async (req, res) => {
+  try {
+    const result = await recordCbReview(req.user, withBodyContext(req));
+    return res.status(200).json({
+      success: true,
+      message: "Đã ghi nhận kết quả kiểm tra C&B.",
+      data: result,
+    });
+  } catch (error) {
+    return errorResponse(res, error, "Có lỗi xảy ra khi xử lý C&B");
+  }
+};
+
+export const reviewApproval = async (req, res) => {
+  try {
+    const result = await recordApprovalDecision(req.user, withBodyContext(req));
+    return res.status(200).json({
+      success: true,
+      message: "Đã ghi nhận quyết định phê duyệt.",
+      data: result,
+    });
+  } catch (error) {
+    return errorResponse(res, error, "Có lỗi xảy ra khi phê duyệt đề xuất");
+  }
+};
+
+export const getProposalHistory = async (req, res) => {
+  try {
+    const result = await getContractRenewalProposalHistory(req.params.caseId);
+    return res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    return errorResponse(res, error, "Có lỗi xảy ra khi lấy lịch sử đề xuất");
   }
 };

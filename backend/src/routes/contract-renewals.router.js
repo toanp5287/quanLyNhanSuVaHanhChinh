@@ -15,7 +15,11 @@ import {
 } from "../controllers/contract-renewals/contract-renewals-evaluations.controller.js";
 import {
   getProposal,
+  getProposalHistory,
   listProposals,
+  resubmitProposal,
+  reviewApproval,
+  reviewCb,
   saveDraft,
   submitProposal,
 } from "../controllers/contract-renewals/contract-renewals-proposals.controller.js";
@@ -26,6 +30,12 @@ import {
 } from "../middlewares/auth.middleware.js";
 
 const routerContractRenewals = express.Router();
+const proposalViewPermissions = [
+  "HR.CONTRACT_MANAGE",
+  "contract_renewal.review_salary",
+  "contract_renewal.approve",
+  "contract_renewal.reject",
+];
 
 routerContractRenewals.get(
   "/candidates",
@@ -59,15 +69,22 @@ routerContractRenewals.post(
 routerContractRenewals.get(
   "/proposals",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+  requireAnyPermission(proposalViewPermissions),
   listProposals,
 );
 
 routerContractRenewals.get(
   "/proposals/:caseId",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+  requireAnyPermission(proposalViewPermissions),
   getProposal,
+);
+
+routerContractRenewals.get(
+  "/proposals/:caseId/history",
+  verifyToken,
+  requireAnyPermission(proposalViewPermissions),
+  getProposalHistory,
 );
 
 routerContractRenewals.post(
@@ -89,6 +106,30 @@ routerContractRenewals.post(
   verifyToken,
   requirePermission("HR.CONTRACT_MANAGE"),
   submitProposal,
+);
+
+routerContractRenewals.post(
+  "/proposals/:caseId/resubmit",
+  verifyToken,
+  requirePermission("HR.CONTRACT_MANAGE"),
+  resubmitProposal,
+);
+
+routerContractRenewals.post(
+  "/proposals/:caseId/cb-review",
+  verifyToken,
+  requirePermission("contract_renewal.review_salary"),
+  reviewCb,
+);
+
+routerContractRenewals.post(
+  "/proposals/:caseId/approval",
+  verifyToken,
+  requireAnyPermission([
+    "contract_renewal.approve",
+    "contract_renewal.reject",
+  ]),
+  reviewApproval,
 );
 
 routerContractRenewals.get(
