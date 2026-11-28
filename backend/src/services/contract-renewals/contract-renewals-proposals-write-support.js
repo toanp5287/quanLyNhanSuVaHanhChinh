@@ -135,8 +135,9 @@ export const insertProposalLog = async (connection, context) => {
     `INSERT INTO contract_renewal_logs
        (renewal_case_id, stage_code, action_code, from_status, to_status,
         actor_type, actor_user_id, actor_employee_id, actor_role_id,
-        comment, payload_before, payload_after, related_contract_id, created_at)
-     VALUES (?, ?, ?, ?, ?, 'USER', ?, ?, ?, ?, ?, ?, ?, NOW())`,
+        comment, payload_before, payload_after, recipient_user_id,
+        recipient_employee_id, related_contract_id, created_at)
+     VALUES (?, ?, ?, ?, ?, 'USER', ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())`,
     [
       context.caseId,
       PROPOSAL_STAGE_CODE,
@@ -153,6 +154,8 @@ export const insertProposalLog = async (connection, context) => {
         updated_at: context.row.updated_at || null,
       }),
       JSON.stringify(context.payloadAfter),
+      context.recipientUserId || null,
+      context.recipientEmployeeId || null,
       null,
     ],
   );

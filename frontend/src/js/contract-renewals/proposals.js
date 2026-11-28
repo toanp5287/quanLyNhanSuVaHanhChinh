@@ -7,6 +7,10 @@ import {
   submitProposal,
   updateProposalDraft,
 } from "./proposals-api.js";
+import {
+  buildResubmitPayload,
+  resubmitProposal,
+} from "./proposal-review-api.js";
 
 const uiState = {
   loading: false,
@@ -82,6 +86,7 @@ const renderRows = () => {
         <div class="mt-1 text-label-sm text-on-surface-variant">${proposal.proposal_status ? `Cập nhật ${esc(proposal.updated_at || "-")} · ` : ""}${esc(item.eligibility?.reason || "Đủ điều kiện HR lập đề xuất.")}</div>
         <div class="mt-2 flex gap-2">
           <button type="button" class="proposal-open px-2 py-1 rounded border border-surface-variant text-label-sm" data-proposal-action="open" data-id="${esc(item.case_id)}">${proposal.proposal_status ? "Xem / chỉnh sửa" : "Lập đề xuất"}</button>
+          <button type="button" class="proposal-history px-2 py-1 rounded border border-surface-variant text-label-sm" data-proposal-action="history" data-id="${esc(item.case_id)}">Lịch sử</button>
         </div>
       </div>`;
     })
@@ -131,7 +136,12 @@ const fillForm = (detail) => {
       `Nhân viên: ${detail.employee_name || "-"} (${detail.employee_code || "-"})`,
       `Hợp đồng cũ: ${detail.contract_code || "-"} · ${fmtMoney(detail.signed_salary)}`,
       `Trạng thái: ${proposal.status_label || "Chưa lập"}`,
-    ].join(" · ");
+      detail.active_return
+        ? `Bổ sung: ${detail.active_return.reason || "Theo yêu cầu"} (${detail.active_return.action_code || "-"})`
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
   const save = document.getElementById("crProposalSave");
   const submit = document.getElementById("crProposalSubmit");
@@ -177,10 +187,22 @@ const saveOrSubmit = async (mode, button) => {
   try {
     const caseId = encodeURIComponent(detail.case_id);
     if (mode === "submit") {
-      const res = await submitProposal(caseId, payload);
+      const isResubmit = Boolean(detail.active_return);
+      const submitPayload = isResubmit
+        ? buildResubmitPayload({
+            ...payload,
+            returned_to_log_id: detail.active_return.log_id,
+          })
+        : payload;
+      const res = isResubmit
+        ? await resubmitProposal(caseId, submitPayload)
+        : await submitProposal(caseId, submitPayload);
       const limitations = res.data?.data?.limitations || [];
       setMessage(
-        [`Đã gửi đề xuất.`, ...limitations].join(" "),
+        [
+          isResubmit ? "Đã bổ sung và gửi lại đề xuất." : "Đã gửi đề xuất.",
+          ...limitations,
+        ].join(" "),
         limitations.length > 0,
       );
     } else {
@@ -205,7 +227,14 @@ export const bindProposalEvents = () => {
   section.addEventListener("click", async (event) => {
     const action = event.target.closest("[data-proposal-action]");
     if (action) {
-      await openForm(action.getAttribute("data-id"));
+      const caseId = action.getAttribute("data-id");
+      if (action.getAttribute("data-proposal-action") === "history") {
+        document.dispatchEvent(
+          new CustomEvent("hrm:proposal-history", { detail: { caseId } }),
+        );
+      } else {
+        await openForm(caseId);
+      }
       return;
     }
     if (event.target.id === "crProposalRefresh") {

@@ -113,10 +113,12 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
       const nextStage = hasCompensationChange(input, row)
         ? CB_REVIEW_STAGE_CODE
         : APPROVAL_STAGE_CODE;
+      const nextStatus =
+        nextStage === CB_REVIEW_STAGE_CODE ? "CB_REVIEW" : "APPROVAL";
       const update = buildUpdateClause(input);
       await connection.query(
         `UPDATE contract_renewals SET ${update.sql} WHERE id = ?`,
-        [...update.values, "SUBMITTED", actor.actorUserId, caseId],
+        [...update.values, nextStatus, actor.actorUserId, caseId],
       );
       const recipient = await resolveProposalRecipient(
         connection,
@@ -126,7 +128,7 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
       const response = {
         case_id: caseId,
         case_code: row.case_code,
-        proposal_status: "SUBMITTED",
+        proposal_status: nextStatus,
         next_stage: nextStage,
         next_handler: recipient
           ? {
@@ -139,7 +141,7 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
         case_id: caseId,
         case_code: row.case_code,
         action_code: PROPOSAL_ACTION_SUBMITTED,
-        proposal_status: "SUBMITTED",
+        proposal_status: nextStatus,
         next_stage: nextStage,
         notification_type: PROPOSAL_NOTIFICATION_TYPE,
         recipient,

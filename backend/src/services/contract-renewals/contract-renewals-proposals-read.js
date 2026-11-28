@@ -10,6 +10,11 @@ import {
   readProposalEligibility,
   wrapProposalSchemaError,
 } from "./contract-renewals-proposals-resolver.js";
+import { readActiveReturn } from "./contract-renewals-proposals-return.js";
+import {
+  fetchProposalHistory,
+  normalizeHistoryCaseId,
+} from "./contract-renewals-proposals-access.js";
 
 const PROPOSAL_FIELDS = `
   cr.id AS case_id,
@@ -93,13 +98,14 @@ const buildProposal = (row) => {
   return proposal;
 };
 
-const buildView = (row, eligibility) => ({
+const buildView = (row, eligibility, activeReturn = null) => ({
   ...row,
   case_id: Number(row.case_id),
   employee_id: Number(row.employee_id),
   old_contract_id: Number(row.old_contract_id),
   proposal: buildProposal(row),
   eligibility: eligibility || null,
+  active_return: activeReturn,
   allowed_actions: {
     create: editable(row.proposal_status) && Boolean(eligibility?.ready_for_proposal),
     submit: editable(row.proposal_status) && Boolean(eligibility?.ready_for_proposal),
@@ -137,8 +143,9 @@ export const getContractRenewalProposal = async (user, caseId) => {
       throw fail("Không tìm thấy hồ sơ đề xuất trong phạm vi của bạn.", 404);
     }
     const eligibilityMap = await readProposalEligibility(db, [caseIdValue]);
+    const activeReturn = await readActiveReturn(db, caseIdValue);
     return {
-      ...buildView(rows[0], eligibilityMap.get(caseIdValue)),
+      ...buildView(rows[0], eligibilityMap.get(caseIdValue), activeReturn),
       limitations: [
         "Không tự tạo hợp đồng mới khi chưa phê duyệt.",
         "Không cập nhật status/current_stage/result_code của hồ sơ ở bước lập đề xuất.",
@@ -204,5 +211,22 @@ export const listContractRenewalProposals = async (user, query = {}) => {
       throw schemaFailure(error, "liệt kê đề xuất tái ký");
     }
     wrapProposalSchemaError(error, "liệt kê đề xuất tái ký");
+  }
+};
+
+export const getContractRenewalProposalHistory = async (caseId) => {
+  const caseIdValue = normalizeHistoryCaseId(caseId);
+  try {
+    const logs = await fetchProposalHistory(caseIdValue);
+    return {
+      case_id: caseIdValue,
+      logs,
+      limitations: [
+        "Lịch sử được ghi append-only; không ghi đè evaluation hoặc hợp đồng cũ.",
+        "Phê duyệt không đồng nghĩa với đã ký hợp đồng mới.",
+      ],
+    };
+  } catch (error) {
+    wrapProposalSchemaError(error, "đọc lịch sử đề xuất tái ký");
   }
 };

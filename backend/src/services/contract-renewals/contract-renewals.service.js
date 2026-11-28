@@ -24,9 +24,15 @@ export {
 } from "./contract-renewals-evaluations-read.js";
 export {
   getContractRenewalProposal,
+  getContractRenewalProposalHistory,
   listContractRenewalProposals,
 } from "./contract-renewals-proposals-read.js";
 export {
   saveContractRenewalProposalDraft,
   submitContractRenewalProposal,
 } from "./contract-renewals-proposals-write.js";
+export { resubmitContractRenewalProposal } from "./contract-renewals-proposals-return.js";
+export {
+  recordApprovalDecision,
+  recordCbReview,
+} from "./contract-renewals-proposals-review.js";
