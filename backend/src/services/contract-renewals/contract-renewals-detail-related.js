@@ -1,0 +1,167 @@
+import {
+  HR_EVALUATION_ACTION_CODE,
+  MANAGER_EVALUATION_ACTION_CODE,
+} from "./contract-renewals-common.js";
+import {
+  unavailable,
+  safeRead,
+  section,
+} from "./contract-renewals-detail-access.js";
+import { fetchProposalHistory } from "./contract-renewals-proposals-access.js";
+
+const parseJson = (value) => {
+  if (!value) return null;
+  if (typeof value === "object") return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+};
+
+const mapSection = (value, mapper) => ({
+  ...value,
+  items: (value.items || []).map(mapper),
+});
+
+export const buildAttendanceSection = async (context, permissions) => {
+  const allowed = permissions.view_attendance;
+  const attendance = await safeRead(
+    `SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date,
+            late_minutes, early_leave_minutes, status
+       FROM attendances
+      WHERE employee_id = ?
+      ORDER BY work_date DESC
+      LIMIT 20`,
+    [context.employeeId],
+    "attendances",
+    allowed,
+  );
+  const leave = await safeRead(
+    `SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date,
+            leave_type, reason_category, paid_workday, reason, status
+       FROM leave_requests
+      WHERE employee_id = ?
+      ORDER BY work_date DESC
+      LIMIT 20`,
+    [context.employeeId],
+    "leave_requests",
+    allowed,
+  );
+  return {
+    available: attendance.available || leave.available,
+    attendance,
+    leave,
+    violations: unavailable("Chưa có nguồn dữ liệu vi phạm riêng trong hệ thống"),
+    source: "attendances / leave_requests",
+    updated_at: attendance.updated_at || leave.updated_at || null,
+    message: null,
+    note: "Dữ liệu chỉ là thông tin tham khảo; không tự động đánh giá nhân viên.",
+  };
+};
+
+export const buildEvaluationSection = async (context, permissions) => {
+  if (!permissions.view_evaluation) return unavailable();
+  const logs = await safeRead(
+    `SELECT action_code,
+            DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS evaluated_at,
+            payload_after
+       FROM contract_renewal_logs
+      WHERE renewal_case_id = ?
+        AND action_code IN (?, ?)
+      ORDER BY created_at DESC, id DESC
+      LIMIT 20`,
+    [
+      context.caseId,
+      HR_EVALUATION_ACTION_CODE,
+      MANAGER_EVALUATION_ACTION_CODE,
+    ],
+    "contract_renewal_logs (đánh giá tái ký)",
+  );
+  return mapSection(logs, (row) => ({
+    action_code: row.action_code,
+    evaluated_at: row.evaluated_at,
+    result: parseJson(row.payload_after),
+  }));
+};
+
+export const buildRewardsSection = async (context, permissions) =>
+  safeRead(
+    `SELECT id, decision_code, record_type, title, reason, amount,
+            applied_month, DATE_FORMAT(decision_date, '%Y-%m-%d') AS decision_date,
+            status
+       FROM rewards_disciplines
+      WHERE employee_id = ?
+      ORDER BY decision_date DESC, id DESC
+      LIMIT 20`,
+    [context.employeeId],
+    "rewards_disciplines",
+    permissions.view_rewards,
+  );
+
+export const buildPriorRenewalsSection = async (context, permissions) => {
+  if (!permissions.view_renewal_history) return unavailable();
+  const conditions = ["employee_id = ?"];
+  const params = [context.employeeId];
+  if (context.caseId) {
+    conditions.push("id <> ?");
+    params.push(context.caseId);
+  }
+  return safeRead(
+    `SELECT id AS case_id, case_code, status, result_code,
+            completion_status, new_contract_id,
+            DATE_FORMAT(completed_at, '%Y-%m-%d') AS completed_at,
+            DATE_FORMAT(created_at, '%Y-%m-%d') AS created_at
+       FROM contract_renewals
+      WHERE ${conditions.join(" AND ")}
+      ORDER BY created_at DESC, id DESC
+      LIMIT 20`,
+    params,
+    "contract_renewals (hồ sơ tái ký trước đó)",
+  );
+};
+
+export const buildCurrentCaseSection = async (context) => {
+  if (!context.caseId) return unavailable("Chưa có dữ liệu");
+  const row = context.case;
+  const summary = {
+    case_id: context.caseId,
+    case_code: row.case_code,
+    case_status: row.case_status,
+    current_stage: row.current_stage,
+    proposal_status: row.proposal_status,
+    draft_status: row.draft_status,
+    employee_review_status: row.employee_review_status,
+    sign_status: row.sign_status,
+    completion_status: row.completion_status,
+    employee_intent: row.employee_intent,
+    employee_responded_at: row.employee_responded_at,
+    new_contract_id: row.new_contract_id,
+    completed_at: row.completed_at,
+    updated_at: row.case_updated_at,
+  };
+  try {
+    const logs = await fetchProposalHistory(context.caseId);
+    return {
+      available: true,
+      items: [summary],
+      history: section(
+        logs,
+        "contract_renewal_logs",
+        logs.at(-1)?.created_at || null,
+      ),
+      source: "contract_renewals / contract_renewal_logs",
+      updated_at: row.case_updated_at || null,
+      message: null,
+    };
+  } catch {
+    return {
+      available: true,
+      items: [summary],
+      history: unavailable("Chưa có dữ liệu"),
+      source: "contract_renewals / contract_renewal_logs",
+      updated_at: row.case_updated_at || null,
+      message: null,
+    };
+  }
+};

@@ -179,7 +179,7 @@ export const insertProposalNotification = async (connection, context) => {
 };
 
 export const wrapProposalSchemaError = (error, context) => {
-  if (isSchemaMissingError(error) || isBaseSchemaError(error)) {
+  if (isBaseSchemaError(error)) {
     throw schemaFailure(error, context);
   }
   throw error;

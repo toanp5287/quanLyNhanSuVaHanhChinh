@@ -7,6 +7,7 @@ import {
   runInTransaction,
 } from "./contract-renewals-common.js";
 import { validateIntentRequestInput } from "./contract-renewals-validation.js";
+import { assertProfileReviewedForIntent } from "./contract-renewals-profile-review.js";
 
 export const sendContractRenewalIntentRequest = async (user, body = {}) => {
   const input = validateIntentRequestInput(body);
@@ -68,6 +69,7 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
     if (!caseRow.recipient_user_id) {
       throw fail("Nhân viên nhận yêu cầu chưa có tài khoản hoạt động", 422);
     }
+    await assertProfileReviewedForIntent(connection, input.caseId);
 
     const actorUserId = Number(user?.user_id ?? user?.id) || null;
     const actorEmployeeId = user?.employee_id
