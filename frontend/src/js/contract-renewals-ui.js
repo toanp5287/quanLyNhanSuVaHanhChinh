@@ -22,6 +22,7 @@ import {
   resetHrProposalState,
 } from "./contract-renewals/proposals.js";
 import { initProposalReviewSections } from "./contract-renewals/proposal-review.js";
+import { initContractDraftSection } from "./contract-renewals/contract-draft.js";
 import { renderManagerEvaluationSection } from "./contract-renewals/evaluation-templates.js";
 import {
   setRenewalUiActions,
@@ -68,6 +69,7 @@ export function initContractRenewalSection(handlers = {}) {
   initHrEvaluationSection();
   initHrProposalSection();
   initProposalReviewSections();
+  initContractDraftSection();
 }
 
 export function hideContractRenewalSection() {
@@ -80,6 +82,7 @@ export async function showContractRenewalSection() {
   initHrEvaluationSection();
   initHrProposalSection();
   initProposalReviewSections();
+  initContractDraftSection();
   const section = document.getElementById("contractRenewalSection");
   setRenewalSectionVisible(true);
   section.scrollIntoView({ behavior: "smooth", block: "start" });

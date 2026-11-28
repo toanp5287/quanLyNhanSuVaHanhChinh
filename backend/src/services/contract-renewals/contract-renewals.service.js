@@ -36,3 +36,19 @@ export {
   recordApprovalDecision,
   recordCbReview,
 } from "./contract-renewals-proposals-review.js";
+export {
+  getRenewalDraft,
+  getRenewalDraftHistory,
+} from "./contract-renewals-draft-read.js";
+export {
+  assignDraftWriter,
+  recordEmployeeDraftReview,
+  respondDraftAssignment,
+  saveDraftContractVersion,
+  submitDraftForEmployeeReview,
+} from "./contract-renewals-draft-write.js";
+export {
+  assignSigners,
+  recordSignatureReference,
+} from "./contract-renewals-draft-sign.js";
+export { markSigningReady } from "./contract-renewals-draft-sign-ready.js";

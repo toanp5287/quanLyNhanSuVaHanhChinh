@@ -75,3 +75,17 @@ export const statusForDecision = (decision) => {
 
 export const stageForReturn = (stageCode) =>
   stageCode === APPROVAL_STAGE_CODE ? APPROVAL_STAGE_CODE : CB_STAGE_CODE;
+
+export const cbReviewStatusForDecision = (decision) =>
+  ({
+    CONFIRM: "CONFIRMED",
+    RETURN: "RETURNED_FOR_SUPPLEMENT",
+    CANNOT_CONFIRM: "CANNOT_CONFIRM",
+  })[decision] || decision;
+
+export const approvalStatusForDecision = (decision) =>
+  ({
+    APPROVE: "APPROVED",
+    REJECT: "REJECTED",
+    RETURN: "RETURNED_FOR_SUPPLEMENT",
+  })[decision] || decision;
