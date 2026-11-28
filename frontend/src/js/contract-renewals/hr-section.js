@@ -2,6 +2,7 @@ import { renderHrEvaluationPanel } from "./evaluation-templates.js";
 import { renderProposalPanel } from "./proposal-templates.js";
 import { renderProposalReviewPanels } from "./proposal-review-templates.js";
 import { renderContractDraftPanels } from "./contract-draft-templates.js";
+import { renderCaseDetailPanel } from "./case-detail-templates.js";
 
 export const renderContractRenewalSection = () => `
 <section id="contractRenewalSection" class="bg-surface-container-lowest rounded-lg shadow-sm overflow-hidden border border-surface-variant">
@@ -52,6 +53,7 @@ export const renderContractRenewalSection = () => `
   ${renderProposalPanel()}
   ${renderProposalReviewPanels()}
   ${renderContractDraftPanels()}
+  ${renderCaseDetailPanel()}
   <div class="overflow-x-auto">
     <table class="w-full text-left border-collapse">
       <thead><tr class="bg-surface-container-high text-on-surface font-label-md text-label-md uppercase tracking-wider">

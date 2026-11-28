@@ -1,5 +1,9 @@
 ﻿import express from "express";
 import {
+  getCaseDetail,
+  reviewCaseProfile,
+} from "../controllers/contract-renewals/contract-renewals-case-detail.controller.js";
+import {
   createRenewalCase,
   listContractRenewalCandidates,
   listEmployeeRenewalRequests,
@@ -58,6 +62,8 @@ routerContractRenewals.get(
   listContractRenewalCandidates,
 );
 
+routerContractRenewals.get("/case-detail", verifyToken, getCaseDetail);
+
 routerContractRenewals.get("/me/requests", verifyToken, listEmployeeRenewalRequests);
 
 routerContractRenewals.post(
@@ -71,6 +77,13 @@ routerContractRenewals.post(
   verifyToken,
   requirePermission("HR.CONTRACT_MANAGE"),
   createRenewalCase,
+);
+
+routerContractRenewals.post(
+  "/cases/:caseId/profile-review",
+  verifyToken,
+  requirePermission("HR.CONTRACT_MANAGE"),
+  reviewCaseProfile,
 );
 
 routerContractRenewals.post(
