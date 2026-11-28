@@ -23,6 +23,8 @@ import {
   APPROVAL_REJECT_ACTION,
   APPROVAL_RETURN_ACTION,
   APPROVAL_STAGE_CODE,
+  approvalStatusForDecision,
+  cbReviewStatusForDecision,
   CB_DECISIONS,
   CB_RETURN_ACTION,
   CB_REVIEW_ACTION,
@@ -116,10 +118,10 @@ const recordDecision = async (user, body, options) => {
       const values = [];
       if (stageCode === CB_STAGE_CODE) {
         sets.push("cb_review_status = ?", "cb_review_note = ?");
-        values.push(input.decision, input.reason || null);
+        values.push(cbReviewStatusForDecision(input.decision), input.reason || null);
       } else {
         sets.push("approval_status = ?", "approval_note = ?");
-        values.push(input.decision, input.reason || null);
+        values.push(approvalStatusForDecision(input.decision), input.reason || null);
         if (input.decision === "APPROVE") {
           sets.push("approved_by_user_id = ?", "approved_at = NOW()");
           values.push(actor.actorUserId);
