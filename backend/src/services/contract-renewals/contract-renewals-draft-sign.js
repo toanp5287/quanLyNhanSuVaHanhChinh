@@ -34,6 +34,7 @@ import {
   readRecordedSignatures,
 } from "./contract-renewals-draft-state.js";
 import { latestDraftVersion } from "./contract-renewals-draft-files.js";
+import { activateRenewalContract, ensureRenewalContract } from "./contract-renewals-new-contract.js";
 
 const prepareInput = (body) => ({
   caseId: normalizeDraftCaseId(body?.case_id),
@@ -87,6 +88,7 @@ export const assignSigners = (user, body) => {
         }
         const latest = await latestDraftVersion(connection, input.caseId);
         if (!latest) throw fail("Chưa có phiên bản hợp đồng để ký.", 409);
+        await ensureRenewalContract(connection, input.caseId, actor.actorUserId);
         const assignments = [];
         for (const signer of signers) {
           if (!Number.isInteger(signer.userId) || signer.userId <= 0) {
@@ -225,9 +227,12 @@ export const recordSignatureReference = (user, body) => {
         recorded[party] = {
           signature_id: Number(signature.id),
           signer_user_id: actor.actorUserId,
+          signer_name: signature.signer_name,
+          employee_id: Number(assignment.assignee_employee_id) || null,
           signed_at: signature.signed_at,
         };
         const completed = Boolean(recorded.COMPANY && recorded.EMPLOYEE);
+        if (completed) await activateRenewalContract(connection, input.caseId, contractId, signedAt, actor.actorUserId, recorded);
         const nextStatus = completed
           ? "COMPLETED"
           : party === "COMPANY"

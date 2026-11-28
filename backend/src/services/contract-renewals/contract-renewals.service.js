@@ -52,8 +52,16 @@ export {
   recordSignatureReference,
 } from "./contract-renewals-draft-sign.js";
 export { markSigningReady } from "./contract-renewals-draft-sign-ready.js";
+export {
+  activateRenewalContract,
+  ensureRenewalContract,
+} from "./contract-renewals-new-contract.js";
 export { getContractRenewalCaseDetail } from "./contract-renewals-case-detail.js";
 export {
   getProfileReviewState,
   recordProfileReview,
 } from "./contract-renewals-profile-review.js";
+export {
+  getRenewalContractSource,
+  getRenewalSourceSnapshot,
+} from "./contract-renewals-source.js";

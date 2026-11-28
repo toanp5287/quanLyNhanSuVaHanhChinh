@@ -24,6 +24,10 @@ import {
 import { initProposalReviewSections } from "./contract-renewals/proposal-review.js";
 import { initContractDraftSection } from "./contract-renewals/contract-draft.js";
 import { initCaseDetailSection } from "./contract-renewals/case-detail.js";
+import {
+  bindSourceEvents,
+  resetSourcePanel,
+} from "./contract-renewals/source.js";
 import { renderManagerEvaluationSection } from "./contract-renewals/evaluation-templates.js";
 import {
   setRenewalUiActions,
@@ -72,6 +76,7 @@ export function initContractRenewalSection(handlers = {}) {
   initProposalReviewSections();
   initContractDraftSection();
   initCaseDetailSection();
+  bindSourceEvents();
 }
 
 export function hideContractRenewalSection() {
@@ -86,6 +91,7 @@ export async function showContractRenewalSection() {
   initProposalReviewSections();
   initContractDraftSection();
   initCaseDetailSection();
+  bindSourceEvents();
   const section = document.getElementById("contractRenewalSection");
   setRenewalSectionVisible(true);
   section.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -101,6 +107,7 @@ export function resetContractRenewalSectionState() {
   state.intentLoading = false;
   resetHrProposalState();
   closeIntentForm();
+  resetSourcePanel();
 }
 
 const bindStandaloneRenewTrigger = () => {

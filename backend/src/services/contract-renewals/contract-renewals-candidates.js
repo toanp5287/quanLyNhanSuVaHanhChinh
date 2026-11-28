@@ -6,6 +6,7 @@ import {
   isIndefiniteContractType,
   isSchemaMissingError,
 } from "./contract-renewals-common.js";
+import { appendRenewalReadinessConditions } from "./contract-renewals-eligibility.js";
 
 export const buildBaseConditions = (user, filters) => {
   const scope = buildScopeClause(user);
@@ -88,6 +89,7 @@ export const getContractRenewalCandidates = async (user, filters) => {
     user,
     filters,
   );
+  await appendRenewalReadinessConditions(conditions, params);
   const whereClause = `WHERE ${conditions.join(" AND ")}`;
   const selectSql = CANDIDATE_SELECT.replaceAll("__AS_OF_EXPR__", asOfExpr);
 
