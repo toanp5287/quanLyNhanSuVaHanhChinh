@@ -37,6 +37,7 @@ import {
   saveOnlyOfficeCallbackFile,
   saveOnlyOfficeTemplateCallbackFile,
   submitContractApproval,
+  terminateContract,
   validateContractFilters,
   validateContractPayload,
   validateDraftContractPayload,

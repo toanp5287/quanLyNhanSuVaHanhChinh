@@ -33,6 +33,7 @@ import {
   requestContractSigningRevisionHandler,
   signContractHandler,
   submitContractApprovalHandler,
+  terminateContractHandler,
   downloadMyOfficialContractFileHandler,
   viewMyOfficialContractFileHandler,
   uploadContractFileHandler,
