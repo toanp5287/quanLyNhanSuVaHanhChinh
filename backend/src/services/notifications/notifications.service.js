@@ -158,13 +158,12 @@ export const createContractDecisionNotifications = async (
      FROM users u
      LEFT JOIN role_permissions rp ON rp.role_id = u.role_id
      LEFT JOIN permissions p ON p.id = rp.permission_id
-     WHERE u.is_active = 1
-       AND (
-         p.permission_code IN ('HR.CONTRACT_MANAGE', 'HR.PROFILE_MANAGE')
-         OR u.employee_id = ?
-         OR (u.id = ? AND u.role_id <> 'DIRECTOR')
-       )`,
-    [submittedBy, submittedBy],
+      WHERE u.is_active = 1
+        AND (
+          p.permission_code IN ('HR.CONTRACT_MANAGE', 'HR.PROFILE_MANAGE')
+          OR u.employee_id = ?
+        )`,
+    [submittedBy],
   );
   if (!recipients.length) return 0;
 
@@ -241,21 +240,16 @@ export const createContractSigningNotifications = async (
      FROM users u
      LEFT JOIN role_permissions rp ON rp.role_id = u.role_id
      LEFT JOIN permissions p ON p.id = rp.permission_id
-     LEFT JOIN contract_submission_history s ON s.id = ?
-     LEFT JOIN users submitter ON submitter.employee_id = s.submitted_by OR submitter.id = s.submitted_by
-     WHERE u.is_active = 1
-       AND (
-         p.permission_code IN ('HR.CONTRACT_MANAGE', 'HR.PROFILE_MANAGE', 'HR.CONTRACT_SIGN')
-         OR u.employee_id = ?
-         OR u.id = ?
-         OR submitter.id = u.id
-         OR u.role_id = 'DIRECTOR'
-       )`,
-    [
-      Number(payload.submissionId || 0),
-      Number(payload.signerId || 0),
-      Number(payload.signerId || 0),
-    ],
+      LEFT JOIN contract_submission_history s ON s.id = ?
+      LEFT JOIN users submitter ON submitter.employee_id = s.submitted_by
+      WHERE u.is_active = 1
+        AND (
+          p.permission_code IN ('HR.CONTRACT_MANAGE', 'HR.PROFILE_MANAGE')
+          OR u.employee_id = ?
+          OR submitter.id = u.id
+          OR u.role_id = 'DIRECTOR'
+        )`,
+    [Number(payload.submissionId || 0), Number(payload.signerId || 0)],
   );
   if (!recipients.length) return 0;
 
@@ -320,14 +314,14 @@ export const createContractSigningRevisionNotifications = async (
      FROM users u
      LEFT JOIN role_permissions rp ON rp.role_id = u.role_id
      LEFT JOIN permissions p ON p.id = rp.permission_id
-     LEFT JOIN contract_submission_history s ON s.id = ?
-     LEFT JOIN users submitter ON submitter.employee_id = s.submitted_by OR submitter.id = s.submitted_by
-     WHERE u.is_active = 1
-       AND (
-         p.permission_code IN ('HR.CONTRACT_MANAGE', 'HR.PROFILE_MANAGE')
-         OR submitter.id = u.id
-         OR u.role_id = 'DIRECTOR'
-       )`,
+      LEFT JOIN contract_submission_history s ON s.id = ?
+      LEFT JOIN users submitter ON submitter.employee_id = s.submitted_by
+      WHERE u.is_active = 1
+        AND (
+          p.permission_code IN ('HR.CONTRACT_MANAGE', 'HR.PROFILE_MANAGE')
+          OR submitter.id = u.id
+          OR u.role_id = 'DIRECTOR'
+        )`,
     [Number(payload.submissionId || 0)],
   );
   if (!recipients.length) return 0;
