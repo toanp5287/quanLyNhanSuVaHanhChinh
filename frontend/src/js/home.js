@@ -23,7 +23,7 @@ const CARD_PERMISSIONS = {
   "Tất cả nhân viên": ["HR.PROFILE_VIEW"],
   "Nhân viên đang làm": ["HR.PROFILE_VIEW"],
   "Nhân viên đã nghỉ": ["HR.PROFILE_VIEW"],
-  "Hợp đồng lao động": ["HR.CONTRACT_MANAGE", "HR.CONTRACT_SIGN"],
+  "Hợp đồng lao động": ["HR.CONTRACT_MANAGE"],
   "Sơ đồ phòng ban": ["HR.PROFILE_VIEW"],
   "Bảng chấm công tháng": ["ATT.VIEW"],
   "Phân ca làm việc": ["ATT.SHIFT_OT_MANAGE"],
@@ -94,11 +94,6 @@ const NAV_PERMISSIONS = {
 const ACTION_BUTTONS = {
   SUPER_ADMIN: [
     {
-      label: "Ký hợp đồng đã duyệt",
-      icon: "draw",
-      permission: "HR.CONTRACT_SIGN",
-    },
-    {
       label: "Cấp phát / Thu hồi thiết bị",
       icon: "inventory",
       permission: "ASSET.ALLOCATE_MANAGE",
@@ -165,11 +160,6 @@ const ACTION_BUTTONS = {
   ],
   CB_PAYROLL: [
     {
-      label: "Ký hợp đồng đã duyệt",
-      icon: "draw",
-      permission: "HR.CONTRACT_SIGN",
-    },
-    {
       label: "Chốt bảng công",
       icon: "task_alt",
       permission: "ATT.SHIFT_OT_MANAGE",
@@ -191,11 +181,6 @@ const ACTION_BUTTONS = {
     },
   ],
   OFFICE_ADMIN: [
-    {
-      label: "Ký hợp đồng đã duyệt",
-      icon: "draw",
-      permission: "HR.CONTRACT_SIGN",
-    },
     {
       label: "Nhập kho thiết bị",
       icon: "add_box",
@@ -382,6 +367,13 @@ const applyCardPermissions = (user) => {
 
     if (Array.isArray(requiredPermissions) && requiredPermissions.length) {
       allowed = hasAnyPermission(requiredPermissions, user);
+    }
+
+    if (
+      title === "Hợp đồng lao động" &&
+      String(user?.role_id || "").toUpperCase() === "DIRECTOR"
+    ) {
+      allowed = true;
     }
 
     if (

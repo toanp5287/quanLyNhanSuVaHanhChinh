@@ -4,6 +4,11 @@ import crypto from "node:crypto";
 import express from "express";
 import multer from "multer";
 import {
+  CONTRACT_DRAFT_ROOT,
+  CONTRACT_FILE_ROOT,
+  CONTRACT_TEMPLATE_ROOT,
+} from "../services/contracts/contract-paths.js";
+import {
   approveContractApprovalHandler,
   createContractHandler,
   createDraftContractHandler,
@@ -15,6 +20,7 @@ import {
   getContractDetailHandler,
   getContractEditorConfigHandler,
   getContractFileByTokenHandler,
+  getContractSignPreviewHandler,
   getMyOfficialContractEditorConfigHandler,
   listContractTemplatesHandler,
   listContractSignaturesHandler,
@@ -33,17 +39,16 @@ import {
   uploadContractFileHandler,
   uploadContractTemplateHandler,
 } from "../controllers/contracts/contracts.controller.js";
+import { requireRole, verifyToken } from "../middlewares/auth.middleware.js";
 import {
-  requirePermission,
-  requireRole,
-  verifyToken,
-} from "../middlewares/auth.middleware.js";
-import { hasPermission } from "../utils/helper.js";
+  canManageContracts,
+  canViewContracts,
+} from "../services/contracts/contracts.service.js";
 
 const draftStorage = multer.diskStorage({
   destination: (_req, _file, callback) => {
     const year = String(new Date().getFullYear());
-    const directory = path.resolve(process.cwd(), "uploads", "drafts", year);
+    const directory = path.resolve(CONTRACT_DRAFT_ROOT, year);
 
     try {
       fs.mkdirSync(directory, { recursive: true });
@@ -87,7 +92,7 @@ const handleDraftUpload = (req, res, next) => {
 
 const templateStorage = multer.diskStorage({
   destination: (_req, _file, callback) => {
-    const directory = path.resolve(process.cwd(), "uploads", "templates");
+    const directory = CONTRACT_TEMPLATE_ROOT;
 
     try {
       fs.mkdirSync(directory, { recursive: true });
@@ -132,7 +137,7 @@ const handleTemplateUpload = (req, res, next) => {
 const contractFileStorage = multer.diskStorage({
   destination: (_req, _file, callback) => {
     const year = String(new Date().getFullYear());
-    const directory = path.resolve(process.cwd(), "uploads", "contracts", year);
+    const directory = path.resolve(CONTRACT_FILE_ROOT, year);
 
     try {
       fs.mkdirSync(directory, { recursive: true });
@@ -142,7 +147,9 @@ const contractFileStorage = multer.diskStorage({
     }
   },
   filename: (_req, file, callback) => {
-    const extension = path.extname(file.originalname || "").toLowerCase();
+    const extension = /\.pdf$/i.test(path.extname(file.originalname || ""))
+      ? ".pdf"
+      : ".docx";
     callback(null, `${crypto.randomUUID()}${extension}`);
   },
 });
@@ -178,18 +185,22 @@ const handleContractFileUpload = (req, res, next) => {
 };
 
 const canListContracts = (req, res, next) => {
-  const role = String(req.user?.role_id || "").toUpperCase();
-  if (
-    role === "DIRECTOR" ||
-    hasPermission(req.user?.permissions, "HR.CONTRACT_MANAGE") ||
-    hasPermission(req.user?.permissions, "HR.CONTRACT_SIGN")
-  ) {
+  if (canViewContracts(req.user)) {
     return next();
   }
 
   return res.status(403).json({
     success: false,
     message: "Bạn không có quyền truy cập danh sách hợp đồng",
+  });
+};
+
+const requireContractManager = (req, res, next) => {
+  if (canManageContracts(req.user)) return next();
+
+  return res.status(403).json({
+    success: false,
+    message: "Bạn không có quyền quản lý hợp đồng",
   });
 };
 
@@ -200,35 +211,35 @@ routerContracts.get("/", verifyToken, canListContracts, listContracts);
 routerContracts.get(
   "/templates",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+  requireContractManager,
   listContractTemplatesHandler,
 );
 
 routerContracts.get(
   "/templates/:id/editor-config",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+  requireContractManager,
   getContractTemplateEditorConfigHandler,
 );
 
 routerContracts.get(
   "/templates/:id/preview",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+  requireContractManager,
   previewContractTemplateHandler,
 );
 
 routerContracts.get(
   "/templates/:id/file",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+  requireContractManager,
   downloadContractTemplateHandler,
 );
 
 routerContracts.post(
   "/templates",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+  requireContractManager,
   handleTemplateUpload,
   uploadContractTemplateHandler,
 );
@@ -236,8 +247,7 @@ routerContracts.post(
 routerContracts.post(
   "/draft",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  requirePermission("HR.PROFILE_MANAGE"),
+  requireContractManager,
   handleDraftUpload,
   createDraftContractHandler,
 );
@@ -296,6 +306,13 @@ routerContracts.get(
 );
 
 routerContracts.get(
+  "/:id/sign-preview",
+  verifyToken,
+  requireRole("DIRECTOR"),
+  getContractSignPreviewHandler,
+);
+
+routerContracts.get(
   "/:id/signatures",
   verifyToken,
   listContractSignaturesHandler,
@@ -320,8 +337,7 @@ routerContracts.post(
 routerContracts.post(
   "/:id/file",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  requirePermission("HR.PROFILE_MANAGE"),
+  requireContractManager,
   handleContractFileUpload,
   uploadContractFileHandler,
 );
@@ -329,8 +345,7 @@ routerContracts.post(
 routerContracts.post(
   "/:id/submit-approval",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  requirePermission("HR.PROFILE_MANAGE"),
+  requireContractManager,
   submitContractApprovalHandler,
 );
 
@@ -351,16 +366,14 @@ routerContracts.post(
 routerContracts.post(
   "/",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  requirePermission("HR.PROFILE_MANAGE"),
+  requireContractManager,
   createContractHandler,
 );
 
 routerContracts.put(
   "/:id/terminate",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  requirePermission("HR.PROFILE_MANAGE"),
+  requireContractManager,
   terminateContractHandler,
 );
 
