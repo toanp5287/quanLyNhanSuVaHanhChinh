@@ -105,6 +105,103 @@ const formatDateTime = (value) => {
   });
 };
 
+export const DOCUMENT_TEMPLATE_LABELS = {
+  resignation: "Đơn xin nghỉ việc",
+  "temporary-leave": "Đơn xin tạm nghỉ",
+};
+
+const templateCodeForRequestType = (type) =>
+  type === "TEMPORARY_LEAVE" ? "temporary-leave" : "resignation";
+
+export const requestDocumentTitle = (request) =>
+  request?.document_title ||
+  REQUEST_TYPES[request?.request_type] ||
+  "Văn bản đơn từ";
+
+export const requestDocumentTemplateLabel = (request) => {
+  const code =
+    request?.document_template_code || templateCodeForRequestType(request?.request_type);
+  return DOCUMENT_TEMPLATE_LABELS[code] || code || "Văn bản";
+};
+
+export const buildRequestDocumentHtml = (request = {}) => {
+  const isResignation = request.request_type !== "TEMPORARY_LEAVE";
+  const employee = `${request.full_name_at_submit || request.full_name || "—"} (${request.employee_code_at_submit || request.employee_code || "—"})`;
+  const department = request.department_name_at_submit || request.department_name || "—";
+  const period = isResignation
+    ? `kể từ ngày ${formatDate(request.last_working_date)}`
+    : `từ ngày ${formatDate(request.start_date)} đến ngày ${formatDate(request.end_date)}`;
+  const title = escapeHtml(requestDocumentTitle(request));
+  const reason = escapeHtml(request.reason || "..........");
+  const submitted = formatDate(request.submitted_at || request.created_at);
+
+  return `<h2 style="text-align: center;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập — Tự do — Hạnh phúc</h2>
+<p style="text-align: center;">---o0o---</p>
+<h2 style="text-align: center;">${title}</h2>
+<p style="text-align: center;">Số: ${escapeHtml(request.id ? `#${request.id}` : "..........")}/${new Date().getFullYear()}</p>
+<p>Kính gửi: Ban Giám đốc Công ty</p>
+<p>Tôi tên <strong>${escapeHtml(employee)}</strong>, công tác tại <strong>${escapeHtml(department)}</strong>, xin ${isResignation ? "chấm dứt hợp đồng lao động" : "tạm nghỉ"} ${escapeHtml(period)}.</p>
+<p><strong>Lý do:</strong> ${reason}</p>
+<p>Kính đề nghị Ban Giám đốc xem xét và giải quyết.</p>
+<p style="text-align: right;">${submitted === "—" ? "" : `ngày ${submitted}`}</p>
+<p style="text-align: right;"><strong>Người làm đơn</strong></p>
+<p style="text-align: right;">${escapeHtml(request.full_name_at_submit || request.full_name || "—")}</p>`;
+};
+
+const SIGNATURE_STAGE_LABELS = {
+  PENDING_DEPARTMENT: "Trưởng phòng",
+  PENDING_HR: "HR",
+  PENDING_DIRECTOR: "Giám đốc",
+};
+
+const signatureImageSrc = (value) => {
+  const source = String(value || "");
+  return /^data:image\/(png|jpeg|webp);base64,/.test(source) ? source : "";
+};
+
+export const appendRequestSignatures = (html, request) => {
+  const base = String(html || "").replace(
+    /<!-- HRM_SIGNATURE_BLOCK_START -->[\s\S]*?<!-- HRM_SIGNATURE_BLOCK_END -->/g,
+    "",
+  );
+  const signatures = Array.isArray(request?.signatures) ? request.signatures : [];
+  if (request?.status !== "APPROVED" || !signatures.length) return base;
+
+  const rows = signatures
+    .map((signature) => {
+      const source = signatureImageSrc(signature.signature_data);
+      const label =
+        SIGNATURE_STAGE_LABELS[signature.stage] ||
+        signature.role_id ||
+        "Người duyệt";
+      const signatureCell = source
+        ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}" style="max-width:180px;max-height:70px;object-fit:contain;">`
+        : `<span class="text-outline">Chưa có chữ ký</span>`;
+      return `<tr>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:28%;"><strong>${escapeHtml(label)}</strong><br>${escapeHtml(signature.signer_name || "—")}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;text-align:center;">${signatureCell}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:24%;">${escapeHtml(formatDateTime(signature.signed_at))}</td>
+      </tr>`;
+    })
+    .join("");
+
+  if (!rows) return base;
+
+  return `${base}
+<!-- HRM_SIGNATURE_BLOCK_START -->
+<h3 style="margin-top:24px;">Ký duyệt</h3>
+<table style="width:100%;border-collapse:collapse;font-size:12px;">
+  <tbody>${rows}</tbody>
+</table>
+<!-- HRM_SIGNATURE_BLOCK_END -->`;
+};
+
+export const getRequestDocumentHtml = (request) =>
+  appendRequestSignatures(
+    request?.document_content_html || buildRequestDocumentHtml(request),
+    request,
+  );
+
 const setText = (selector, value) => {
   const element = document.querySelector(selector);
   if (element) element.textContent = value;
@@ -467,7 +564,7 @@ const applyFormTypeUi = (type) => {
     "#employeeRequestFormSubtitle",
     isResignation
       ? "Khai báo ngày bắt đầu nghỉ và ngày làm việc cuối."
-      : "Khai báo thời gian tạm nghỉ và lý do.",
+      : "Khai báo thời gian tạm nghỉ và lý do. Quá 3 ngày hoặc do HR lập sẽ trình Giám đốc ký.",
   );
 
   document
@@ -572,6 +669,20 @@ const submitCreateForm = async (event) => {
       documentDraft.template_id || templateIdForRequestType(state.formType);
     payload.document_content_json = documentDraft.content || null;
     payload.document_content_html = documentDraft.html || "";
+  } else {
+    const formValues = getRequestFormValues();
+    const fallbackRequest = {
+      ...payload,
+      request_type: state.formType,
+      submitted_at: new Date().toISOString().slice(0, 10),
+      full_name_at_submit: formValues.fullName,
+      employee_code_at_submit: formValues.employeeCode,
+      department_name_at_submit: formValues.departmentName,
+    };
+    payload.document_title = requestDocumentTitle(fallbackRequest);
+    payload.document_template_code = templateCodeForRequestType(state.formType);
+    payload.document_content_json = null;
+    payload.document_content_html = buildRequestDocumentHtml(fallbackRequest);
   }
 
   const button = document.getElementById("btnSubmitEmployeeRequest");
