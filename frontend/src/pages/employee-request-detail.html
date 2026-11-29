@@ -85,6 +85,20 @@
           <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider mb-1">Lý do</p>
           <p class="whitespace-pre-wrap font-body-md text-body-md text-on-surface" id="detailReason">—</p>
         </div>
+
+        <div class="hidden mt-space-md pt-space-md border-t border-surface-variant" id="detailDocumentSection">
+          <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-sm">
+            <div>
+              <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Văn bản đính kèm</p>
+              <p class="font-body-md text-body-md text-on-surface font-semibold" id="detailDocumentTitle">—</p>
+            </div>
+            <span class="inline-flex items-center gap-1 rounded bg-primary-fixed px-2 py-0.5 font-label-sm text-label-sm text-on-primary-fixed">
+              <span class="material-symbols-outlined text-[14px]">description</span>
+              <span id="detailDocumentTemplate">—</span>
+            </span>
+          </div>
+          <div class="rounded border border-surface-variant bg-surface-container-low px-space-md py-space-sm text-body-sm text-body-sm" id="detailDocumentContent"></div>
+        </div>
       </section>
 
       <section
@@ -194,9 +208,19 @@
       >
         <div class="flex items-start gap-space-sm">
           <span class="material-symbols-outlined text-error shrink-0">cancel</span>
-          <div>
+          <div class="w-full">
             <h2 class="font-headline-sm text-headline-sm font-bold text-on-error-container">Lý do từ chối</h2>
             <p class="whitespace-pre-wrap font-body-md text-body-md mt-1" id="detailRejectionReason"></p>
+            <div class="hidden mt-space-sm pt-space-sm border-t border-error/20" id="detailRejectionDocument">
+              <p class="font-label-md text-label-md font-bold text-on-error-container">
+                Nội dung đơn lúc chờ duyệt
+              </p>
+              <p class="font-body-sm text-body-sm text-on-error-container mt-0.5" id="detailRejectionDocumentTitle"></p>
+              <div
+                class="mt-space-xs max-h-48 overflow-y-auto rounded border border-error/20 bg-surface-container-lowest p-space-sm font-body-sm text-body-sm text-on-surface"
+                id="detailRejectionDocumentContent"
+              ></div>
+            </div>
           </div>
         </div>
       </section>
@@ -305,7 +329,7 @@
         class="fixed inset-0 z-[130] hidden items-center justify-center bg-black/40 p-space-sm"
         id="modal-director-reject-request"
       >
-        <div class="w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant">
+        <div class="w-full max-w-3xl max-h-[calc(100vh-2rem)] overflow-y-auto bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant">
           <div class="flex items-center justify-between px-space-md py-space-sm border-b border-surface-variant">
             <div>
               <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Từ chối đơn</h2>
@@ -326,6 +350,22 @@
               class="hidden rounded-lg border border-error/30 bg-error-container px-space-md py-space-sm font-body-sm text-body-sm text-on-error-container"
               id="directorRejectError"
             ></div>
+            <div
+              class="hidden rounded-lg border border-surface-variant bg-surface-container-low p-space-sm"
+              id="directorRejectDocumentPreview"
+            >
+              <div class="flex flex-wrap items-center justify-between gap-space-xs mb-space-xs">
+                <p class="font-label-md text-label-md font-bold text-on-surface">
+                  Nội dung đơn lúc chờ duyệt
+                </p>
+                <span class="font-label-sm text-label-sm text-on-surface-variant" id="directorRejectDocumentTemplate"></span>
+              </div>
+              <p class="font-body-md text-body-md font-semibold text-on-surface mb-space-xs" id="directorRejectDocumentTitle"></p>
+              <div
+                class="max-h-64 overflow-y-auto rounded border border-surface-variant bg-surface-container-lowest p-space-sm font-body-sm text-body-sm text-on-surface"
+                id="directorRejectDocumentContent"
+              ></div>
+            </div>
             <div class="flex flex-col gap-1">
               <label class="font-label-md text-label-md font-semibold text-on-surface" for="directorRejectReason">
                 Lý do từ chối <span class="text-error">*</span>

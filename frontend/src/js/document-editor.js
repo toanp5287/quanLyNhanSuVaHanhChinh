@@ -55,10 +55,14 @@ const DEFAULT_MARGINS = { top: 20, right: 18, bottom: 20, left: 18 };
 const VERSION_LIMIT = 30;
 const FILE_DB_NAME = "hrm-document-editor-files";
 const FILE_STORE_NAME = "official-files";
+const REQUEST_CONTEXT_KEY = "hrm.documentEditor.requestContext";
+const REQUEST_DOCUMENT_DRAFT_KEY = "hrm.employeeRequest.documentDraft";
+const REQUEST_FORM_DRAFT_KEY = "hrm.employeeRequest.formDraft";
+const REQUEST_RETURN_KEY = "hrm.employeeRequest.reopenForm";
 const ROLE_CAPABILITIES = {
   SUPER_ADMIN: { view: true, edit: true, export: true, manage: true },
   HR_ADMIN: { view: true, edit: true, export: true, manage: true },
-  DIRECTOR: { view: true, edit: false, export: true, manage: false },
+  DIRECTOR: { view: true, edit: true, export: true, manage: false },
   OFFICE_ADMIN: { view: true, edit: false, export: true, manage: false },
   MANAGER: { view: true, edit: false, export: false, manage: false },
   EMPLOYEE: { view: true, edit: false, export: false, manage: false },
@@ -153,7 +157,7 @@ const DOCUMENT_TEMPLATES = [
     content: `
       <h2 style="text-align:center">BIÊN BẢN THANH LÝ HỢP ĐỒNG LAO ĐỘNG</h2>
       <p style="text-align:center">Số: {{document.number}}</p>
-      <p>Căn cứ đơn từ số <strong>{{request.id}}</strong> ngày {{request.submitted_date}} của nhân viên <strong>{{employee.full_name}}</strong>.</p>
+      <p>Căn cứ {{request.title}} số <strong>{{request.id}}</strong> ngày {{request.submitted_date}} và kết quả phê duyệt của nhân viên <strong>{{employee.full_name}}</strong>.</p>
       <p>Hôm nay, vào ngày {{document.date}}, tại trụ sở Công ty, chúng tôi gồm:</p>
       <p><strong>Đại diện Công ty:</strong> ................................................</p>
       <p><strong>Nhân viên:</strong> {{employee.full_name}} — {{employee.employee_code}}</p>
@@ -197,27 +201,6 @@ const DOCUMENT_TEMPLATES = [
       <p style="text-align:right">{{employee.full_name}}</p>
     `,
   },
-  {
-    id: "termination-decision",
-    name: "Quyết định chấm dứt hợp đồng",
-    description: "Quyết định chính thức dựa trên đơn từ đã được phê duyệt.",
-    title: "Quyết định chấm dứt hợp đồng lao động",
-    number: "QD-CĐ",
-    content: `
-      <h2 style="text-align:center">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập — Tự do — Hạnh phúc</h2>
-      <p style="text-align:center">---o0o---</p>
-      <h2 style="text-align:center">QUYẾT ĐỊNH CHẤM DỨT HỢP ĐỒNG LAO ĐỘNG</h2>
-      <p style="text-align:center">Số: {{document.number}}</p>
-      <p><strong>Đại diện Công ty:</strong> ................................................</p>
-      <p>Căn cứ đơn từ số <strong>{{request.id}}</strong> và kết quả phê duyệt <strong>{{request.status_label}}</strong>.</p>
-      <p><strong>QUYẾT ĐỊNH:</strong></p>
-      <p>Đình chỉ và chấm dứt hợp đồng lao động đối với ông/bà <strong>{{employee.full_name}}</strong>, mã nhân viên <strong>{{employee.employee_code}}</strong>, phòng ban <strong>{{employee.department_name}}</strong>, chức vụ <strong>{{employee.position_name}}</strong>, kể từ ngày <strong>{{request.last_working_date}}</strong>.</p>
-      <p>Lý do chấm dứt: {{request.reason}}.</p>
-      <p>Bộ phận Nhân sự thực hiện thủ tục thanh lý hợp đồng, bàn giao công việc và thanh toán các khoản phải trả theo quy định.</p>
-      <p style="text-align:right">{{document.date_long}}</p>
-      <p style="text-align:right"><strong>Đại diện Công ty</strong></p>
-    `,
-  },
 ];
 
 let editor = null;
@@ -236,6 +219,8 @@ let state = {
   viewingFileId: null,
   viewerObjectUrl: null,
   dirty: false,
+  requestContext: null,
+  requestDraft: null,
 };
 let pageMargins = { ...DEFAULT_MARGINS };
 
@@ -449,6 +434,25 @@ function isBackendId(value) {
 
 function apiErrorMessage(error, fallback) {
   return error?.response?.data?.message || error?.message || fallback;
+}
+
+function readSessionJson(key) {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function writeSessionJson(key, value) {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    showNotice("Không thể lưu dữ liệu tạm trên trình duyệt.", true);
+    return false;
+  }
 }
 
 function mapServerVersion(version = {}, index = 0) {
@@ -1161,6 +1165,63 @@ function buildPlaceholderValues() {
     "request.employee_code": request?.employee_code || employee.employee_code || "..........",
     "request.department_name": request?.department_name || employee.department_name || "..........",
   };
+
+  if (state.requestContext && state.requestDraft) {
+    const draft = state.requestDraft;
+    const isLiquidationFlow = String(state.requestContext.type || "").startsWith(
+      "LIQUIDATION_",
+    );
+
+    if (isLiquidationFlow) {
+      const draftEmployee = draft.employee || {};
+      values["employee.full_name"] =
+        draftEmployee.full_name || values["employee.full_name"];
+      values["employee.employee_code"] =
+        draftEmployee.employee_code || values["employee.employee_code"];
+      values["employee.department_name"] =
+        draftEmployee.department_name || values["employee.department_name"];
+      values["employee.position_name"] =
+        draftEmployee.position_name || values["employee.position_name"];
+      values["employee.hire_date"] =
+        formatDate(draftEmployee.hire_date) || values["employee.hire_date"];
+      values["request.id"] = draft.source_request_id || "..........";
+      values["request.title"] = "Đề xuất thanh lý hợp đồng";
+      values["request.reason"] = draft.reason || values["request.reason"];
+      values["request.last_working_date"] = draft.effective_date
+        ? formatDate(draft.effective_date)
+        : values["request.last_working_date"];
+      values["request.submitted_date"] = formatDate(
+        new Date().toISOString().slice(0, 10),
+      );
+      values["request.employee_name"] =
+        draftEmployee.full_name || values["request.employee_name"];
+      values["request.employee_code"] =
+        draftEmployee.employee_code || values["request.employee_code"];
+      values["request.department_name"] =
+        draftEmployee.department_name || values["request.department_name"];
+      values["liquidation.violation_reference"] =
+        draft.violation_reference || "";
+      values["liquidation.handover_note"] = draft.handover_note || "";
+      values["liquidation.settlement_note"] = draft.settlement_note || "";
+    } else {
+      values["request.title"] = draft.title || values["request.title"];
+      values["request.reason"] = draft.reason || values["request.reason"];
+      values["request.start_date"] = draft.startDate
+        ? formatDate(draft.startDate)
+        : values["request.start_date"];
+      values["request.end_date"] = draft.endDate
+        ? formatDate(draft.endDate)
+        : values["request.end_date"];
+      values["request.last_working_date"] = draft.lastWorkingDate
+        ? formatDate(draft.lastWorkingDate)
+        : values["request.last_working_date"];
+      values["request.submitted_date"] = formatDate(
+        new Date().toISOString().slice(0, 10),
+      );
+    }
+  }
+
+  return values;
 }
 
 function fillDocumentPlaceholders(notify = false) {
@@ -1272,6 +1333,121 @@ function populateTemplates() {
   ).join("");
   select.value = DOCUMENT_TEMPLATES[0]?.id || "";
   setText("#documentEditorTemplateHint", "Chọn mẫu rồi nhấn “Áp dụng mẫu” để thay thế nội dung hiện tại.");
+}
+
+function templateIdForRequestType(type) {
+  return type === "TEMPORARY_LEAVE" ? "temporary-leave" : "resignation";
+}
+
+function setupRequestFlow(context) {
+  if (!context) return false;
+
+  const templateId = context.template_id || templateIdForRequestType(context.type);
+  const draftKey = context.draft_key || REQUEST_DOCUMENT_DRAFT_KEY;
+  const formDraftKey = context.form_draft_key || REQUEST_FORM_DRAFT_KEY;
+  const savedDraft = readSessionJson(draftKey);
+  const formDraft = readSessionJson(formDraftKey);
+
+  state.requestContext = context;
+  state.requestDraft =
+    savedDraft && String(savedDraft.type) === String(context.type)
+      ? savedDraft
+      : formDraft && String(formDraft.type) === String(context.type)
+        ? formDraft
+        : formDraft || null;
+  state.can = { view: true, edit: true, export: true, manage: false };
+
+  const isLiquidationFlow = String(context.type || "").startsWith("LIQUIDATION_");
+  setText(
+    "#documentEditorTitle",
+    isLiquidationFlow ? "Soạn văn bản thanh lý hợp đồng" : "Soạn văn bản cho đơn từ",
+  );
+  setText(
+    "#documentEditorDescription",
+    isLiquidationFlow
+      ? "Biên bản đã tự điền từ đề xuất. Chỉnh sửa rồi nhấn “Lưu và quay lại đề xuất”."
+      : "Mẫu đã được chọn theo loại đơn. Chỉnh sửa nội dung rồi nhấn “Lưu và quay lại đơn”.",
+  );
+  setText("#documentEditorPermissionInfo", "Quyền: soạn văn bản đính kèm");
+
+  const templateSelect = document.getElementById("documentEditorTemplate");
+  if (templateSelect) templateSelect.value = templateId;
+  const returnButton = document.getElementById("btnReturnFromRequestDocument");
+  returnButton?.classList.remove("hidden");
+  const returnButtonLabel = returnButton?.querySelector("span:last-child");
+  if (returnButtonLabel) {
+    returnButtonLabel.textContent = isLiquidationFlow
+      ? "Lưu và quay lại đề xuất"
+      : "Lưu và quay lại đơn";
+  }
+
+  let initialContent = DEFAULT_CONTENT;
+  if (savedDraft?.content) {
+    initialContent = savedDraft.content;
+    setDocumentMeta(savedDraft.meta || {});
+    setText("#documentEditorStatus", "Đã tải lại văn bản bạn soạn trước đó.");
+  } else {
+    const template = DOCUMENT_TEMPLATES.find((item) => item.id === templateId);
+    if (template) {
+      initialContent = template.content;
+      setDocumentMeta({
+        title: template.title,
+        number: `01/${new Date().getFullYear()}/${template.number}`,
+      });
+      setText("#documentEditorTemplateHint", template.description);
+      const values = buildPlaceholderValues();
+      initialContent = initialContent.replace(
+        /\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g,
+        (match, key) => {
+          const value = values[key];
+          return value === undefined ? match : escapeHtml(value);
+        },
+      );
+      setText("#documentEditorStatus", `Đã nạp mẫu: ${template.name}.`);
+    }
+  }
+
+  if (editor && !editor.isDestroyed) editor.destroy();
+  createEditor(initialContent);
+  return true;
+}
+
+function saveRequestDocumentAndReturn() {
+  const context = state.requestContext;
+  if (!context || !editor || editor.isDestroyed) return;
+
+  const meta = getDocumentMeta();
+  const draftKey = context.draft_key || REQUEST_DOCUMENT_DRAFT_KEY;
+  const isLiquidationFlow = String(context.type || "").startsWith("LIQUIDATION_");
+  const saved = writeSessionJson(draftKey, {
+    type: context.type,
+    template_id: context.template_id || templateIdForRequestType(context.type),
+    title:
+      meta.title ||
+      DOCUMENT_TEMPLATES.find((item) => item.id === context.template_id)?.title ||
+      (isLiquidationFlow ? "Văn bản thanh lý hợp đồng" : "Văn bản đơn từ"),
+    number: meta.number || "",
+    meta,
+    content: editor.getJSON(),
+    html: editor.getHTML(),
+    saved_at: new Date().toISOString(),
+  });
+  if (!saved) return;
+
+  try {
+    sessionStorage.setItem(context.return_key || REQUEST_RETURN_KEY, "1");
+    sessionStorage.removeItem(REQUEST_CONTEXT_KEY);
+  } catch (error) {
+    showNotice("Không thể lưu trạng thái quay lại.", true);
+    return;
+  }
+
+  showNotice(
+    isLiquidationFlow
+      ? "Đã lưu biên bản. Đang quay lại đề xuất thanh lý..."
+      : "Đã lưu văn bản. Đang quay lại form tạo đơn...",
+  );
+  window.location.hash = context.return_hash || "#/don-tu";
 }
 
 function showNotice(message, isError = false) {
@@ -1452,7 +1628,7 @@ function applyPermissionUi() {
   setText("#documentEditorPermissionInfo", `Quyền: ${labels.join(" / ") || "Không"}`);
 }
 
-function createEditor() {
+function createEditor(initialContent = DEFAULT_CONTENT) {
   const element = document.getElementById("tiptapEditor");
   if (!element) return;
 
@@ -1480,7 +1656,7 @@ function createEditor() {
       Image.configure({ allowBase64: false }),
       CharacterCount.configure({ limit: null }),
     ],
-    content: DEFAULT_CONTENT,
+    content: initialContent,
     editorProps: {
       attributes: { class: "tiptap" },
     },
@@ -2501,6 +2677,12 @@ function bindOnce(element, eventName, handler) {
 function bindEvents() {
   if (state.bound) return;
 
+  bindOnce(
+    document.getElementById("btnReturnFromRequestDocument"),
+    "click",
+    saveRequestDocumentAndReturn,
+  );
+
   document.querySelectorAll("[data-editor-action]").forEach((button) => {
     bindOnce(button, "click", () => runAction(button.getAttribute("data-editor-action")));
   });
@@ -2621,15 +2803,18 @@ function bindEvents() {
   state.bound = true;
 }
 
-export function initDocumentEditor(user = getCurrentUser()) {
+export function initDocumentEditor(user = getCurrentUser(), options = {}) {
   if (!user) {
     logout();
     return;
   }
 
+  const requestContext = options.requestFlow ? readSessionJson(REQUEST_CONTEXT_KEY) : null;
   state = {
     user,
-    can: resolveCapabilities(user),
+    can: requestContext
+      ? { view: true, edit: true, export: true, manage: false }
+      : resolveCapabilities(user),
     bound: false,
     employees: [],
     requests: [],
@@ -2642,6 +2827,8 @@ export function initDocumentEditor(user = getCurrentUser()) {
     viewingFileId: null,
     viewerObjectUrl: null,
     dirty: false,
+    requestContext: null,
+    requestDraft: null,
   };
   state.lastEditedBy = currentEditorIdentity().edited_by;
   ensureViewMounted();
@@ -2655,17 +2842,25 @@ export function initDocumentEditor(user = getCurrentUser()) {
 
   createEditor();
   populateTemplates();
+  const inRequestFlow = setupRequestFlow(requestContext);
+  if (!inRequestFlow) {
+    document.getElementById("btnReturnFromRequestDocument")?.classList.add("hidden");
+  }
   bindEvents();
-  loadDraft(true);
-  renderSavedDocuments();
-  renderDocumentVersions();
-  fetchEmployees(true);
-  fetchRequests(true);
+  if (!inRequestFlow) {
+    loadDraft(true);
+    renderSavedDocuments();
+    renderDocumentVersions();
+    fetchEmployees(true);
+    fetchRequests(true);
+    renderOfficialFiles();
+  }
   updateToolbar();
   applyPermissionUi();
-  renderOfficialFiles();
-  void (async () => {
-    await syncDocumentsFromServer(true);
-    if (isBackendId(state.activeDocumentId)) await syncOfficialFilesFromServer(true);
-  })();
+  if (!inRequestFlow) {
+    void (async () => {
+      await syncDocumentsFromServer(true);
+      if (isBackendId(state.activeDocumentId)) await syncOfficialFilesFromServer(true);
+    })();
+  }
 }

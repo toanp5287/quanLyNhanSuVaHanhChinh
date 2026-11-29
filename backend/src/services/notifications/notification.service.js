@@ -362,6 +362,9 @@ export const notifyUsers = async (connection, userIds = [], data = {}) => {
     const row = await createNotification(connection, {
       ...data,
       recipient_user_id: userId,
+      dedupe_key: data.dedupe_key
+        ? `${data.dedupe_key}:${userId}`.slice(0, 150)
+        : null,
     });
     if (row) rows.push(row);
   }
@@ -426,6 +429,83 @@ export const resolveFaceAlertsForEmployee = async (connection, employeeId) => {
     [employeeId],
   );
 };
+
+const REQUEST_STAGE_NOTIFICATION_TYPES = {
+  PENDING_DEPARTMENT: "EMPLOYEE_REQUEST_PENDING",
+  PENDING_HR: "EMPLOYEE_REQUEST_PENDING_HR",
+  PENDING_DIRECTOR: "EMPLOYEE_REQUEST_PENDING_DIRECTOR",
+};
+
+const resolveStageNotifications = async (
+  connection,
+  entityId,
+  status,
+  typeMap,
+  payloadKey,
+) => {
+  const type = typeMap[status];
+  if (!type) return [];
+  await ensureNotificationSchema();
+
+  const [rows] = await connection.query(
+    `SELECT id, recipient_user_id
+       FROM notifications
+      WHERE is_resolved = 0
+        AND type = ?
+        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.${payloadKey}')) AS UNSIGNED) = ?`,
+    [type, Number(entityId)],
+  );
+  if (!rows.length) return [];
+
+  const placeholders = rows.map(() => "?").join(", ");
+  await connection.query(
+    `UPDATE notifications
+        SET is_resolved = 1, is_read = 1,
+            resolved_at = NOW(), read_at = COALESCE(read_at, NOW())
+      WHERE id IN (${placeholders})`,
+    rows.map((row) => row.id),
+  );
+
+  for (const row of rows) {
+    if (!row.recipient_user_id) continue;
+    writeEvent(row.recipient_user_id, "notification:resolved", {
+      id: row.id,
+      [payloadKey]: Number(entityId),
+    });
+  }
+  return rows;
+};
+
+export const resolveRequestStageNotifications = async (
+  connection,
+  requestId,
+  status,
+) =>
+  resolveStageNotifications(
+    connection,
+    requestId,
+    status,
+    REQUEST_STAGE_NOTIFICATION_TYPES,
+    "request_id",
+  );
+
+const LIQUIDATION_STAGE_NOTIFICATION_TYPES = {
+  PENDING_HR: "LIQUIDATION_PENDING_HR",
+  PENDING_DIRECTOR: "LIQUIDATION_PENDING_DIRECTOR",
+};
+
+export const resolveLiquidationStageNotifications = async (
+  connection,
+  liquidationId,
+  status,
+) =>
+  resolveStageNotifications(
+    connection,
+    liquidationId,
+    status,
+    LIQUIDATION_STAGE_NOTIFICATION_TYPES,
+    "liquidation_id",
+  );
 
 export const getBootstrap = async (user) => {
   await ensureNotificationSchema();

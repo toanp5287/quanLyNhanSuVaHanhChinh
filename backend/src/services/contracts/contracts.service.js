@@ -1156,6 +1156,15 @@ export const getContractList = async (user, filters = {}) => {
     );
   } else if (filters.status === "SIGNED") {
     conditions.push("c.approval_status = 'SIGNED'");
+  } else if (filters.status === "TERMINATED") {
+    conditions.push(
+      `c.status = 'TERMINATED'
+        AND EXISTS (
+          SELECT 1 FROM liquidation_requests lr
+           WHERE lr.employee_id = c.employee_id
+             AND lr.status = 'COMPLETED'
+        )`,
+    );
   } else if (filters.status && filters.status !== "ALL") {
     conditions.push("c.status = ?");
     params.push(filters.status);
@@ -3960,7 +3969,14 @@ export const getContractSummary = async (user, filters = {}) => {
       SUM(CASE WHEN c.status = 'ACTIVE' THEN 1 ELSE 0 END) AS active_count,
       SUM(CASE WHEN c.status = 'EXPIRING_SOON' THEN 1 ELSE 0 END) AS expiring_count,
       SUM(CASE WHEN c.status = 'EXPIRED' THEN 1 ELSE 0 END) AS expired_count,
-      SUM(CASE WHEN c.status = 'TERMINATED' THEN 1 ELSE 0 END) AS terminated_count,
+      SUM(CASE
+        WHEN c.status = 'TERMINATED'
+          AND EXISTS (
+            SELECT 1 FROM liquidation_requests lr
+             WHERE lr.employee_id = c.employee_id
+               AND lr.status = 'COMPLETED'
+          )
+        THEN 1 ELSE 0 END) AS terminated_count,
       SUM(CASE WHEN c.approval_status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pending_count,
       SUM(CASE WHEN c.approval_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected_count,
       SUM(CASE

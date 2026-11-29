@@ -7,6 +7,7 @@ import {
 } from "../services/auth.service.js";
 import api from "../services/api.js";
 import { requireDevicePermission } from "../services/deviceSecurity.js";
+import { UI_PERMISSIONS, getUiAccess } from "../utils/uiAccess.js";
 import { Human } from "@vladmandic/human";
 
 const ROLE_LABELS = {
@@ -29,7 +30,7 @@ const CARD_PERMISSIONS = {
   "Phân ca làm việc": ["ATT.SHIFT_OT_MANAGE"],
   "Dữ liệu máy chấm công": ["ATT.VIEW"],
   "Làm thêm giờ (OT)": ["ATT.SHIFT_OT_MANAGE", "ESS.SELF_PROFILE"],
-  "Giải trình đi muộn/về sớm": ["ATT.VIEW"],
+  "Giải trình đi muộn/về sớm": ["ATT.LATE_EXPLAIN_SELF", "ATT.LATE_EXPLAIN_APPROVE", "ATT.LATE_EXPLAIN_HR_VERIFY", "ATT.LATE_EXPLAIN_POLICY"],
   "Quỹ phép năm": ["LEAVE.QUOTA_MANAGE", "LEAVE.VIEW_REQUEST"],
   "Đơn xin nghỉ phép": ["LEAVE.VIEW_REQUEST", "LEAVE.APPROVE"],
   "Tạo & Kết chuyển phép": ["LEAVE.QUOTA_MANAGE"],
@@ -65,8 +66,10 @@ const CARD_PERMISSIONS = {
   "Báo hỏng & Đền bù": ["ASSET.VIEW_OWN", "ASSET.ALLOCATE_MANAGE"],
   "Cổng thông tin cá nhân": [],
   "Lịch sử chấm công": ["ESS.SELF_PROFILE"],
-  "Tạo đơn từ trực tuyến": ["LEAVE.VIEW_REQUEST"],
-  "Trung tâm Phê duyệt": ["LEAVE.APPROVE", "ATT.SHIFT_OT_MANAGE"],
+  "Tạo đơn từ trực tuyến": ["LEAVE.VIEW_REQUEST", "ESS.SELF_PROFILE"],
+  "Đề xuất thanh lý hợp đồng": [],
+  "Chữ ký của tôi": [],
+  "Trung tâm Phê duyệt": [...UI_PERMISSIONS.approvals],
   "Bản tin & Nội quy công ty": [],
   "Dashboard Biến động nhân sự": ["BI.DASHBOARD_VIEW"],
   "Báo cáo Chi phí quỹ lương": ["BI.DASHBOARD_VIEW"],
@@ -89,6 +92,8 @@ const NAV_PERMISSIONS = {
   "bao-cao": ["BI.DASHBOARD_VIEW"],
   "thong-tin-noi-bo": [],
   "cham-cong": ["ATT.VIEW"],
+  "phan-quyen": UI_PERMISSIONS.system,
+  "quan-ly-thiet-bi": UI_PERMISSIONS.system,
 };
 
 const ACTION_BUTTONS = {
@@ -316,49 +321,11 @@ const setupHeaderUser = (user) => {
   });
 };
 
-const applyCategoryActions = (user) => {
+const applyCardPermissions = (user) => {
   document.querySelectorAll(".hrm-module-actions").forEach((el) => el.remove());
 
-  const actions = (ACTION_BUTTONS[user.role_id] || []).filter((action) =>
-    hasPermission(action.permission, user),
-  );
-
-  const grouped = new Map();
-
-  actions.forEach((action) => {
-    const category = ACTION_CATEGORY[action.label];
-    if (!category) return;
-
-    if (!grouped.has(category)) grouped.set(category, []);
-    grouped.get(category).push(action);
-  });
-
-  grouped.forEach((items, category) => {
-    const content = document.querySelector(
-      `.category-block[data-category="${category}"] .category-content`,
-    );
-    if (!content) return;
-
-    const wrapper = document.createElement("div");
-    wrapper.className =
-      "hrm-module-actions flex flex-wrap gap-space-xs pb-space-sm mb-space-sm border-b border-surface-variant";
-    wrapper.innerHTML = items
-      .map(
-        (action) => `
-          <button type="button" class="hrm-action-btn h-9 px-space-md rounded bg-primary text-on-primary hover:bg-primary-container font-label-md text-label-md flex items-center gap-1.5 transition-colors" data-action="${escapeHtml(action.label)}">
-            <span class="material-symbols-outlined text-[18px]">${escapeHtml(action.icon)}</span>
-            ${escapeHtml(action.label)}
-          </button>
-        `,
-      )
-      .join("");
-
-    content.insertBefore(wrapper, content.firstChild);
-  });
-};
-
-const applyCardPermissions = (user) => {
   const cards = document.querySelectorAll(".action-card");
+  const access = getUiAccess(user);
 
   cards.forEach((card) => {
     const title = card.getAttribute("data-title") || "";
@@ -378,37 +345,57 @@ const applyCardPermissions = (user) => {
 
     if (
       title === "Trung tâm Phê duyệt" &&
-      !["MANAGER", "DIRECTOR", "HR_ADMIN"].includes(user.role_id)
+      !hasAnyPermission(UI_PERMISSIONS.approvals, user)
     ) {
       allowed = false;
     }
 
-    if (title === "Trung tâm Phê duyệt" && user.role_id === "HR_ADMIN") {
-      const heading = card.querySelector("h4");
-      if (heading) heading.textContent = "Đơn chờ HR xử lý";
+    if (title === "Chữ ký của tôi" && user.role_id !== "DIRECTOR") {
+      allowed = false;
     }
 
-    if (title === "Trung tâm Phê duyệt" && user.role_id === "DIRECTOR") {
+    if (
+      title === "Đề xuất thanh lý hợp đồng" &&
+      !["MANAGER", "HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"].includes(user.role_id)
+    ) {
+      allowed = false;
+    }
+
+    if (title === "Trung tâm Phê duyệt") {
       const heading = card.querySelector("h4");
-      if (heading) heading.textContent = "Đơn chờ Giám đốc duyệt";
+      if (hasAnyPermission(["PAY.RUN_PAYROLL", "P3.CALCULATE_APPROVE"], user)) {
+        if (heading) heading.textContent = "Đơn chờ Giám đốc duyệt";
+        card.setAttribute("data-title", "Đơn chờ Giám đốc duyệt");
+      } else if (
+        hasAnyPermission(["HR.PROFILE_MANAGE", "ATT.LATE_EXPLAIN_HR_VERIFY"], user)
+      ) {
+        if (heading) heading.textContent = "Đơn chờ HR xử lý";
+        card.setAttribute("data-title", "Đơn chờ HR xử lý");
+      } else {
+        if (heading) heading.textContent = "Trung tâm Phê duyệt";
+        card.setAttribute("data-title", "Trung tâm Phê duyệt");
+      }
+    }
+
+    if (
+      !access.canViewEmployees &&
+      ["Tất cả nhân viên", "Nhân viên đang làm", "Nhân viên đã nghỉ", "Sơ đồ phòng ban"].includes(
+        title,
+      )
+    ) {
+      allowed = false;
+    }
+
+    if (
+      !access.canViewEmployees &&
+      title === "Tất cả nhân viên" &&
+      hasPermission("ESS.SELF_PROFILE", user)
+    ) {
+      const heading = card.querySelector("h4");
       const description = card.querySelector("p");
-      if (description) {
-        description.textContent = "Danh sách đơn trình Giám đốc và trạng thái xử lý.";
-      }
-    }
-
-    if (user.data_scope === "SELF") {
-      if (["Nhân viên đang làm", "Nhân viên đã nghỉ", "Sơ đồ phòng ban"].includes(title)) {
-        allowed = false;
-      }
-
-      if (title === "Tất cả nhân viên") {
-        const heading = card.querySelector("h4");
-        const description = card.querySelector("p");
-        if (heading) heading.textContent = "Hồ sơ cá nhân & JD";
-        if (description) description.textContent = "Thông tin cá nhân và mô tả công việc";
-        card.setAttribute("data-title", "Hồ sơ cá nhân & JD");
-      }
+      if (heading) heading.textContent = "Hồ sơ cá nhân & JD";
+      if (description) description.textContent = "Thông tin cá nhân và mô tả công việc";
+      card.setAttribute("data-title", "Hồ sơ cá nhân & JD");
     }
 
     if (!allowed) {
@@ -430,12 +417,13 @@ const applyCardPermissions = (user) => {
     );
     if (countBadge) countBadge.textContent = String(visibleCards.length);
 
-    const hasActions = Boolean(section.querySelector(".hrm-module-actions"));
-    section.style.display = visibleCards.length || hasActions ? "block" : "none";
+    section.style.display = visibleCards.length ? "block" : "none";
   });
 };
 
 const applyNavPermissions = (user) => {
+  const access = getUiAccess(user);
+
   document.querySelectorAll("aside nav a[data-path]").forEach((link) => {
     const path = link.getAttribute("data-path");
     const requiredPermissions = NAV_PERMISSIONS[path];
@@ -445,15 +433,25 @@ const applyNavPermissions = (user) => {
       allowed = hasAnyPermission(requiredPermissions, user);
     }
 
-    if (!allowed) {
-      link.style.display = "none";
+    if (path === "nhan-su" && !access.canViewEmployees) {
+      allowed = false;
     }
+
+    if (path === "phan-quyen" && !access.canManageSystem) {
+      allowed = false;
+    }
+
+    if (path === "quan-ly-thiet-bi" && !access.canManageDevices) {
+      allowed = false;
+    }
+
+    link.style.display = allowed ? "" : "none";
   });
 };
 
 const ensurePermissionsNav = (user) => {
   const nav = document.querySelector("aside nav");
-  if (!nav || user?.role_id !== "SUPER_ADMIN") return;
+  if (!nav || !getUiAccess(user).canManageSystem) return;
 
   const adminLinks = [
     { path: "phan-quyen", title: "Phân quyền", icon: "admin_panel_settings" },
@@ -1496,12 +1494,203 @@ const bindActions = () => {
       window.dispatchEvent(new CustomEvent("hrm:logout-request"));
     });
 
-  document.querySelectorAll(".hrm-action-btn").forEach((button) => {
-    button.addEventListener("click", () => {
-      const action = button.getAttribute("data-action") || "thao tác";
-      showToast(`Đã ghi nhận yêu cầu: ${action}`);
+};
+
+const signatureCanvasState = {
+  drawing: false,
+  hasDrawn: false,
+  lastPoint: null,
+};
+
+const setSignatureNotice = (message, isError = false) => {
+  const element = document.getElementById("signatureModalNotice");
+  if (!element) return;
+  element.textContent = message || "";
+  element.className = `font-label-sm text-label-sm ${
+    isError ? "text-red-600" : "text-on-surface-variant"
+  }`;
+};
+
+const showSignaturePreview = (source) => {
+  const preview = document.getElementById("signaturePreview");
+  const image = document.getElementById("signaturePreviewImage");
+  if (!preview || !image || !source) return;
+  image.src = source;
+  preview.classList.remove("hidden");
+};
+
+const loadSavedSignature = async () => {
+  const preview = document.getElementById("signaturePreview");
+  preview?.classList.add("hidden");
+  try {
+    const response = await api.get("/signatures/me");
+    const source = response.data?.data?.signature_data;
+    if (source) showSignaturePreview(source);
+  } catch (error) {
+    if (error.response?.status !== 403) {
+      setSignatureNotice(
+        error.response?.data?.message || "Không thể tải chữ ký đã lưu",
+        true,
+      );
+    }
+  }
+};
+
+const prepareSignatureCanvas = () => {
+  const canvas = document.getElementById("signatureCanvas");
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(rect.width * ratio));
+  canvas.height = Math.max(1, Math.round(rect.height * ratio));
+
+  const context = canvas.getContext("2d");
+  context.scale(ratio, ratio);
+  context.lineWidth = 2.2;
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  context.strokeStyle = "#1f2937";
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, rect.width, rect.height);
+
+  signatureCanvasState.drawing = false;
+  signatureCanvasState.hasDrawn = false;
+  signatureCanvasState.lastPoint = null;
+  return context;
+};
+
+const getSignaturePoint = (canvas, event) => {
+  const rect = canvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+};
+
+const openSignatureModal = () => {
+  const modal = document.getElementById("modal-signature");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  setSignatureNotice("");
+  prepareSignatureCanvas();
+  loadSavedSignature();
+};
+
+const closeSignatureModal = () => {
+  const modal = document.getElementById("modal-signature");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+};
+
+const saveCurrentSignature = async () => {
+  const canvas = document.getElementById("signatureCanvas");
+  if (!canvas) return;
+  if (!signatureCanvasState.hasDrawn) {
+    setSignatureNotice("Vui lòng vẽ chữ ký trước khi lưu.", true);
+    return;
+  }
+
+  try {
+    const signatureData = canvas.toDataURL("image/png");
+    const response = await api.put("/signatures/me", {
+      signature_data: signatureData,
     });
-  });
+    showSignaturePreview(response.data?.data?.signature_data || signatureData);
+    setSignatureNotice(
+      "Đã lưu chữ ký. Hệ thống sẽ tự dùng chữ ký này khi bạn duyệt đơn.",
+    );
+    showToast(response.data?.message || "Đã lưu chữ ký");
+  } catch (error) {
+    setSignatureNotice(
+      error.response?.data?.message || "Không thể lưu chữ ký",
+      true,
+    );
+  }
+};
+
+const bindSignatureModal = () => {
+  const modal = document.getElementById("modal-signature");
+  if (!modal) return;
+
+  const canvas = document.getElementById("signatureCanvas");
+  if (canvas && modal.dataset.signatureBound !== "1") {
+    modal.dataset.signatureBound = "1";
+    const context = canvas.getContext("2d");
+
+    canvas.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      const point = getSignaturePoint(canvas, event);
+      signatureCanvasState.drawing = true;
+      signatureCanvasState.lastPoint = point;
+      signatureCanvasState.hasDrawn = true;
+      canvas.setPointerCapture(event.pointerId);
+      context.beginPath();
+      context.arc(point.x, point.y, 1.1, 0, Math.PI * 2);
+      context.fillStyle = "#1f2937";
+      context.fill();
+    });
+
+    canvas.addEventListener("pointermove", (event) => {
+      if (!signatureCanvasState.drawing) return;
+      event.preventDefault();
+      const point = getSignaturePoint(canvas, event);
+      context.beginPath();
+      context.moveTo(
+        signatureCanvasState.lastPoint.x,
+        signatureCanvasState.lastPoint.y,
+      );
+      context.lineTo(point.x, point.y);
+      context.stroke();
+      signatureCanvasState.lastPoint = point;
+    });
+
+    const finishDrawing = (event) => {
+      if (!signatureCanvasState.drawing) return;
+      signatureCanvasState.drawing = false;
+      signatureCanvasState.lastPoint = null;
+      try {
+        canvas.releasePointerCapture(event.pointerId);
+      } catch {}
+    };
+
+    canvas.addEventListener("pointerup", finishDrawing);
+    canvas.addEventListener("pointercancel", finishDrawing);
+
+    document
+      .getElementById("btnCloseSignatureModal")
+      ?.addEventListener("click", closeSignatureModal);
+    document
+      .getElementById("btnCancelSignature")
+      ?.addEventListener("click", closeSignatureModal);
+    document
+      .getElementById("btnClearSignature")
+      ?.addEventListener("click", () => {
+        prepareSignatureCanvas();
+        setSignatureNotice("");
+      });
+    document
+      .getElementById("btnSaveSignature")
+      ?.addEventListener("click", saveCurrentSignature);
+  }
+
+  const openButton = document.getElementById("btnOpenSignatureModal");
+  if (openButton && openButton.dataset.signatureBound !== "1") {
+    openButton.dataset.signatureBound = "1";
+    openButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openSignatureModal();
+    });
+  }
+
+  const signatureCard = document.querySelector(
+    '.action-card[data-title="Chữ ký của tôi"]',
+  );
+  if (signatureCard && signatureCard.dataset.signatureBound !== "1") {
+    signatureCard.dataset.signatureBound = "1";
+    signatureCard.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      openSignatureModal();
+    });
+  }
 };
 
 export const setupShell = (user = getCurrentUser()) => {
@@ -1517,12 +1706,26 @@ export const setupShell = (user = getCurrentUser()) => {
     document.querySelectorAll("body > #modal-faceid-enroll").forEach(modal => modal.remove());
     document.body.appendChild(mountedFaceModal);
   }
+  const mountedSignatureModal = document.querySelector("#app #modal-signature");
+  if (mountedSignatureModal) {
+    document.querySelectorAll("body > #modal-signature").forEach(modal => modal.remove());
+    document.body.appendChild(mountedSignatureModal);
+  }
 
   setupHeaderUser(user);
   ensurePermissionsNav(user);
   applyNavPermissions(user);
   bindActions();
+  bindSignatureModal();
   promptFaceEnrollmentIfMissing(user);
+};
+
+export const applyUiPermissions = (user = getCurrentUser()) => {
+  if (!user) return;
+
+  ensurePermissionsNav(user);
+  applyNavPermissions(user);
+  applyCardPermissions(user);
 };
 
 export const initHome = (user = getCurrentUser()) => {
@@ -1535,6 +1738,5 @@ export const initHome = (user = getCurrentUser()) => {
   if (!workspace) return;
 
   setupShell(user);
-  applyCategoryActions(user);
   applyCardPermissions(user);
 };
