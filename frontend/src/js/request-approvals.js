@@ -6,6 +6,9 @@ import {
   ACTIVE_STATUSES,
   REQUEST_TYPES,
   STATUS_META,
+  getRequestDocumentHtml,
+  requestDocumentTemplateLabel,
+  requestDocumentTitle,
 } from "./employee-requests.js";
 
 const STATUS_ROUTES = {
@@ -558,6 +561,26 @@ const hideRejectError = () => {
   error.classList.add("hidden");
 };
 
+const renderRejectDocument = (id) => {
+  const preview = document.getElementById("rejectRequestDocumentPreview");
+  if (!preview) return;
+
+  const request = state.requests.find(
+    (item) => Number(item.id) === Number(id),
+  );
+  preview.classList.toggle("hidden", !request);
+  if (!request) return;
+
+  setText("#rejectRequestDocumentTitle", requestDocumentTitle(request));
+  setText(
+    "#rejectRequestDocumentTemplate",
+    requestDocumentTemplateLabel(request),
+  );
+
+  const content = document.getElementById("rejectRequestDocumentContent");
+  if (content) content.innerHTML = getRequestDocumentHtml(request);
+};
+
 const openRejectModal = (id) => {
   const modal = document.getElementById("modal-reject-request");
   const form = document.getElementById("rejectRequestForm");
@@ -567,6 +590,7 @@ const openRejectModal = (id) => {
   form.reset();
   hideRejectError();
   setText("#rejectRequestSubtitle", `Đơn #${id}`);
+  renderRejectDocument(id);
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 };

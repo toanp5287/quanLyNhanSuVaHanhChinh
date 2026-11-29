@@ -91,8 +91,8 @@ const authorizeRequest = async (
       success: false,
       message:
         error.name === "TokenExpiredError"
-          ? "Token d? h?t h?n, vui l?ng dang nh?p l?i"
-          : "Token kh?ng h?p l?",
+          ? "Token đã hết hạn, vui lòng đăng nhập lại"
+          : "Token không hợp lệ",
     });
   }
 };

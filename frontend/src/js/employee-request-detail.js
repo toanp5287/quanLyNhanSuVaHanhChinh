@@ -9,6 +9,9 @@ import { setupShell } from "./home.js";
 import {
   REQUEST_TYPES,
   STATUS_META,
+  getRequestDocumentHtml,
+  requestDocumentTemplateLabel,
+  requestDocumentTitle,
 } from "./employee-requests.js";
 
 const ACTION_META = {
@@ -386,6 +389,22 @@ const renderResubmitSection = (request) => {
   );
 };
 
+const renderRejectionDocument = (request, rejectAction) => {
+  const container = document.getElementById("detailRejectionDocument");
+  if (!container) return;
+
+  container.classList.toggle("hidden", !rejectAction || !request);
+  if (!rejectAction || !request) return;
+
+  setText(
+    "#detailRejectionDocumentTitle",
+    `${requestDocumentTitle(request)} • ${requestDocumentTemplateLabel(request)}`,
+  );
+
+  const content = document.getElementById("detailRejectionDocumentContent");
+  if (content) content.innerHTML = getRequestDocumentHtml(request);
+};
+
 const canViewHrProfile = () =>
   state.currentUser?.role_id === "HR_ADMIN" &&
   (hasPermission("HR.PROFILE_MANAGE", state.currentUser) ||
@@ -493,6 +512,23 @@ const hideDirectorRejectError = () => {
   error.classList.add("hidden");
 };
 
+const renderDirectorRejectDocument = (request) => {
+  const preview = document.getElementById("directorRejectDocumentPreview");
+  if (!preview) return;
+
+  preview.classList.toggle("hidden", !request);
+  if (!request) return;
+
+  setText("#directorRejectDocumentTitle", requestDocumentTitle(request));
+  setText(
+    "#directorRejectDocumentTemplate",
+    requestDocumentTemplateLabel(request),
+  );
+
+  const content = document.getElementById("directorRejectDocumentContent");
+  if (content) content.innerHTML = getRequestDocumentHtml(request);
+};
+
 const openDirectorRejectModal = () => {
   const modal = document.getElementById("modal-director-reject-request");
   const form = document.getElementById("directorRejectRequestForm");
@@ -501,6 +537,7 @@ const openDirectorRejectModal = () => {
   form.reset();
   hideDirectorRejectError();
   setText("#directorRejectSubtitle", `Đơn #${state.request?.id ?? "—"}`);
+  renderDirectorRejectDocument(state.request);
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 };
@@ -881,6 +918,13 @@ const renderDetail = (request) => {
   setText("#detailSubmittedAt", formatDateTime(request.submitted_at));
   setText("#detailReason", request.reason || "—");
 
+  const documentSection = document.getElementById("detailDocumentSection");
+  documentSection?.classList.remove("hidden");
+  setText("#detailDocumentTitle", requestDocumentTitle(request));
+  setText("#detailDocumentTemplate", requestDocumentTemplateLabel(request));
+  const documentContent = document.getElementById("detailDocumentContent");
+  if (documentContent) documentContent.innerHTML = getRequestDocumentHtml(request);
+
   renderHrActions(request);
   renderDirectorActions(request);
   renderHrProfile(request);
@@ -895,6 +939,7 @@ const renderDetail = (request) => {
   const rejectionBox = document.getElementById("detailRejectionBox");
   rejectionBox?.classList.toggle("hidden", !rejectAction);
   setText("#detailRejectionReason", rejectAction?.comment || "");
+  renderRejectionDocument(request, rejectAction);
 
   renderResubmitSection(request);
   renderAttachments(request);
