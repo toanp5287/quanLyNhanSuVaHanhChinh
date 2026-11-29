@@ -1407,7 +1407,7 @@
       aria-modal="true"
       aria-labelledby="contractSignTitle"
     >
-      <div class="w-full max-w-lg rounded-xl bg-surface-container-lowest shadow-2xl">
+      <div class="w-full max-w-5xl rounded-xl bg-surface-container-lowest shadow-2xl max-h-[95vh] overflow-hidden flex flex-col">
         <div class="flex items-start justify-between gap-space-md px-space-lg py-space-md border-b border-surface-variant">
           <div>
             <h3 class="font-headline-sm text-headline-sm font-bold text-on-surface" id="contractSignTitle">Ký chính thức hợp đồng</h3>
@@ -1417,7 +1417,7 @@
             <span class="material-symbols-outlined text-[20px]">close</span>
           </button>
         </div>
-        <div class="p-space-lg flex flex-col gap-space-md">
+        <div class="p-space-lg flex flex-col gap-space-md overflow-y-auto">
           <div class="rounded-lg bg-surface-container-low p-space-md space-y-1.5">
             <div class="flex items-center justify-between gap-space-md">
               <span class="font-body-sm text-body-sm text-on-surface-variant">Mã hợp đồng</span>
@@ -1433,9 +1433,46 @@
             </div>
           </div>
           <div class="rounded-lg border border-sky-300 bg-sky-50 p-space-md font-body-sm text-body-sm text-sky-900">
-            Hệ thống sẽ sao chép đúng file đã được Giám đốc phê duyệt thành bản chính thức, lưu thông tin người ký và cập nhật trạng thái hợp đồng. Đây là xác nhận nội bộ, không tạo chữ ký điện tử.
+            Hệ thống sẽ tạo bản PDF chính thức từ file đã được phê duyệt, chèn chữ ký theo vị trí bạn chọn, lưu dấu vết và cập nhật trạng thái hợp đồng. Đây là xác nhận nội bộ, không phải chữ ký số.
           </div>
           <div id="contractSignErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-md"></div>
+          <div class="flex flex-col gap-space-sm">
+            <div class="flex items-center justify-between gap-space-sm">
+              <span class="font-label-md text-label-md font-semibold text-on-surface">Bản xem trước PDF</span>
+              <div class="flex items-center gap-1 flex-wrap justify-end">
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnContractSignPrevPage" type="button">Trước</button>
+                <span class="font-body-sm text-body-sm text-on-surface-variant min-w-[72px] text-center" id="contractSignPageInfo">Trang -/-</span>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnContractSignNextPage" type="button">Sau</button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnContractSignZoomOut" type="button">-</button>
+                <span class="font-body-sm text-body-sm text-on-surface-variant min-w-[52px] text-center" id="contractSignZoomInfo">100%</span>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnContractSignZoomIn" type="button">+</button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnContractSignFitWidth" type="button">Fit</button>
+              </div>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2 overflow-auto max-h-[45vh]" id="contractSignPreviewViewport">
+              <div class="relative mx-auto w-fit" id="contractSignPreviewStage">
+                <canvas id="contractSignPdfCanvas" class="block bg-white shadow-sm"></canvas>
+                <div id="contractSignPlacement" class="absolute border-2 border-sky-600 bg-sky-200/20 cursor-move hidden" style="left:0;top:0;width:160px;height:64px;">
+                  <img id="contractSignPlacementImg" alt="Chữ ký" class="w-full h-full object-contain pointer-events-none select-none" />
+                  <div id="contractSignPlacementHandle" class="absolute -right-1.5 -bottom-1.5 w-3 h-3 bg-sky-600 border border-white cursor-se-resize"></div>
+                </div>
+              </div>
+            </div>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">Kéo để đặt vị trí chữ ký. Kéo góc để thay đổi kích thước. Vị trí được lưu theo tọa độ trang PDF.</p>
+          </div>
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center justify-between gap-space-sm">
+              <span class="font-label-md text-label-md font-semibold text-on-surface">Chữ ký Giám đốc <span class="text-error">*</span></span>
+              <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" id="btnClearContractSignature" type="button">
+                <span class="material-symbols-outlined text-[16px]">ink_eraser</span>
+                Xóa chữ ký
+              </button>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2">
+              <canvas id="contractSignatureCanvas" class="block w-full h-40 rounded bg-white touch-none cursor-crosshair" style="touch-action:none;"></canvas>
+            </div>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">Ký bằng chuột hoặc màn hình cảm ứng. Chữ ký sẽ được chèn vào bản PDF chính thức.</p>
+          </div>
           <label class="flex items-start gap-2 cursor-pointer">
             <input class="mt-0.5 w-4 h-4 accent-primary" id="contractConfirmSignCheck" type="checkbox" />
             <span class="font-body-sm text-body-sm text-on-surface">Tôi xác nhận đã kiểm tra nội dung hợp đồng và ký chính thức với tư cách người có thẩm quyền.</span>

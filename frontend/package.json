@@ -24,6 +24,7 @@
     "axios": "^1.21.1",
     "docx": "^9.16.0",
     "docx-preview": "^0.4.1",
-    "html2pdf.js": "^0.14.0"
+    "html2pdf.js": "^0.14.0",
+    "pdfjs-dist": "^4.10.38"
   }
 }
