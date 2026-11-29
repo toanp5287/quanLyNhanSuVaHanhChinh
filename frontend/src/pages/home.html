@@ -2597,6 +2597,33 @@
                   <!-- Card 11.3 -->
                   <div
                     class="action-card h-[76px] p-[10px_14px] bg-surface-container-lowest hover:bg-surface-container-low rounded shadow-sm hover:shadow-md transition-all flex items-center justify-between cursor-pointer group"
+                    data-title="Đề xuất thanh lý hợp đồng"
+                  >
+                    <div class="flex items-center gap-3 min-w-0">
+                      <div
+                        class="w-11 h-11 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
+                      >
+                        <span class="material-symbols-outlined text-[28px]">assignment_return</span>
+                      </div>
+                      <div class="min-w-0">
+                        <h4 class="font-body-lg text-body-lg font-bold text-on-surface truncate group-hover:text-primary transition-colors">
+                          Đề xuất thanh lý hợp đồng
+                        </h4>
+                        <p class="font-label-sm text-label-sm text-outline truncate">
+                          HR xác minh, Giám đốc ký
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      class="w-7 h-7 rounded text-outline hover:text-on-surface hover:bg-surface-variant flex items-center justify-center shrink-0"
+                      type="button"
+                    >
+                      <span class="material-symbols-outlined text-[18px]">more_vert</span>
+                    </button>
+                  </div>
+                  <!-- Card 11.4 -->
+                  <div
+                    class="action-card h-[76px] p-[10px_14px] bg-surface-container-lowest hover:bg-surface-container-low rounded shadow-sm hover:shadow-md transition-all flex items-center justify-between cursor-pointer group"
                     data-title="Trung tâm Phê duyệt"
                   >
                     <div class="flex items-center gap-3 min-w-0">
@@ -2664,6 +2691,44 @@
                     >
                       <span class="material-symbols-outlined text-[18px]"
                         >more_vert</span
+                      >
+                    </button>
+                  </div>
+                  <div
+                    class="action-card h-[76px] p-[10px_14px] bg-surface-container-lowest hover:bg-surface-container-low rounded shadow-sm hover:shadow-md transition-all flex items-center justify-between cursor-pointer group"
+                    data-title="Chữ ký của tôi"
+                  >
+                    <div class="flex items-center gap-3 min-w-0">
+                      <div
+                        class="w-11 h-11 rounded-lg bg-rose-50 text-rose-600 flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform"
+                      >
+                        <span
+                          class="material-symbols-outlined text-[28px]"
+                          style="font-variation-settings: &quot;FILL&quot; 1"
+                          >draw</span
+                        >
+                      </div>
+                      <div class="min-w-0">
+                        <h4
+                          class="font-body-lg text-body-lg font-bold text-on-surface truncate group-hover:text-primary transition-colors"
+                        >
+                          Chữ ký của tôi
+                        </h4>
+                        <p
+                          class="font-label-sm text-label-sm text-outline truncate"
+                        >
+                          Vẽ và lưu chữ ký dùng khi duyệt đơn
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      id="btnOpenSignatureModal"
+                      class="w-7 h-7 rounded text-outline hover:text-on-surface hover:bg-surface-variant flex items-center justify-center shrink-0"
+                      type="button"
+                      aria-label="Thêm chữ ký"
+                    >
+                      <span class="material-symbols-outlined text-[18px]"
+                        >add</span
                       >
                     </button>
                   </div>
@@ -2970,6 +3035,68 @@
                         <span class="material-symbols-outlined text-[18px]">check_circle</span>
                         <span>Lưu mẫu khuôn mặt</span>
                       </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                class="fixed inset-0 z-[140] hidden items-center justify-center bg-black/40 p-space-sm"
+                id="modal-signature"
+              >
+                <div class="w-full max-w-lg bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant">
+                  <div class="flex items-center justify-between px-space-md py-space-sm border-b border-surface-variant">
+                    <div>
+                      <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Chữ ký Giám đốc</h2>
+                      <p class="font-body-sm text-body-sm text-on-surface-variant">Vẽ chữ ký bằng chuột hoặc cảm ứng. Chữ ký sẽ tự dùng khi duyệt đơn.</p>
+                    </div>
+                    <button
+                      id="btnCloseSignatureModal"
+                      class="w-8 h-8 rounded text-on-surface-variant hover:bg-surface-container-high flex items-center justify-center"
+                      type="button"
+                      aria-label="Đóng"
+                    >
+                      <span class="material-symbols-outlined text-[20px]">close</span>
+                    </button>
+                  </div>
+                  <div class="p-space-md flex flex-col gap-space-sm">
+                    <div
+                      class="hidden rounded border border-emerald-200 bg-emerald-50 p-space-sm"
+                      id="signaturePreview"
+                    >
+                      <p class="font-label-sm text-label-sm font-semibold text-emerald-800 mb-space-xs">Chữ ký đã lưu</p>
+                      <img id="signaturePreviewImage" class="max-h-20 max-w-full object-contain" alt="Chữ ký đã lưu">
+                    </div>
+                    <canvas
+                      id="signatureCanvas"
+                      class="w-full h-44 rounded border border-surface-variant bg-surface-container-low touch-none cursor-crosshair"
+                    ></canvas>
+                    <p class="font-label-sm text-label-sm text-on-surface-variant" id="signatureModalNotice"></p>
+                    <div class="flex flex-col sm:flex-row sm:justify-between gap-space-xs pt-space-sm border-t border-surface-variant">
+                      <button
+                        id="btnClearSignature"
+                        class="h-9 px-space-md rounded border border-surface-variant text-on-surface hover:bg-surface-container-high font-label-lg text-label-lg"
+                        type="button"
+                      >
+                        Xóa nét vẽ
+                      </button>
+                      <div class="flex gap-space-xs">
+                        <button
+                          id="btnCancelSignature"
+                          class="h-9 px-space-md rounded border border-surface-variant text-on-surface hover:bg-surface-container-high font-label-lg text-label-lg"
+                          type="button"
+                        >
+                          Đóng
+                        </button>
+                        <button
+                          id="btnSaveSignature"
+                          class="h-9 px-space-md rounded bg-primary text-on-primary hover:bg-primary-container font-label-lg text-label-lg flex items-center gap-1.5"
+                          type="button"
+                        >
+                          <span class="material-symbols-outlined text-[18px]">save</span>
+                          Lưu chữ ký
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
