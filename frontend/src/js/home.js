@@ -66,7 +66,9 @@ const CARD_PERMISSIONS = {
   "Báo hỏng & Đền bù": ["ASSET.VIEW_OWN", "ASSET.ALLOCATE_MANAGE"],
   "Cổng thông tin cá nhân": [],
   "Lịch sử chấm công": ["ESS.SELF_PROFILE"],
-  "Tạo đơn từ trực tuyến": ["LEAVE.VIEW_REQUEST"],
+  "Tạo đơn từ trực tuyến": ["LEAVE.VIEW_REQUEST", "ESS.SELF_PROFILE"],
+  "Đề xuất thanh lý hợp đồng": [],
+  "Chữ ký của tôi": [],
   "Trung tâm Phê duyệt": [...UI_PERMISSIONS.approvals],
   "Bản tin & Nội quy công ty": [],
   "Dashboard Biến động nhân sự": ["BI.DASHBOARD_VIEW"],
@@ -352,6 +354,17 @@ const applyCardPermissions = (user) => {
     if (
       title === "Trung tâm Phê duyệt" &&
       !hasAnyPermission(UI_PERMISSIONS.approvals, user)
+    ) {
+      allowed = false;
+    }
+
+    if (title === "Chữ ký của tôi" && user.role_id !== "DIRECTOR") {
+      allowed = false;
+    }
+
+    if (
+      title === "Đề xuất thanh lý hợp đồng" &&
+      !["MANAGER", "HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"].includes(user.role_id)
     ) {
       allowed = false;
     }
@@ -1491,6 +1504,203 @@ const bindActions = () => {
 
 };
 
+const signatureCanvasState = {
+  drawing: false,
+  hasDrawn: false,
+  lastPoint: null,
+};
+
+const setSignatureNotice = (message, isError = false) => {
+  const element = document.getElementById("signatureModalNotice");
+  if (!element) return;
+  element.textContent = message || "";
+  element.className = `font-label-sm text-label-sm ${
+    isError ? "text-red-600" : "text-on-surface-variant"
+  }`;
+};
+
+const showSignaturePreview = (source) => {
+  const preview = document.getElementById("signaturePreview");
+  const image = document.getElementById("signaturePreviewImage");
+  if (!preview || !image || !source) return;
+  image.src = source;
+  preview.classList.remove("hidden");
+};
+
+const loadSavedSignature = async () => {
+  const preview = document.getElementById("signaturePreview");
+  preview?.classList.add("hidden");
+  try {
+    const response = await api.get("/signatures/me");
+    const source = response.data?.data?.signature_data;
+    if (source) showSignaturePreview(source);
+  } catch (error) {
+    if (error.response?.status !== 403) {
+      setSignatureNotice(
+        error.response?.data?.message || "Không thể tải chữ ký đã lưu",
+        true,
+      );
+    }
+  }
+};
+
+const prepareSignatureCanvas = () => {
+  const canvas = document.getElementById("signatureCanvas");
+  if (!canvas) return null;
+  const rect = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(rect.width * ratio));
+  canvas.height = Math.max(1, Math.round(rect.height * ratio));
+
+  const context = canvas.getContext("2d");
+  context.scale(ratio, ratio);
+  context.lineWidth = 2.2;
+  context.lineCap = "round";
+  context.lineJoin = "round";
+  context.strokeStyle = "#1f2937";
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, rect.width, rect.height);
+
+  signatureCanvasState.drawing = false;
+  signatureCanvasState.hasDrawn = false;
+  signatureCanvasState.lastPoint = null;
+  return context;
+};
+
+const getSignaturePoint = (canvas, event) => {
+  const rect = canvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+};
+
+const openSignatureModal = () => {
+  const modal = document.getElementById("modal-signature");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  setSignatureNotice("");
+  prepareSignatureCanvas();
+  loadSavedSignature();
+};
+
+const closeSignatureModal = () => {
+  const modal = document.getElementById("modal-signature");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+};
+
+const saveCurrentSignature = async () => {
+  const canvas = document.getElementById("signatureCanvas");
+  if (!canvas) return;
+  if (!signatureCanvasState.hasDrawn) {
+    setSignatureNotice("Vui lòng vẽ chữ ký trước khi lưu.", true);
+    return;
+  }
+
+  try {
+    const signatureData = canvas.toDataURL("image/png");
+    const response = await api.put("/signatures/me", {
+      signature_data: signatureData,
+    });
+    showSignaturePreview(response.data?.data?.signature_data || signatureData);
+    setSignatureNotice(
+      "Đã lưu chữ ký. Hệ thống sẽ tự dùng chữ ký này khi bạn duyệt đơn.",
+    );
+    showToast(response.data?.message || "Đã lưu chữ ký");
+  } catch (error) {
+    setSignatureNotice(
+      error.response?.data?.message || "Không thể lưu chữ ký",
+      true,
+    );
+  }
+};
+
+const bindSignatureModal = () => {
+  const modal = document.getElementById("modal-signature");
+  if (!modal) return;
+
+  const canvas = document.getElementById("signatureCanvas");
+  if (canvas && modal.dataset.signatureBound !== "1") {
+    modal.dataset.signatureBound = "1";
+    const context = canvas.getContext("2d");
+
+    canvas.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      const point = getSignaturePoint(canvas, event);
+      signatureCanvasState.drawing = true;
+      signatureCanvasState.lastPoint = point;
+      signatureCanvasState.hasDrawn = true;
+      canvas.setPointerCapture(event.pointerId);
+      context.beginPath();
+      context.arc(point.x, point.y, 1.1, 0, Math.PI * 2);
+      context.fillStyle = "#1f2937";
+      context.fill();
+    });
+
+    canvas.addEventListener("pointermove", (event) => {
+      if (!signatureCanvasState.drawing) return;
+      event.preventDefault();
+      const point = getSignaturePoint(canvas, event);
+      context.beginPath();
+      context.moveTo(
+        signatureCanvasState.lastPoint.x,
+        signatureCanvasState.lastPoint.y,
+      );
+      context.lineTo(point.x, point.y);
+      context.stroke();
+      signatureCanvasState.lastPoint = point;
+    });
+
+    const finishDrawing = (event) => {
+      if (!signatureCanvasState.drawing) return;
+      signatureCanvasState.drawing = false;
+      signatureCanvasState.lastPoint = null;
+      try {
+        canvas.releasePointerCapture(event.pointerId);
+      } catch {}
+    };
+
+    canvas.addEventListener("pointerup", finishDrawing);
+    canvas.addEventListener("pointercancel", finishDrawing);
+
+    document
+      .getElementById("btnCloseSignatureModal")
+      ?.addEventListener("click", closeSignatureModal);
+    document
+      .getElementById("btnCancelSignature")
+      ?.addEventListener("click", closeSignatureModal);
+    document
+      .getElementById("btnClearSignature")
+      ?.addEventListener("click", () => {
+        prepareSignatureCanvas();
+        setSignatureNotice("");
+      });
+    document
+      .getElementById("btnSaveSignature")
+      ?.addEventListener("click", saveCurrentSignature);
+  }
+
+  const openButton = document.getElementById("btnOpenSignatureModal");
+  if (openButton && openButton.dataset.signatureBound !== "1") {
+    openButton.dataset.signatureBound = "1";
+    openButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      openSignatureModal();
+    });
+  }
+
+  const signatureCard = document.querySelector(
+    '.action-card[data-title="Chữ ký của tôi"]',
+  );
+  if (signatureCard && signatureCard.dataset.signatureBound !== "1") {
+    signatureCard.dataset.signatureBound = "1";
+    signatureCard.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      openSignatureModal();
+    });
+  }
+};
+
 export const setupShell = (user = getCurrentUser()) => {
   if (!user) {
     logout();
@@ -1504,11 +1714,17 @@ export const setupShell = (user = getCurrentUser()) => {
     document.querySelectorAll("body > #modal-faceid-enroll").forEach(modal => modal.remove());
     document.body.appendChild(mountedFaceModal);
   }
+  const mountedSignatureModal = document.querySelector("#app #modal-signature");
+  if (mountedSignatureModal) {
+    document.querySelectorAll("body > #modal-signature").forEach(modal => modal.remove());
+    document.body.appendChild(mountedSignatureModal);
+  }
 
   setupHeaderUser(user);
   ensurePermissionsNav(user);
   applyNavPermissions(user);
   bindActions();
+  bindSignatureModal();
   promptFaceEnrollmentIfMissing(user);
 };
 

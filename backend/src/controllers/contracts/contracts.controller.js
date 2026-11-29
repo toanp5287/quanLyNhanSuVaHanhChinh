@@ -34,7 +34,6 @@ import {
   saveOnlyOfficeCallbackFile,
   saveOnlyOfficeTemplateCallbackFile,
   submitContractApproval,
-  terminateContract,
   validateContractFilters,
   validateContractPayload,
   validateDraftContractPayload,
@@ -1275,36 +1274,3 @@ export const createContractHandler = async (req, res) => {
   }
 };
 
-export const terminateContractHandler = async (req, res) => {
-  const contractId = Number(req.params.id);
-
-  if (!Number.isInteger(contractId) || contractId <= 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Hợp đồng cần thanh lý không hợp lệ",
-    });
-  }
-
-  try {
-    const result = await terminateContract(req.user, contractId);
-
-    if (result.notFound) {
-      return res.status(404).json({
-        success: false,
-        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
-      });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: "Đã thanh lý hợp đồng lao động",
-      contract_id: result.contract_id,
-    });
-  } catch (error) {
-    console.error("Lỗi thanh lý hợp đồng:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Có lỗi xảy ra khi thanh lý hợp đồng lao động",
-    });
-  }
-};

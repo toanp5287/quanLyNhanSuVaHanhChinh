@@ -12,6 +12,7 @@ const fail = (message, status = 400) =>
 
 const FULL_ROLES = ["SUPER_ADMIN", "HR_ADMIN"];
 const VIEW_ONLY_ROLES = ["MANAGER", "EMPLOYEE", "CB_PAYROLL"];
+const EDIT_ROLES = [...FULL_ROLES, "DIRECTOR"];
 const EXPORT_ROLES = [...FULL_ROLES, "DIRECTOR", "OFFICE_ADMIN"];
 const VIEW_ALL_ROLES = [...EXPORT_ROLES];
 const VIEW_ROLES = [...EXPORT_ROLES, ...VIEW_ONLY_ROLES];
@@ -273,49 +274,6 @@ const TEMPLATES = {
         paragraph([textNode("{{employee.full_name}}")], { textAlign: "right" }),
       ),
   },
-  "termination-decision": {
-    id: "termination-decision",
-    name: "Quyết định chấm dứt hợp đồng",
-    description: "Quyết định chấm dứt hợp đồng lao động theo đề xuất đã duyệt.",
-    title: "Quyết định chấm dứt hợp đồng lao động",
-    number: "QD-CĐ",
-    document_type: "TERMINATION_DECISION",
-    build: () =>
-      doc(
-        heading("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM"),
-        paragraph([textNode("Độc lập — Tự do — Hạnh phúc")], {
-          textAlign: "center",
-        }),
-        paragraph([textNode("---o0o---")], { textAlign: "center" }),
-        heading("QUYẾT ĐỊNH CHẤM DỨT HỢP ĐỒNG LAO ĐỘNG"),
-        paragraph([textNode("Số: {{document.number}}")], {
-          textAlign: "center",
-        }),
-        paragraph([strongText("Giám đốc Công ty")]),
-        paragraph([strongText("Căn cứ: "), textNode("{{request.title}} số {{request.id}}")]),
-        paragraph([strongText("Quyết định: ")]),
-        paragraph([
-          textNode(
-            "Đình chỉ và chấm dứt hợp đồng lao động đối với ông/bà ",
-          ),
-          strongText("{{employee.full_name}}"),
-          textNode(", mã nhân viên "),
-          strongText("{{employee.employee_code}}"),
-          textNode(", phòng ban "),
-          strongText("{{employee.department_name}}"),
-          textNode(", chức vụ "),
-          strongText("{{employee.position_name}}"),
-          textNode(", kể từ ngày "),
-          strongText("{{request.last_working_date}}"),
-          textNode("."),
-        ]),
-        paragraph([
-          textNode("Giao Phòng Nhân sự thực hiện thủ tục thanh lý hợp đồng, bàn giao công việc và thanh toán các khoản phải trả theo quy định."),
-        ]),
-        paragraph([textNode("{{document.date_long}}")], { textAlign: "right" }),
-        paragraph([strongText("Giám đốc Công ty")], { textAlign: "right" }),
-      ),
-  },
 };
 
 const resolveCapabilities = (user) => {
@@ -333,7 +291,7 @@ const resolveCapabilities = (user) => {
 
   return {
     view: VIEW_ROLES.includes(user.role_id),
-    edit: FULL_ROLES.includes(user.role_id),
+    edit: EDIT_ROLES.includes(user.role_id),
     export: EXPORT_ROLES.includes(user.role_id),
     manage: FULL_ROLES.includes(user.role_id),
   };

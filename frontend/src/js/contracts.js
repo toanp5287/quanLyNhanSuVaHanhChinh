@@ -57,7 +57,7 @@ const STATUS_META = {
     route: "#/hop-dong/qua-han",
   },
   TERMINATED: {
-    title: "Hợp đồng đã thanh lý",
+    title: "Hợp đồng đã chấm dứt",
     subtitle: "Hồ sơ hợp đồng đã chấm dứt hiệu lực để tra cứu khi cần.",
     route: "#/hop-dong/da-thanh-ly",
   },
@@ -72,7 +72,7 @@ const STATUS_BADGES = {
   ACTIVE: { label: "Hiện hành", badge: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
   EXPIRING_SOON: { label: "Sắp hết hạn", badge: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
   EXPIRED: { label: "Quá hạn", badge: "bg-red-50 text-red-700", dot: "bg-red-500" },
-  TERMINATED: { label: "Đã thanh lý", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
+  TERMINATED: { label: "Đã chấm dứt", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
 };
 
 const APPROVAL_ACTION_META = {
@@ -83,7 +83,7 @@ const APPROVAL_ACTION_META = {
   DIRECTOR_REJECT: { label: "Giám đốc từ chối", badge: "bg-red-50 text-red-700", dot: "bg-red-500" },
   SIGN_OFFICIAL: { label: "Ký chính thức", badge: "bg-emerald-50 text-emerald-700", dot: "bg-emerald-500" },
   SIGN_REVISION_REQUEST: { label: "Yêu cầu chỉnh sửa sau duyệt", badge: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
-  TERMINATE: { label: "Thanh lý hợp đồng", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
+  TERMINATE: { label: "Chấm dứt hợp đồng", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
   FILE_UPLOAD: { label: "Upload file hợp đồng", badge: "bg-blue-50 text-blue-700", dot: "bg-blue-500" },
   FILE_REPLACE: { label: "Thay thế file hợp đồng", badge: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
   FILE_DELETE: { label: "Xóa file hợp đồng", badge: "bg-red-50 text-red-700", dot: "bg-red-500" },
@@ -590,9 +590,6 @@ const renderRows = () => {
         state.canManage && contract.status !== "TERMINATED"
           ? `<button type="button" class="w-8 h-8 rounded hover:bg-surface-container-high text-primary flex items-center justify-center" data-contract-action="renew" data-contract-id="${escapeHtml(contract.id)}" title="Gia hạn / Tái ký">
               <span class="material-symbols-outlined text-[18px]">autorenew</span>
-            </button>
-            <button type="button" class="w-8 h-8 rounded hover:bg-error-container text-error flex items-center justify-center" data-contract-action="terminate" data-contract-id="${escapeHtml(contract.id)}" title="Thanh lý hợp đồng">
-              <span class="material-symbols-outlined text-[18px]">contract_delete</span>
             </button>`
           : "";
 
@@ -1609,7 +1606,7 @@ const getDurationText = (startDate, endDate) => {
 const getRemainingText = (contract) => {
   if (contract.status === "TERMINATED") {
     return {
-      label: "Đã thanh lý",
+      label: "Đã chấm dứt",
       className: "text-on-surface-variant",
     };
   }
@@ -2328,13 +2325,11 @@ const renderContractDetail = () => {
   const canAct =
     Boolean(contract) && state.canManage && contract.status !== "TERMINATED";
   const renewButton = document.getElementById("contractDetailRenew");
-  const terminateButton = document.getElementById("contractDetailTerminate");
 
-  for (const button of [renewButton, terminateButton]) {
-    if (!button) continue;
-    button.hidden = !canAct;
-    button.classList.toggle("hidden", !canAct);
-    button.classList.toggle("flex", canAct);
+  if (renewButton) {
+    renewButton.hidden = !canAct;
+    renewButton.classList.toggle("hidden", !canAct);
+    renewButton.classList.toggle("flex", canAct);
   }
 
   const canReview =
@@ -3159,7 +3154,7 @@ const openRenewalCandidateDetail = (item) => {
   state.detailContract = contract;
   renderContractDetail(contract);
 
-  for (const id of ["contractDetailRenew", "contractDetailTerminate"]) {
+  for (const id of ["contractDetailRenew"]) {
     const button = document.getElementById(id);
     if (!button) continue;
     button.hidden = true;
@@ -3523,7 +3518,7 @@ const submitContractForm = async (event, user) => {
 
 const confirmTerminate = async (user) => {
   if (!state.terminateContract) {
-    setTerminateError("Vui lòng chọn hợp đồng cần thanh lý.");
+    setTerminateError("Vui lòng chọn hợp đồng cần chấm dứt.");
     return;
   }
 
@@ -3542,13 +3537,13 @@ const confirmTerminate = async (user) => {
     await api.put(`/contracts/${state.terminateContract.id}/terminate`);
 
     closeModal("modal-contract-terminate");
-    showToast("Đã thanh lý hợp đồng lao động");
+    showToast("Đã chấm dứt hợp đồng lao động");
     state.terminateContract = null;
     await loadContracts(user);
   } catch (error) {
     setTerminateError(
       error.response?.data?.message ||
-        "Không thể thanh lý hợp đồng. Vui lòng thử lại.",
+        "Không thể chấm dứt hợp đồng. Vui lòng thử lại.",
     );
   } finally {
     if (button) {
@@ -3613,7 +3608,7 @@ const bindEvents = (user) => {
 
   document
     .getElementById("btnTerminateContract")
-    ?.addEventListener("click", openTerminatePicker);
+    ?.addEventListener("click", () => setStatus(user, "TERMINATED"));
 
   document.getElementById("contractsChips")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-clear-contract-filter]");
@@ -3652,9 +3647,6 @@ const bindEvents = (user) => {
     } else if (action === "renew") {
       closeContractDetail();
       openRenewForm(contract);
-    } else {
-      closeContractDetail();
-      openTerminate(contract);
     }
   });
 
@@ -3769,15 +3761,6 @@ const bindEvents = (user) => {
       closeContractDetail();
       openRenewForm(contract);
     });
-  document
-    .getElementById("contractDetailTerminate")
-    ?.addEventListener("click", () => {
-      const contract = state.detailContract;
-      if (!contract) return;
-      closeContractDetail();
-      openTerminate(contract);
-    });
-
   document.querySelectorAll("[data-contract-detail-tab]").forEach((button) => {
     button.addEventListener("click", () => {
       const nextTab = button.dataset.contractDetailTab || "info";
