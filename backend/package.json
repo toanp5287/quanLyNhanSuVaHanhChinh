@@ -7,7 +7,9 @@
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "nodemon index.js",
     "migrate:device-security": "node scripts/migrate-device-security.js",
-    "migrate:employee-request-document": "node scripts/migrate-employee-request-document.js"
+    "migrate:employee-request-document": "node scripts/migrate-employee-request-document.js",
+    "migrate:signatures": "node scripts/migrate-signatures.js",
+    "migrate:liquidation": "node scripts/migrate-liquidation.js"
   },
   "keywords": [],
   "author": "",

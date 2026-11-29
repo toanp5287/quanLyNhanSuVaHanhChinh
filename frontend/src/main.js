@@ -33,6 +33,7 @@ import {
   getApprovalStatusFromHash,
   initRequestApprovals,
 } from "./js/request-approvals.js";
+import { initLiquidation } from "./js/liquidation.js";
 import { initDocumentEditor } from "./js/document-editor.js";
 import {
   clearSession,
@@ -350,6 +351,19 @@ function showRequestApprovals(user, status = "ALL") {
   initRequestApprovals(user, status);
 }
 
+function showLiquidation(user) {
+  const allowedRoles = ["MANAGER", "HR_ADMIN", "SUPER_ADMIN", "DIRECTOR"];
+  if (!user || !allowedRoles.includes(user.role_id)) {
+    clearHash();
+    showHome(user);
+    return;
+  }
+
+  mountPage(homeHtml);
+  setupShell(user);
+  initLiquidation(user);
+}
+
 function showDocumentEditor(user, inRequestFlow = false) {
   if (!user) {
     clearHash();
@@ -360,6 +374,8 @@ function showDocumentEditor(user, inRequestFlow = false) {
   mountPage(homeHtml);
   setupShell(user);
   initDocumentEditor(user, { requestFlow: inRequestFlow });
+  window.scrollTo(0, 0);
+  app?.scrollTo?.(0, 0);
 }
 
 function renderRouteView(user) {
@@ -377,7 +393,10 @@ function renderRouteView(user) {
       if (raw) {
         const context = JSON.parse(raw);
         if (context?.return_hash && context.return_hash !== hash) {
-          sessionStorage.setItem("hrm.employeeRequest.reopenForm", "1");
+          sessionStorage.setItem(
+            context.return_key || "hrm.employeeRequest.reopenForm",
+            "1",
+          );
           sessionStorage.removeItem("hrm.documentEditor.requestContext");
           window.location.hash = context.return_hash;
           return;
@@ -405,6 +424,8 @@ function renderRouteView(user) {
     showContracts(user, getContractStatusFromHash(hash));
   } else if (hash === "#/duyet-don" || hash.startsWith("#/duyet-don/")) {
     showRequestApprovals(user, getApprovalStatusFromHash(hash));
+  } else if (hash === "#/thanh-ly-hop-dong") {
+    showLiquidation(user);
   } else if (hash === "#/hr-don-tu" || hash.startsWith("#/hr-don-tu/")) {
     const approvalHash = hash.replace("#/hr-don-tu", "#/duyet-don");
     showRequestApprovals(user, getApprovalStatusFromHash(approvalHash));
@@ -471,6 +492,7 @@ document.addEventListener("click", (event) => {
       "Nhân viên đã nghỉ": "#/nhan-vien/da-nghi",
       "Hợp đồng lao động": "#/hop-dong",
       "Tạo đơn từ trực tuyến": "#/don-tu",
+      "Đề xuất thanh lý hợp đồng": "#/thanh-ly-hop-dong",
       "Trung tâm Phê duyệt": "#/duyet-don",
       "Đơn chờ HR xử lý": "#/hr-don-tu",
       "Đơn chờ Giám đốc duyệt": "#/giam-doc-don-tu",

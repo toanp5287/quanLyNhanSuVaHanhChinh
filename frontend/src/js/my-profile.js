@@ -19,7 +19,7 @@ const CONTRACT_STATUS = {
   ACTIVE: { label: "Hiện hành", classes: "bg-emerald-50 text-emerald-800" },
   EXPIRING_SOON: { label: "Sắp hết hạn", classes: "bg-amber-50 text-amber-900" },
   EXPIRED: { label: "Quá hạn", classes: "bg-red-50 text-red-700" },
-  TERMINATED: { label: "Đã thanh lý", classes: "bg-surface-container-high text-on-surface-variant" },
+  TERMINATED: { label: "Đã chấm dứt", classes: "bg-surface-container-high text-on-surface-variant" },
   SIGNED: { label: "Đã ký", classes: "bg-emerald-50 text-emerald-800" },
   APPROVED: { label: "Đã duyệt", classes: "bg-blue-50 text-blue-800" },
   PENDING_SIGN: { label: "Chờ ký", classes: "bg-amber-50 text-amber-900" },

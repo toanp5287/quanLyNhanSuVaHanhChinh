@@ -62,7 +62,7 @@ const REQUEST_RETURN_KEY = "hrm.employeeRequest.reopenForm";
 const ROLE_CAPABILITIES = {
   SUPER_ADMIN: { view: true, edit: true, export: true, manage: true },
   HR_ADMIN: { view: true, edit: true, export: true, manage: true },
-  DIRECTOR: { view: true, edit: false, export: true, manage: false },
+  DIRECTOR: { view: true, edit: true, export: true, manage: false },
   OFFICE_ADMIN: { view: true, edit: false, export: true, manage: false },
   MANAGER: { view: true, edit: false, export: false, manage: false },
   EMPLOYEE: { view: true, edit: false, export: false, manage: false },
@@ -157,7 +157,7 @@ const DOCUMENT_TEMPLATES = [
     content: `
       <h2 style="text-align:center">BIÊN BẢN THANH LÝ HỢP ĐỒNG LAO ĐỘNG</h2>
       <p style="text-align:center">Số: {{document.number}}</p>
-      <p>Căn cứ đơn từ số <strong>{{request.id}}</strong> ngày {{request.submitted_date}} của nhân viên <strong>{{employee.full_name}}</strong>.</p>
+      <p>Căn cứ {{request.title}} số <strong>{{request.id}}</strong> ngày {{request.submitted_date}} và kết quả phê duyệt của nhân viên <strong>{{employee.full_name}}</strong>.</p>
       <p>Hôm nay, vào ngày {{document.date}}, tại trụ sở Công ty, chúng tôi gồm:</p>
       <p><strong>Đại diện Công ty:</strong> ................................................</p>
       <p><strong>Nhân viên:</strong> {{employee.full_name}} — {{employee.employee_code}}</p>
@@ -199,27 +199,6 @@ const DOCUMENT_TEMPLATES = [
       <p style="text-align:right">{{document.date_long}}</p>
       <p style="text-align:right"><strong>Người làm đơn</strong></p>
       <p style="text-align:right">{{employee.full_name}}</p>
-    `,
-  },
-  {
-    id: "termination-decision",
-    name: "Quyết định chấm dứt hợp đồng",
-    description: "Quyết định chính thức dựa trên đơn từ đã được phê duyệt.",
-    title: "Quyết định chấm dứt hợp đồng lao động",
-    number: "QD-CĐ",
-    content: `
-      <h2 style="text-align:center">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập — Tự do — Hạnh phúc</h2>
-      <p style="text-align:center">---o0o---</p>
-      <h2 style="text-align:center">QUYẾT ĐỊNH CHẤM DỨT HỢP ĐỒNG LAO ĐỘNG</h2>
-      <p style="text-align:center">Số: {{document.number}}</p>
-      <p><strong>Đại diện Công ty:</strong> ................................................</p>
-      <p>Căn cứ đơn từ số <strong>{{request.id}}</strong> và kết quả phê duyệt <strong>{{request.status_label}}</strong>.</p>
-      <p><strong>QUYẾT ĐỊNH:</strong></p>
-      <p>Đình chỉ và chấm dứt hợp đồng lao động đối với ông/bà <strong>{{employee.full_name}}</strong>, mã nhân viên <strong>{{employee.employee_code}}</strong>, phòng ban <strong>{{employee.department_name}}</strong>, chức vụ <strong>{{employee.position_name}}</strong>, kể từ ngày <strong>{{request.last_working_date}}</strong>.</p>
-      <p>Lý do chấm dứt: {{request.reason}}.</p>
-      <p>Bộ phận Nhân sự thực hiện thủ tục thanh lý hợp đồng, bàn giao công việc và thanh toán các khoản phải trả theo quy định.</p>
-      <p style="text-align:right">{{document.date_long}}</p>
-      <p style="text-align:right"><strong>Đại diện Công ty</strong></p>
     `,
   },
 ];
@@ -1189,18 +1168,57 @@ function buildPlaceholderValues() {
 
   if (state.requestContext && state.requestDraft) {
     const draft = state.requestDraft;
-    values["request.title"] = draft.title || values["request.title"];
-    values["request.reason"] = draft.reason || values["request.reason"];
-    values["request.start_date"] = draft.startDate
-      ? formatDate(draft.startDate)
-      : values["request.start_date"];
-    values["request.end_date"] = draft.endDate
-      ? formatDate(draft.endDate)
-      : values["request.end_date"];
-    values["request.last_working_date"] = draft.lastWorkingDate
-      ? formatDate(draft.lastWorkingDate)
-      : values["request.last_working_date"];
-    values["request.submitted_date"] = formatDate(new Date().toISOString().slice(0, 10));
+    const isLiquidationFlow = String(state.requestContext.type || "").startsWith(
+      "LIQUIDATION_",
+    );
+
+    if (isLiquidationFlow) {
+      const draftEmployee = draft.employee || {};
+      values["employee.full_name"] =
+        draftEmployee.full_name || values["employee.full_name"];
+      values["employee.employee_code"] =
+        draftEmployee.employee_code || values["employee.employee_code"];
+      values["employee.department_name"] =
+        draftEmployee.department_name || values["employee.department_name"];
+      values["employee.position_name"] =
+        draftEmployee.position_name || values["employee.position_name"];
+      values["employee.hire_date"] =
+        formatDate(draftEmployee.hire_date) || values["employee.hire_date"];
+      values["request.id"] = draft.source_request_id || "..........";
+      values["request.title"] = "Đề xuất thanh lý hợp đồng";
+      values["request.reason"] = draft.reason || values["request.reason"];
+      values["request.last_working_date"] = draft.effective_date
+        ? formatDate(draft.effective_date)
+        : values["request.last_working_date"];
+      values["request.submitted_date"] = formatDate(
+        new Date().toISOString().slice(0, 10),
+      );
+      values["request.employee_name"] =
+        draftEmployee.full_name || values["request.employee_name"];
+      values["request.employee_code"] =
+        draftEmployee.employee_code || values["request.employee_code"];
+      values["request.department_name"] =
+        draftEmployee.department_name || values["request.department_name"];
+      values["liquidation.violation_reference"] =
+        draft.violation_reference || "";
+      values["liquidation.handover_note"] = draft.handover_note || "";
+      values["liquidation.settlement_note"] = draft.settlement_note || "";
+    } else {
+      values["request.title"] = draft.title || values["request.title"];
+      values["request.reason"] = draft.reason || values["request.reason"];
+      values["request.start_date"] = draft.startDate
+        ? formatDate(draft.startDate)
+        : values["request.start_date"];
+      values["request.end_date"] = draft.endDate
+        ? formatDate(draft.endDate)
+        : values["request.end_date"];
+      values["request.last_working_date"] = draft.lastWorkingDate
+        ? formatDate(draft.lastWorkingDate)
+        : values["request.last_working_date"];
+      values["request.submitted_date"] = formatDate(
+        new Date().toISOString().slice(0, 10),
+      );
+    }
   }
 
   return values;
@@ -1325,8 +1343,10 @@ function setupRequestFlow(context) {
   if (!context) return false;
 
   const templateId = context.template_id || templateIdForRequestType(context.type);
-  const savedDraft = readSessionJson(REQUEST_DOCUMENT_DRAFT_KEY);
-  const formDraft = readSessionJson(REQUEST_FORM_DRAFT_KEY);
+  const draftKey = context.draft_key || REQUEST_DOCUMENT_DRAFT_KEY;
+  const formDraftKey = context.form_draft_key || REQUEST_FORM_DRAFT_KEY;
+  const savedDraft = readSessionJson(draftKey);
+  const formDraft = readSessionJson(formDraftKey);
 
   state.requestContext = context;
   state.requestDraft =
@@ -1334,13 +1354,19 @@ function setupRequestFlow(context) {
       ? savedDraft
       : formDraft && String(formDraft.type) === String(context.type)
         ? formDraft
-        : null;
+        : formDraft || null;
   state.can = { view: true, edit: true, export: true, manage: false };
 
-  setText("#documentEditorTitle", "Soạn văn bản cho đơn từ");
+  const isLiquidationFlow = String(context.type || "").startsWith("LIQUIDATION_");
+  setText(
+    "#documentEditorTitle",
+    isLiquidationFlow ? "Soạn văn bản thanh lý hợp đồng" : "Soạn văn bản cho đơn từ",
+  );
   setText(
     "#documentEditorDescription",
-    "Mẫu đã được chọn theo loại đơn. Chỉnh sửa nội dung rồi nhấn “Lưu và quay lại đơn”.",
+    isLiquidationFlow
+      ? "Biên bản đã tự điền từ đề xuất. Chỉnh sửa rồi nhấn “Lưu và quay lại đề xuất”."
+      : "Mẫu đã được chọn theo loại đơn. Chỉnh sửa nội dung rồi nhấn “Lưu và quay lại đơn”.",
   );
   setText("#documentEditorPermissionInfo", "Quyền: soạn văn bản đính kèm");
 
@@ -1348,6 +1374,12 @@ function setupRequestFlow(context) {
   if (templateSelect) templateSelect.value = templateId;
   const returnButton = document.getElementById("btnReturnFromRequestDocument");
   returnButton?.classList.remove("hidden");
+  const returnButtonLabel = returnButton?.querySelector("span:last-child");
+  if (returnButtonLabel) {
+    returnButtonLabel.textContent = isLiquidationFlow
+      ? "Lưu và quay lại đề xuất"
+      : "Lưu và quay lại đơn";
+  }
 
   let initialContent = DEFAULT_CONTENT;
   if (savedDraft?.content) {
@@ -1385,10 +1417,15 @@ function saveRequestDocumentAndReturn() {
   if (!context || !editor || editor.isDestroyed) return;
 
   const meta = getDocumentMeta();
-  const saved = writeSessionJson(REQUEST_DOCUMENT_DRAFT_KEY, {
+  const draftKey = context.draft_key || REQUEST_DOCUMENT_DRAFT_KEY;
+  const isLiquidationFlow = String(context.type || "").startsWith("LIQUIDATION_");
+  const saved = writeSessionJson(draftKey, {
     type: context.type,
     template_id: context.template_id || templateIdForRequestType(context.type),
-    title: meta.title || DOCUMENT_TEMPLATES.find((item) => item.id === context.template_id)?.title || "Văn bản đơn từ",
+    title:
+      meta.title ||
+      DOCUMENT_TEMPLATES.find((item) => item.id === context.template_id)?.title ||
+      (isLiquidationFlow ? "Văn bản thanh lý hợp đồng" : "Văn bản đơn từ"),
     number: meta.number || "",
     meta,
     content: editor.getJSON(),
@@ -1398,14 +1435,18 @@ function saveRequestDocumentAndReturn() {
   if (!saved) return;
 
   try {
-    sessionStorage.setItem(REQUEST_RETURN_KEY, "1");
+    sessionStorage.setItem(context.return_key || REQUEST_RETURN_KEY, "1");
     sessionStorage.removeItem(REQUEST_CONTEXT_KEY);
   } catch (error) {
-    showNotice("Không thể lưu trạng thái quay lại đơn.", true);
+    showNotice("Không thể lưu trạng thái quay lại.", true);
     return;
   }
 
-  showNotice("Đã lưu văn bản. Đang quay lại form tạo đơn...");
+  showNotice(
+    isLiquidationFlow
+      ? "Đã lưu biên bản. Đang quay lại đề xuất thanh lý..."
+      : "Đã lưu văn bản. Đang quay lại form tạo đơn...",
+  );
   window.location.hash = context.return_hash || "#/don-tu";
 }
 

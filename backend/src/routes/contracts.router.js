@@ -27,7 +27,6 @@ import {
   requestContractSigningRevisionHandler,
   signContractHandler,
   submitContractApprovalHandler,
-  terminateContractHandler,
   downloadMyOfficialContractFileHandler,
   viewMyOfficialContractFileHandler,
   uploadContractFileHandler,
@@ -351,14 +350,6 @@ routerContracts.post(
   requirePermission("HR.CONTRACT_MANAGE"),
   requirePermission("HR.PROFILE_MANAGE"),
   createContractHandler,
-);
-
-routerContracts.put(
-  "/:id/terminate",
-  verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  requirePermission("HR.PROFILE_MANAGE"),
-  terminateContractHandler,
 );
 
 export default routerContracts;
