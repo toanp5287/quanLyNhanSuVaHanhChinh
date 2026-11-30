@@ -1,11 +1,16 @@
 import {
   INTENT_REQUEST_ACTION_CODE,
+  INTENT_REQUEST_NOTIFICATION_TYPE,
   buildScopeClause,
   fail,
   isSchemaMissingError,
   normalizeText,
   runInTransaction,
 } from "./contract-renewals-common.js";
+import {
+  createNotification,
+  publishNotificationRow,
+} from "../notifications/notification.service.js";
 import { validateIntentRequestInput } from "./contract-renewals-validation.js";
 import { assertProfileReviewedForIntent } from "./contract-renewals-profile-review.js";
 
@@ -14,7 +19,7 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
   const scope = buildScopeClause(user);
   const sentAt = new Date().toISOString().slice(0, 19).replace("T", " ");
 
-  return runInTransaction(async (connection) => {
+  const transactionResult = await runInTransaction(async (connection) => {
     let caseRows;
     try {
       [caseRows] = await connection.query(
@@ -133,23 +138,68 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
       ],
     );
 
+    let notificationRow = null;
+    let notificationReason = null;
+    try {
+      notificationRow = await createNotification(connection, {
+        recipient_user_id: Number(caseRow.recipient_user_id),
+        recipient_employee_id: Number(caseRow.employee_id),
+        audience_scope: "INDIVIDUAL",
+        type: INTENT_REQUEST_NOTIFICATION_TYPE,
+        title: `Yêu cầu xác nhận tái ký: ${caseRow.case_code || caseRow.case_id}`,
+        message: `${caseRow.contract_code || "Hợp đồng"} · ${input.requestContent}`.slice(0, 500),
+        priority: "MEDIUM",
+        display_mode: "TOAST",
+        action_label: "Xem yêu cầu",
+        dedupe_key: `CONTRACT_RENEWAL_STEP_3_INTENT_REQUEST:${caseRow.case_id}:${insertResult.insertId}`,
+        event_key: `CONTRACT_RENEWAL_STEP_3_INTENT_REQUEST:${insertResult.insertId}`,
+        target_id: Number(caseRow.case_id),
+        payload: {
+          renewal_case_id: Number(caseRow.case_id),
+          case_code: caseRow.case_code || null,
+          contract_id: Number(caseRow.contract_id),
+          contract_code: caseRow.contract_code || null,
+          employee_id: Number(caseRow.employee_id),
+          employee_code: caseRow.employee_code || null,
+          employee_name: caseRow.full_name || null,
+          action_code: INTENT_REQUEST_ACTION_CODE,
+          request_content: input.requestContent,
+          response_due_at: input.responseDueAt || caseRow.current_response_due_at || null,
+          sent_at: sentAt,
+          log_id: Number(insertResult.insertId),
+        },
+      });
+    } catch (error) {
+      notificationReason = error?.message || "Không gửi được thông báo cho nhân viên.";
+    }
+
     return {
-      case_id: Number(caseRow.case_id),
-      case_code: caseRow.case_code,
-      contract_id: Number(caseRow.contract_id),
-      contract_code: caseRow.contract_code,
-      recipient: {
-        employee_id: Number(caseRow.employee_id),
-        employee_code: caseRow.employee_code,
-        full_name: caseRow.full_name,
-        user_id: Number(caseRow.recipient_user_id),
+      result: {
+        case_id: Number(caseRow.case_id),
+        case_code: caseRow.case_code,
+        contract_id: Number(caseRow.contract_id),
+        contract_code: caseRow.contract_code,
+        recipient: {
+          employee_id: Number(caseRow.employee_id),
+          employee_code: caseRow.employee_code,
+          full_name: caseRow.full_name,
+          user_id: Number(caseRow.recipient_user_id),
+        },
+        log_id: Number(insertResult.insertId),
+        action_code: INTENT_REQUEST_ACTION_CODE,
+        request_content: input.requestContent,
+        response_due_at: input.responseDueAt || caseRow.current_response_due_at || null,
+        sent_at: sentAt,
+        notification_sent: Boolean(notificationRow),
+        notification_id: notificationRow?.id ? Number(notificationRow.id) : null,
+        ...(notificationReason ? { notification_reason: notificationReason } : {}),
       },
-      log_id: Number(insertResult.insertId),
-      action_code: INTENT_REQUEST_ACTION_CODE,
-      request_content: input.requestContent,
-      response_due_at: input.responseDueAt || caseRow.current_response_due_at || null,
-      sent_at: sentAt,
-      notification_sent: false,
+      notificationRow,
     };
   });
+
+  if (transactionResult.notificationRow) {
+    publishNotificationRow(transactionResult.notificationRow);
+  }
+  return transactionResult.result;
 };

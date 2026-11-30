@@ -34,7 +34,7 @@ const first = (value) => (Array.isArray(value?.items) ? value.items[0] : null) |
 let currentUser = null;
 
 const ensureViewMounted = () => {
-  const main = document.querySelector("main");
+  const main = document.getElementById("crModalMount") || document.querySelector("main");
   if (!main) return false;
   const doc = new DOMParser().parseFromString(pageHtml, "text/html");
   const view = doc.querySelector("main > div");
@@ -105,9 +105,16 @@ const applyVisibility = (data) => {
   const current = first(data.groups?.processing_history?.current_case);
   const step = stepNumber(current.current_stage);
   const hasCase = Boolean(current.case_id);
+  const employeeResponded = Boolean(
+    current.employee_responded_at || current.employee_intent,
+  );
+  const employeeAgreed = /đồng\s*ý/i.test(String(current.employee_intent || ""));
   setWorkflowVisibility(data);
   toggle("crCaseDetailSection", hasCase && canManage);
-  toggle("crManagerEvaluationSection", hasCase && canManage && step === 5);
+  toggle(
+    "crManagerEvaluationSection",
+    hasCase && canManage && employeeResponded && step === 5,
+  );
   toggle("crCbProposalSection", hasCase && canManage && step >= 7 && step <= 8);
   toggle("crApprovalProposalSection", hasCase && canManage && step >= 8 && step <= 9);
   toggle("crProposalHistorySection", hasCase && canManage);
@@ -124,7 +131,13 @@ const applyVisibility = (data) => {
   }
   const proposalButton = document.getElementById("crpOpenProposal");
   if (proposalButton) {
-    proposalButton.hidden = !(canManage && hasCase && step >= 5 && step <= 8);
+    proposalButton.hidden = !(
+      canManage &&
+      hasCase &&
+      employeeAgreed &&
+      step >= 5 &&
+      step <= 8
+    );
   }
 };
 
