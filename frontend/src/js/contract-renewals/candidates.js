@@ -1,12 +1,13 @@
 import api from "../../services/api.js";
-import {
-  STATUS_META,
-  renewalUiActions,
-  state,
-  viewHandlers,
-} from "./state.js";
+import { STATUS_META, renewalUiActions, state } from "./state.js";
 import { esc, fmtDate, fmtMoney, setText } from "./format.js";
-import { openSourcePanel } from "./source.js";
+import {
+  openContractRenewalDetail,
+  openEmployeeView,
+  openNewContractView,
+  openOldContractView,
+  openRenewalStartPage,
+} from "./navigation.js";
 
 const statusOf = (item) => {
   const c = item?.contract || {};
@@ -109,11 +110,11 @@ const renderBody = () => {
         <td class="px-3 py-2 text-center">${count === null || count === undefined ? "-" : esc(count)}</td>
         <td class="px-3 py-2 text-right whitespace-nowrap">${fmtMoney(c.signed_salary)}</td>
         <td class="px-3 py-2"><div class="flex items-center justify-center gap-1">
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-case" data-id="${esc(c.id)}">Chi tiết</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-source" data-id="${esc(c.id)}">Xem HĐ cũ</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-contract" data-id="${esc(c.id)}">Xem HĐ</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-employee" data-id="${esc(c.id)}">Xem NV</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-primary text-on-primary hover:bg-primary-container" data-action="${item.renewal_case?.id ? "send-intent" : "create-case"}" data-id="${esc(c.id)}">${item.renewal_case?.id ? "Gửi yêu cầu" : "Tạo hồ sơ"}</button>
+          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-case" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Chi tiết</button>
+          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-source" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Xem HĐ cũ</button>
+          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-contract" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Xem HĐ</button>
+          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-employee" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Xem NV</button>
+          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-primary text-on-primary hover:bg-primary-container" data-action="${item.renewal_case?.id ? "send-intent" : "start-renewal"}" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Tái ký hợp đồng</button>
         </div></td>
       </tr>`;
     })
@@ -189,44 +190,32 @@ export const bindCandidateEvents = () => {
     const actionBtn = event.target.closest("[data-action]");
     if (actionBtn) {
       const action = actionBtn.getAttribute("data-action");
-      const id = actionBtn.getAttribute("data-id");
-      const item = state.candidates.find(
-        (x) => String(x?.contract?.id) === String(id),
-      );
-      if (action === "send-intent") {
-        if (item) renewalUiActions.openIntentForm(item);
-        else window.alert("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
-        return;
-      }
-      if (action === "create-case") {
-        if (item) await openSourcePanel(item, "create");
-        else window.alert("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
+      const contractId = actionBtn.getAttribute("data-contract-id");
+      const employeeId = actionBtn.getAttribute("data-employee-id");
+      const caseId = actionBtn.getAttribute("data-case-id");
+      if (action === "view-case") {
+        openContractRenewalDetail(contractId, caseId);
         return;
       }
       if (action === "view-source") {
-        if (item) await openSourcePanel(item, "view");
-        else window.alert("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
-        return;
-      }
-      if (action === "view-case") {
-        document.dispatchEvent(
-          new CustomEvent("hrm:case-detail", { detail: { item } }),
-        );
+        openOldContractView(contractId, employeeId);
         return;
       }
       if (action === "view-contract") {
-        if (item && viewHandlers.onViewContract) {
-          viewHandlers.onViewContract(item);
-        } else {
-          window.alert("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
-        }
+        openNewContractView(contractId, caseId, employeeId);
+        return;
       }
       if (action === "view-employee") {
-        if (item && viewHandlers.onViewEmployee) {
-          viewHandlers.onViewEmployee(item);
-        } else {
-          window.alert("Không tìm thấy thông tin nhân viên ứng viên tái ký.");
-        }
+        openEmployeeView(contractId, employeeId);
+        return;
+      }
+      if (
+        action === "send-intent" ||
+        action === "start-renewal" ||
+        action === "create-case"
+      ) {
+        openRenewalStartPage(contractId, caseId);
+        return;
       }
       return;
     }

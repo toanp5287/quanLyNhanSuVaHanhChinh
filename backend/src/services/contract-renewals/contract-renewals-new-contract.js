@@ -58,6 +58,62 @@ const loadCase = async (connection, caseId) => {
   return row;
 };
 
+const promoteDraftValues = (row) => {
+  const insuranceSalary =
+    row.proposed_insurance_salary ?? row.old_insurance_salary ?? null;
+  return [
+    row.proposed_contract_type,
+    row.proposed_start_date,
+    row.proposed_end_date,
+    row.proposed_signed_salary,
+    insuranceSalary,
+    normalizeText(row.proposal_reason || row.proposal_note || row.old_note).slice(0, 20000) || null,
+  ];
+};
+
+const promoteDraftContract = async (connection, row, contract, actorUserId) => {
+  const contractId = Number(contract.id);
+  await connection.query(
+    `UPDATE contracts
+        SET contract_type = ?, start_date = ?, end_date = ?,
+            signed_salary = ?, insurance_salary = ?, note = ?,
+            status = 'PENDING_SIGN', approval_status = 'APPROVED',
+            renewal_case_id = ?, previous_contract_id = ?
+      WHERE id = ?`,
+    [...promoteDraftValues(row), row.case_id, row.old_contract_id, contractId],
+  );
+  if (!row.new_contract_id) {
+    await connection.query(
+      "UPDATE contract_renewals SET new_contract_id = ?, updated_by_user_id = ? WHERE id = ?",
+      [contractId, actorUserId || null, row.case_id],
+    );
+  }
+  const response = {
+    contract_id: contractId,
+    contract_code: contract.contract_code,
+    old_contract_id: Number(row.old_contract_id),
+    case_id: Number(row.case_id),
+    status: "PENDING_SIGN",
+    effective_date: null,
+    created: false,
+    prepared_from_draft: true,
+  };
+  await insertDraftLog(connection, {
+    caseId: row.case_id,
+    actorUserId: actorUserId || null,
+    actorEmployeeId: null,
+    actorRoleId: null,
+    stageCode: DRAFT_STAGE,
+    actionCode: "NEW_CONTRACT_PREPARED",
+    fromStatus: "DRAFT",
+    toStatus: "PENDING_SIGN",
+    relatedContractId: contractId,
+    comment: `Cập nhật bản dự thảo ${contract.contract_code} theo đề xuất đã phê duyệt; giữ nguyên hợp đồng cũ ${row.old_contract_code || ""}.`,
+    payloadAfter: response,
+  });
+  return response;
+};
+
 export const ensureRenewalContract = async (connection, caseId, actorUserId) => {
   try {
     const row = await loadCase(connection, caseId);
@@ -70,12 +126,17 @@ export const ensureRenewalContract = async (connection, caseId, actorUserId) => 
         [row.new_contract_id],
       );
       if (existingRows.length) {
-        return {
-          contract_id: Number(existingRows[0].id),
-          contract_code: existingRows[0].contract_code,
-          created: false,
-        };
+        return promoteDraftContract(connection, row, existingRows[0], actorUserId);
       }
+    }
+    const [draftRows] = await connection.query(
+      `SELECT id, contract_code FROM contracts
+        WHERE renewal_case_id = ? OR previous_contract_id = ?
+        ORDER BY id DESC LIMIT 1`,
+      [row.case_id, row.old_contract_id],
+    );
+    if (draftRows.length) {
+      return promoteDraftContract(connection, row, draftRows[0], actorUserId);
     }
     const missing = requiredProposalFields(row);
     if (missing.length) {
@@ -158,8 +219,12 @@ export const activateRenewalContract = async (
       throw fail("Hợp đồng mới không thuộc hồ sơ tái ký này.", 409);
     }
     const [contractRows] = await connection.query(
-      `SELECT id, employee_id, contract_code, start_date, signed_salary, insurance_salary
-         FROM contracts WHERE id = ? LIMIT 1`,
+      `SELECT c.id, c.employee_id, c.contract_code, c.start_date,
+              c.signed_salary, c.insurance_salary,
+              e.insurance_salary AS current_insurance_salary
+         FROM contracts c
+         INNER JOIN employees e ON e.id = c.employee_id
+        WHERE c.id = ? LIMIT 1`,
       [contractId],
     );
     const contract = contractRows[0];
@@ -189,7 +254,11 @@ export const activateRenewalContract = async (
         `UPDATE employees
             SET base_salary = ?, insurance_salary = ?
           WHERE id = ?`,
-        [contract.signed_salary, contract.insurance_salary, contract.employee_id],
+        [
+          contract.signed_salary,
+          contract.insurance_salary ?? contract.current_insurance_salary ?? null,
+          contract.employee_id,
+        ],
       );
     }
     const response = {

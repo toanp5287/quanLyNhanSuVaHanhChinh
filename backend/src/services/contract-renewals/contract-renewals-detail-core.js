@@ -92,6 +92,9 @@ export const loadDetailContext = async (params = {}) => {
   }
   const row = rows[0];
   if (!row) throw fail("Không tìm thấy hồ sơ/hợp đồng tái ký.", 404);
+  if (contractId && Number(row.contract_id) !== contractId) {
+    throw fail("Hồ sơ tái ký không khớp hợp đồng đã chọn.", 409);
+  }
   if (employeeId && Number(row.employee_id) !== employeeId) {
     throw fail("Hợp đồng không thuộc nhân viên đã chọn.", 409);
   }

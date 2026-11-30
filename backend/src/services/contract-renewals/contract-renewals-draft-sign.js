@@ -232,15 +232,15 @@ export const recordSignatureReference = (user, body) => {
           signed_at: signature.signed_at,
         };
         const completed = Boolean(recorded.COMPANY && recorded.EMPLOYEE);
+        const signedAt = completed
+          ? [recorded.COMPANY.signed_at, recorded.EMPLOYEE.signed_at].sort().at(-1)
+          : signature.signed_at;
         if (completed) await activateRenewalContract(connection, input.caseId, contractId, signedAt, actor.actorUserId, recorded);
         const nextStatus = completed
           ? "COMPLETED"
           : party === "COMPANY"
             ? "SIGNED_COMPANY"
             : "SIGNED_EMPLOYEE";
-        const signedAt = completed
-          ? [recorded.COMPANY.signed_at, recorded.EMPLOYEE.signed_at].sort().at(-1)
-          : signature.signed_at;
         await connection.query(
           `UPDATE contract_renewals
               SET sign_status = ?, signed_at = ?,

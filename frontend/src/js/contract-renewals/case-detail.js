@@ -76,7 +76,6 @@ export const openCaseDetail = async (item) => {
     return;
   }
   section.classList.remove("hidden");
-  section.scrollIntoView({ behavior: "smooth", block: "start" });
   await loadDetail();
 };
 

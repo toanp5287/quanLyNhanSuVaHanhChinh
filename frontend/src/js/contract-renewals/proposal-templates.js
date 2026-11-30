@@ -11,7 +11,7 @@ export const PROPOSAL_STATUS_OPTIONS = [
 ];
 
 export const renderProposalPanel = () => `
-  <div id="crProposalPanel" class="px-space-md py-space-sm border-b border-surface-variant bg-surface-container-low">
+  <div id="crProposalPanel" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-surface-container-low">
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
       <div>
         <div class="font-label-md text-label-md text-on-surface">Lập đề xuất tái ký hợp đồng (bước 6)</div>

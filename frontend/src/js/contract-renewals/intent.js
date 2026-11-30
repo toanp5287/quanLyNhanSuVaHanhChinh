@@ -42,7 +42,6 @@ export const openIntentForm = (item) => {
       : "Chưa có hồ sơ tái ký mở cho hợp đồng này. Không thể gửi yêu cầu bước 3.",
     !state.selectedIntent,
   );
-  content?.focus();
 };
 
 export const closeIntentForm = () => {
@@ -102,8 +101,8 @@ export const createRenewalCase = async (item, button) => {
 
   const panel = document.getElementById("crIntentPanel");
   panel?.classList.remove("hidden");
-  setText("crIntentTitle", "Tạo hồ sơ tái ký");
-  setText("crIntentCaseCode", "Đang tạo...");
+  setText("crIntentTitle", "Chuẩn bị hợp đồng mới từ hợp đồng cũ");
+  setText("crIntentCaseCode", "Đang chuẩn bị...");
   setText(
     "crIntentRecipient",
     employee.full_name
@@ -119,10 +118,10 @@ export const createRenewalCase = async (item, button) => {
   if (dueAt) dueAt.value = "";
   if (submit) submit.disabled = true;
   if (button) button.disabled = true;
-  setIntentMessage("Đang tạo hồ sơ tái ký...");
+  setIntentMessage("Đang bắt đầu tái ký và tạo bản dự thảo hợp đồng mới...");
 
   try {
-    const res = await api.post("/contract-renewals/cases", {
+    const res = await api.post("/contract-renewals/start-renewal", {
       contract_id: contract.id,
     });
     const payload = res.data || {};
@@ -132,14 +131,14 @@ export const createRenewalCase = async (item, button) => {
       (x) => String(x?.contract?.id) === String(contract.id),
     );
     if (updated?.renewal_case?.id) {
-      renewalUiActions.openIntentForm(updated);
+      await renewalUiActions.openSourcePanel?.(updated, "view");
       setIntentMessage(
-        `Đã tạo hồ sơ ${createdCase.case_code || updated.renewal_case.case_code}. Có thể gửi yêu cầu xác nhận.`,
+        `Đã tạo bản dự thảo ${createdCase.draft_contract?.contract_code || ""} từ hợp đồng ${contract.contract_code || ""}. Hợp đồng gốc giữ nguyên; có thể gửi yêu cầu xác nhận.`,
       );
     } else {
-      setText("crIntentCaseCode", createdCase.case_code || "Đã tạo");
+      setText("crIntentCaseCode", createdCase.case_code || "Đã bắt đầu");
       setIntentMessage(
-        `Đã tạo hồ sơ ${createdCase.case_code || ""} nhưng không tìm thấy trong danh sách hiện tại.`,
+        `Đã bắt đầu tái ký ${createdCase.case_code || ""} nhưng không tìm thấy trong danh sách hiện tại.`,
         true,
       );
     }
@@ -151,18 +150,17 @@ export const createRenewalCase = async (item, button) => {
         (x) => String(x?.contract?.id) === String(contract.id),
       );
       if (updated?.renewal_case?.id) {
-        renewalUiActions.openIntentForm(updated);
+        await renewalUiActions.openSourcePanel?.(updated, "view");
         setIntentMessage(
-          `Hợp đồng đã có hồ sơ ${existing.case_code}. Có thể gửi yêu cầu xác nhận.`,
+          `Hợp đồng đã có đợt tái ký ${existing.case_code}${error.response?.data?.existing_draft_contract?.contract_code ? ` và bản dự thảo ${error.response.data.existing_draft_contract.contract_code}` : ""}. Không tạo trùng.`,
         );
       } else {
-        setIntentMessage(`Hợp đồng đã có hồ sơ ${existing.case_code}.`, true);
+        setIntentMessage(`Hợp đồng đã có đợt tái ký ${existing.case_code}.`, true);
       }
     } else {
-      setIntentMessage(
-        error.response?.data?.message || "Không thể tạo hồ sơ tái ký.",
-        true,
-      );
+      const data = error.response?.data || {};
+      const migration = data.required_migration ? ` (${data.required_migration})` : "";
+      setIntentMessage(`${data.message || "Không thể bắt đầu tái ký."}${migration}`, true);
     }
   } finally {
     if (button?.isConnected) button.disabled = false;

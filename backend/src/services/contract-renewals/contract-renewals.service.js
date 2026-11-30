@@ -4,6 +4,7 @@
 export {
   createContractRenewalCase,
 } from "./contract-renewals-cases.js";
+export { startRenewalFromContract } from "./contract-renewals-start-renewal.js";
 export {
   getEmployeeRenewalRequests,
 } from "./contract-renewals-employee-requests.js";

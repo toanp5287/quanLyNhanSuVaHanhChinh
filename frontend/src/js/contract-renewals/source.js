@@ -1,7 +1,11 @@
 import api from "../../services/api.js";
+import { getCurrentUser, hasPermission } from "../../services/auth.service.js";
 import { renewalUiActions, state } from "./state.js";
 import { setText } from "./format.js";
-import { renderSourceGroupBody } from "./source-templates.js";
+import {
+  renderSourceGroupBody,
+  renderSourceSummary,
+} from "./source-templates.js";
 
 const GROUP_KEYS = [
   "employee_profile",
@@ -14,13 +18,6 @@ const GROUP_KEYS = [
   "processing_history",
 ];
 
-const STEP_GROUPS = {
-  contract: ["employee_profile", "current_contract"],
-  evidence: ["related_files", "contract_history"],
-  behavior: ["attendance_leave", "rewards_discipline"],
-  workflow: ["renewal_history", "processing_history"],
-};
-
 const setMessage = (message, isError = false) => {
   const el = document.getElementById("crSourceMessage");
   if (!el) return;
@@ -29,7 +26,6 @@ const setMessage = (message, isError = false) => {
 };
 
 const showStep = (stepKey) => {
-  const keys = STEP_GROUPS[stepKey] || STEP_GROUPS.contract;
   document.querySelectorAll("[data-source-step-target]").forEach((button) => {
     const active = button.getAttribute("data-source-step-target") === stepKey;
     button.classList.toggle("bg-primary", active);
@@ -37,10 +33,11 @@ const showStep = (stepKey) => {
     button.classList.toggle("bg-surface-container-high", !active);
     button.classList.toggle("text-on-surface-variant", !active);
   });
-  GROUP_KEYS.forEach((key) => {
-    document
-      .querySelector(`[data-source-group="${key}"]`)
-      ?.classList.toggle("hidden", !keys.includes(key));
+  document.querySelectorAll("[data-source-panel]").forEach((panel) => {
+    panel.classList.toggle(
+      "hidden",
+      panel.getAttribute("data-source-panel") !== stepKey,
+    );
   });
 };
 
@@ -51,6 +48,32 @@ const renderGroups = (data) => {
   });
 };
 
+const renderSummary = (data, item) => {
+  const el = document.getElementById("crSourceSummary");
+  if (el) el.innerHTML = renderSourceSummary(data, item);
+};
+
+const togglePanel = (id, visible) => {
+  document.getElementById(id)?.classList.toggle("hidden", !visible);
+};
+
+export const setWorkflowVisibility = (data) => {
+  const canManage = hasPermission("HR.CONTRACT_MANAGE", getCurrentUser());
+  const processing = data?.groups?.processing_history || {};
+  const currentCase = processing.current_case?.items?.[0] || {};
+  const proposal = processing.approved_proposal?.items?.[0] || {};
+  const hasCase = Boolean(data?.case_id);
+  const employeeAgreed = /đồng\s*ý/i.test(String(currentCase.employee_intent || ""));
+  const evaluationReady = hasCase && employeeAgreed;
+  const proposalReady =
+    hasCase && (evaluationReady || Boolean(processing.evaluation?.items?.length));
+  const draftReady =
+    proposal.approval_status === "APPROVED" || Boolean(proposal.draft_status);
+  togglePanel("crEvaluationPanel", canManage && evaluationReady);
+  togglePanel("crProposalPanel", canManage && proposalReady);
+  togglePanel("crDraftSection", canManage && draftReady);
+};
+
 const prepareActionButton = (data, mode) => {
   const button = document.getElementById("crSourceCreate");
   if (!button) return;
@@ -58,7 +81,7 @@ const prepareActionButton = (data, mode) => {
   button.dataset.mode = "";
   if (mode !== "create") return;
   if (data?.can_create_case) {
-    button.textContent = "Tạo hồ sơ tái ký";
+    button.textContent = "Tái ký hợp đồng";
     button.dataset.mode = "create";
     button.classList.remove("hidden");
   } else if (data?.can_send_intent) {
@@ -85,6 +108,7 @@ export const openSourcePanel = async (item, mode = "view") => {
   panel.classList.remove("hidden");
   setText("crSourceMeta", "Đang tải dữ liệu hợp đồng cũ...");
   setText("crSourceEligibility", "");
+  renderSummary({}, item);
   setMessage("");
   state.selectedSource = { item, mode, data: null };
   state.sourceLoading = true;
@@ -95,9 +119,10 @@ export const openSourcePanel = async (item, mode = "view") => {
     const res = await api.get("/contract-renewals/contract-source", { params });
     const data = res.data?.data || {};
     state.selectedSource.data = data;
+    const employee = item?.employee || {};
     setText(
       "crSourceMeta",
-      `${data.auto_fill?.employee_id || "-"} · HĐ ${data.auto_fill?.old_contract_id || contract.id} · ${item?.employee?.full_name || ""} (${item?.employee?.employee_code || ""})`,
+      `${employee.employee_code || "-"} · ${employee.full_name || "-"} · HĐ ${contract.contract_code || "-"}`,
     );
     const eligibility = data.groups?.current_contract?.eligibility;
     setText(
@@ -106,9 +131,13 @@ export const openSourcePanel = async (item, mode = "view") => {
         ? "Đủ điều kiện tạo hồ sơ tái ký: hợp đồng hiện hành chưa bị thay thế."
         : `Chưa đủ điều kiện: ${(eligibility?.reasons || ["Không xác định"]).join(" ")}`,
     );
+    renderSummary(data, item);
     renderGroups(data);
     prepareActionButton(data, mode);
+    setWorkflowVisibility(data);
   } catch (error) {
+    renderSummary({}, item);
+    setWorkflowVisibility({});
     setMessage(
       error.response?.data?.message || "Không thể tải hợp đồng cũ cần tái ký.",
       true,
@@ -116,6 +145,15 @@ export const openSourcePanel = async (item, mode = "view") => {
   } finally {
     state.sourceLoading = false;
   }
+};
+
+const refreshCurrentSource = async (contractId) => {
+  const updated = state.candidates.find(
+    (x) => String(x?.contract?.id) === String(contractId),
+  );
+  if (!updated) return;
+  state.selectedSource.item = updated;
+  await openSourcePanel(updated, state.selectedSource.mode || "create");
 };
 
 export const bindSourceEvents = () => {
@@ -135,21 +173,20 @@ export const bindSourceEvents = () => {
       closeSourcePanel();
       return;
     }
-    if (kind === "create" && !state.sourceLoading && state.selectedSource) {
-      const { item, data } = state.selectedSource;
-      if (action.dataset.mode === "intent") {
-        renewalUiActions.openIntentForm?.(item);
-        closeSourcePanel();
-        return;
-      }
-      if (data?.can_create_case && renewalUiActions.createRenewalCase) {
-        await renewalUiActions.createRenewalCase(item, action);
-        closeSourcePanel();
-      }
+    if (kind !== "create" || state.sourceLoading || !state.selectedSource) return;
+    const { item, data } = state.selectedSource;
+    if (action.dataset.mode === "intent") {
+      renewalUiActions.openIntentForm?.(item);
+      return;
+    }
+    if (data?.can_create_case && renewalUiActions.createRenewalCase) {
+      await renewalUiActions.createRenewalCase(item, action);
+      await refreshCurrentSource(item?.contract?.id);
     }
   });
 };
 
 export const resetSourcePanel = () => {
   closeSourcePanel();
+  setWorkflowVisibility({});
 };

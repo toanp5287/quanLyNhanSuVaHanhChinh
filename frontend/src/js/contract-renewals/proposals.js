@@ -256,6 +256,8 @@ export const bindProposalEvents = () => {
   loadProposals();
 };
 
+export const openProposalForm = (caseId) => openForm(caseId);
+
 export const initHrProposalSection = () => bindProposalEvents();
 
 export const resetHrProposalState = () => {

@@ -26,6 +26,7 @@ import { initContractDraftSection } from "./contract-renewals/contract-draft.js"
 import { initCaseDetailSection } from "./contract-renewals/case-detail.js";
 import {
   bindSourceEvents,
+  openSourcePanel,
   resetSourcePanel,
 } from "./contract-renewals/source.js";
 import { renderManagerEvaluationSection } from "./contract-renewals/evaluation-templates.js";
@@ -40,8 +41,10 @@ setRenewalUiActions({
   loadCandidates,
   openIntentForm,
   createRenewalCase,
+  startRenewalFromContract: createRenewalCase,
   submitIntentRequest,
   closeIntentForm,
+  openSourcePanel,
 });
 
 export { renderContractRenewalSection };
@@ -94,7 +97,6 @@ export async function showContractRenewalSection() {
   bindSourceEvents();
   const section = document.getElementById("contractRenewalSection");
   setRenewalSectionVisible(true);
-  section.scrollIntoView({ behavior: "smooth", block: "start" });
   await loadCandidates();
 }
 

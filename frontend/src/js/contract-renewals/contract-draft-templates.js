@@ -1,4 +1,4 @@
-import { esc } from "./format.js";
+import { esc, fmtDate, fmtMoney } from "./format.js";
 
 export const renderContractDraftPanels = () => `
   <section id="crDraftSection" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-sky-50">
@@ -79,3 +79,65 @@ export const draftSignatureRows = (signatures = {}) =>
       }</div>`;
     })
     .join("");
+
+const DRAFT_STATUS_LABELS = {
+  DETECTED: "Đã bắt đầu tái ký",
+  DRAFT: "Bản dự thảo",
+  PENDING_SIGN: "Chờ ký",
+  SIGNED: "Đã ký",
+  COMPLETED: "Hoàn tất",
+  APPROVED: "Đã phê duyệt",
+  WAITING: "Chờ xác nhận",
+  AGREED: "Đã đồng ý",
+};
+
+const parseJsonObject = (value) => {
+  try {
+    return value && typeof value === "object" ? value : JSON.parse(value || "{}");
+  } catch {
+    return {};
+  }
+};
+
+export const renderRenewalDraftComparison = (data = {}, item = {}) => {
+  const oldContract = data.groups?.current_contract?.items?.[0] || item?.contract || {};
+  const oldCompensation = data.groups?.current_contract?.compensation?.items?.[0] || {};
+  const draft = data.draft_contract || {};
+  const autoFill = data.auto_fill || {};
+  const employee = data.groups?.employee_profile?.items?.[0] || item?.employee || {};
+  const oldFile = data.groups?.related_files?.contract_files?.items?.[0]?.file_name || "-";
+  const currentCase = data.groups?.processing_history?.current_case?.items?.[0] || {};
+  const allowances = parseJsonObject(autoFill.proposed_allowances_json);
+  const statusText =
+    DRAFT_STATUS_LABELS[currentCase.current_stage] ||
+    DRAFT_STATUS_LABELS[currentCase.status] ||
+    currentCase.current_stage ||
+    currentCase.status ||
+    "Chưa có hồ sơ tái ký";
+  const rows = [
+    ["Mã hợp đồng", oldContract.contract_code || "Chưa có dữ liệu", draft.contract_code || "Chưa tạo"],
+    ["Loại hợp đồng", oldContract.contract_type || "Chưa có dữ liệu", draft.contract_type || autoFill.proposed_contract_type || "Chưa có dữ liệu"],
+    ["Ngày bắt đầu", fmtDate(oldContract.start_date), fmtDate(draft.start_date || autoFill.proposed_start_date)],
+    ["Ngày hết hạn", fmtDate(oldContract.end_date), fmtDate(draft.end_date || autoFill.proposed_end_date)],
+    ["Mức lương ký", fmtMoney(oldContract.signed_salary ?? oldCompensation.contract_signed_salary), fmtMoney(draft.signed_salary ?? autoFill.proposed_signed_salary)],
+    ["Mức lương bảo hiểm", fmtMoney(oldContract.insurance_salary ?? oldCompensation.contract_insurance_salary), fmtMoney(draft.insurance_salary ?? autoFill.proposed_insurance_salary)],
+    ["Phụ cấp", [allowances.meal_fuel_allowance, allowances.position_allowance].filter((v) => v !== null && v !== undefined).map(fmtMoney).join(" + ") || "Chưa có dữ liệu", [allowances.meal_fuel_allowance, allowances.position_allowance].filter((v) => v !== null && v !== undefined).map(fmtMoney).join(" + ") || "Chưa có dữ liệu"],
+    ["Phòng ban", employee.department_name || "Chưa có dữ liệu", employee.department_name || "Kế thừa"],
+    ["Chức danh", employee.position_name || "Chưa có dữ liệu", autoFill.proposed_job_title || employee.position_name || "Kế thừa"],
+    ["Trạng thái", DRAFT_STATUS_LABELS[oldContract.status] || oldContract.status || "Hiện hành", DRAFT_STATUS_LABELS[draft.status] || draft.status || "Bản dự thảo"],
+    ["File liên quan", oldFile, draft.draft_file_name || "Chưa có file dự thảo"],
+  ];
+  return `<div class="mt-3 p-3 rounded border border-surface-variant bg-surface-container-lowest md:col-span-2">
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-2 mb-2">
+      <div class="font-label-md text-label-md text-on-surface">C. So sánh hợp đồng gốc và bản dự thảo mới</div>
+      <div class="text-label-sm text-primary">Trạng thái xử lý: ${esc(statusText)}</div>
+    </div>
+    <div class="overflow-x-auto"><table class="w-full text-left border-collapse text-label-sm"><thead><tr class="bg-surface-container-high"><th class="px-2 py-1">Nội dung</th><th class="px-2 py-1">Hợp đồng gốc</th><th class="px-2 py-1">Bản dự thảo mới</th></tr></thead><tbody>${rows
+      .map(
+        ([label, oldValue, newValue]) =>
+          `<tr class="border-t border-surface-variant"><td class="px-2 py-1 text-on-surface-variant">${esc(label)}</td><td class="px-2 py-1">${esc(oldValue || "Chưa có dữ liệu")}</td><td class="px-2 py-1">${esc(newValue || "Chưa có dữ liệu")}</td></tr>`,
+      )
+      .join("")}</tbody></table></div>
+    <div class="mt-2 text-label-sm text-on-surface-variant">Bản dự thảo mới chỉ là hợp đồng chính thức sau khi được phê duyệt, ký hợp lệ và hoàn tất. Hợp đồng gốc không bị ghi đè.</div>
+  </div>`;
+};

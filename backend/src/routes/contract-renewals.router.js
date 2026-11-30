@@ -9,6 +9,7 @@ import {
   listContractRenewalCandidates,
   listEmployeeRenewalRequests,
   sendIntentRequest,
+  startRenewal,
   submitEmployeeResponse,
 } from "../controllers/contract-renewals/contract-renewals.controller.js";
 import {
@@ -73,6 +74,13 @@ routerContractRenewals.post(
   "/me/requests/:caseId/response",
   verifyToken,
   submitEmployeeResponse,
+);
+
+routerContractRenewals.post(
+  "/start-renewal",
+  verifyToken,
+  requirePermission("HR.CONTRACT_MANAGE"),
+  startRenewal,
 );
 
 routerContractRenewals.post(
