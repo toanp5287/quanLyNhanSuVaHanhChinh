@@ -1,8 +1,8 @@
 ﻿import {
-  createContractRenewalCase,
   getContractRenewalCandidates,
   getEmployeeRenewalRequests,
   sendContractRenewalIntentRequest,
+  startRenewalFromContract,
   submitEmployeeRenewalResponse,
   validateCandidateFilters,
 } from "../../services/contract-renewals/contract-renewals.service.js";
@@ -115,33 +115,40 @@ export const submitEmployeeResponse = async (req, res) => {
 
 export const createRenewalCase = async (req, res) => {
   try {
-    const result = await createContractRenewalCase(
-      req.user,
-      req.body || {},
-    );
+    const result = await startRenewalFromContract(req.user, req.body || {});
 
     return res.status(201).json({
       success: true,
-      message: "Đã tạo hồ sơ tái ký hợp đồng.",
+      message: "Đã bắt đầu tái ký và tạo bản dự thảo hợp đồng mới.",
       data: result,
       limitations: [
-        "Chưa gửi thông báo phát hiện tự động; HR đang tạo hồ sơ từ danh sách ứng viên.",
-        "Hồ sơ chỉ dùng để tiếp tục bước 3; chưa tự kết luận đủ điều kiện pháp lý hoặc tạo hợp đồng mới.",
+        "Hợp đồng gốc giữ nguyên; bản dự thảo mới liên kết trực tiếp với hợp đồng gốc.",
+        "Lương mới chỉ có hiệu lực khi dự thảo được phê duyệt, ký hợp lệ và kích hoạt.",
+        "Nếu schema migration chưa được triển khai, API trả 503 kèm migration cần bổ sung thay vì giả lập thành công.",
       ],
     });
   } catch (error) {
     if (!error.status) {
-      console.error("Lỗi tạo hồ sơ tái ký hợp đồng:", error);
+      console.error("Lỗi bắt đầu tái ký từ hợp đồng cũ:", error);
     }
     return res.status(error.status || 500).json({
       success: false,
       message: error.status
         ? error.message
-        : "Có lỗi xảy ra khi tạo hồ sơ tái ký hợp đồng",
+        : "Có lỗi xảy ra khi bắt đầu tái ký từ hợp đồng cũ",
       ...(error.existing_case ? { existing_case: error.existing_case } : {}),
+      ...(error.existing_draft_contract
+        ? { existing_draft_contract: error.existing_draft_contract }
+        : {}),
+      ...(error.required_migration
+        ? { required_migration: error.required_migration }
+        : {}),
+      ...(error.missing_schema ? { missing_schema: error.missing_schema } : {}),
     });
   }
 };
+
+export const startRenewal = createRenewalCase;
 
 export const sendIntentRequest = async (req, res) => {
   try {

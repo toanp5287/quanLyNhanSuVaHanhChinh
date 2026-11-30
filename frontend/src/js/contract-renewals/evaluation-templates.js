@@ -24,7 +24,7 @@ export const EVALUATION_RESULTS = [
 ];
 
 export const renderHrEvaluationPanel = () => `
-  <div id="crEvaluationPanel" class="px-space-md py-space-sm border-b border-surface-variant bg-surface-container-low">
+  <div id="crEvaluationPanel" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-surface-container-low">
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
       <div>
         <div class="font-label-md text-label-md text-on-surface">Đánh giá bước 5 - nhân viên đã đồng ý tái ký</div>

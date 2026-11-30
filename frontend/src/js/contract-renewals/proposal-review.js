@@ -173,9 +173,9 @@ const loadHistory = async (caseId) => {
             </div>`,
           )
           .join("")
-      : `<div class="px-3 py-6 text-center text-on-surface-variant">Chưa có lịch sử.</div>`;
-    section.scrollIntoView({ behavior: "smooth", block: "nearest" });
+       : `<div class="px-3 py-6 text-center text-on-surface-variant">Chưa có lịch sử.</div>`;
   } catch (error) {
+
     body.innerHTML = `<div class="px-3 py-6 text-center text-error">${esc(error.response?.data?.message || "Không thể tải lịch sử.")}</div>`;
   }
 };

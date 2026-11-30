@@ -32,6 +32,20 @@ const APPROVED_PROPOSAL_SQL = `
    LIMIT 1
 `;
 
+const DRAFT_CONTRACT_SQL = `
+  SELECT c.id, c.contract_code, c.contract_type,
+         DATE_FORMAT(c.start_date, '%Y-%m-%d') AS start_date,
+         DATE_FORMAT(c.end_date, '%Y-%m-%d') AS end_date,
+         c.signed_salary, c.insurance_salary, c.status, c.approval_status,
+          c.note, c.renewal_case_id, c.previous_contract_id,
+          (SELECT cf.file_name FROM contract_files cf WHERE cf.contract_id = c.id ORDER BY cf.id DESC LIMIT 1) AS draft_file_name
+
+    FROM contracts c
+   WHERE c.previous_contract_id = ?
+   ORDER BY c.id DESC
+   LIMIT 1
+`;
+
 const SIGNED_FILE_SQL = `
   SELECT cs.id AS signature_id, cs.contract_id, cs.signer_id, cs.signer_name,
          cs.signature_method, cs.result,
@@ -84,6 +98,11 @@ export const getRenewalContractSource = async (user, params = {}) => {
     "contract_signatures / contract_files",
     detail.permissions?.view_files,
   );
+  const draftContract = await safeRead(
+    DRAFT_CONTRACT_SQL,
+    [contractId],
+    "contracts (bản dự thảo tái ký)",
+  );
   const proposalRow = approvedProposal.items?.[0] || null;
   if (proposalRow && proposalRow.approval_status !== "APPROVED") {
     approvedProposal.message = "Đề xuất chưa được phê duyệt để tạo hợp đồng mới.";
@@ -118,6 +137,8 @@ export const getRenewalContractSource = async (user, params = {}) => {
     case_code: detail.current_renewal?.items?.[0]?.case_code || null,
     employee_id: detail.employee_id,
     role: detail.role,
+    permissions: detail.permissions,
+    draft_contract: draftContract.items?.[0] || null,
     contract_source: "contracts join employees (nguồn hợp đồng hiện hành)",
     can_create_case: Boolean(eligibility.eligible && !detail.case_id),
     can_send_intent: Boolean(detail.case_id),
@@ -147,6 +168,7 @@ export const getRenewalSourceSnapshot = async (user, params = {}) => {
         contract_id: source.contract_id,
         case_id: source.case_id,
         auto_fill: source.auto_fill,
+        draft_contract: source.draft_contract,
         groups: source.groups,
       },
     ],

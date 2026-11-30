@@ -56,6 +56,68 @@ const loadSchemaCapabilities = async () => {
   return schemaCache;
 };
 
+const START_MIGRATION = "backend/sql/20261123_contract_renewal_staging.sql";
+const START_TABLES = ["contract_renewals", "contract_renewal_logs", "contract_renewal_assignments"];
+const START_COLUMNS = {
+  contracts: ["renewal_case_id", "previous_contract_id", "effective_date", "signed_at", "signed_by_company_user_id", "signed_by_company_name", "signed_by_employee_id", "signed_by_employee_name"],
+  contract_renewals: ["new_contract_id", "is_open", "approval_status", "proposed_contract_type", "proposed_start_date", "proposed_end_date", "proposed_signed_salary", "proposed_insurance_salary", "proposed_allowances_json", "proposed_job_title", "proposed_job_details_json", "proposed_work_location_json", "proposed_working_time_json", "proposed_insurance_json", "proposed_changes_json", "proposal_note"],
+  contract_files: ["renewal_case_id", "file_category", "file_group_code", "is_current", "replaced_file_id", "checksum_sha256", "uploaded_by_user_id", "storage_provider", "note"],
+};
+let startSchemaCache = null;
+const loadStartSchema = async () => {
+  if (startSchemaCache) return startSchemaCache;
+  const entries = Object.entries(START_COLUMNS);
+  const empty = () => ({
+    tables: new Set(),
+    columns: Object.fromEntries(entries.map(([table]) => [table, new Set()])),
+  });
+  try {
+    const params = [];
+    const clauses = entries.flatMap(([table, columns]) => {
+      params.push(table, ...columns);
+      return `(TABLE_NAME = ? AND COLUMN_NAME IN (${columns.map(() => "?").join(", ")}))`;
+    });
+    const [columnRows] = await db.query(
+      `SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND (${clauses.join(" OR ")})`,
+      params,
+    );
+    const [tableRows] = await db.query(
+      `SELECT TABLE_NAME FROM information_schema.TABLES
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (${START_TABLES.map(() => "?").join(", ")})`,
+      START_TABLES,
+    );
+    startSchemaCache = {
+      tables: new Set(tableRows.map((row) => row.TABLE_NAME)),
+      columns: Object.fromEntries(
+        entries.map(([table]) => [
+          table,
+          new Set(columnRows.filter((row) => row.TABLE_NAME === table).map((row) => row.COLUMN_NAME)),
+        ]),
+      ),
+    };
+  } catch {
+    startSchemaCache = empty();
+  }
+  return startSchemaCache;
+};
+
+export const assertStartRenewalSchema = async () => {
+  const schema = await loadStartSchema();
+  const missing = [
+    ...START_TABLES.filter((table) => !schema.tables.has(table)).map((table) => `table:${table}`),
+    ...Object.entries(START_COLUMNS).flatMap(([table, columns]) =>
+      columns.filter((column) => !schema.columns[table]?.has(column)).map((column) => `column:${table}.${column}`),
+    ),
+  ];
+  if (!missing.length) return;
+  throw fail(
+    "Chưa có schema để tái ký trực tiếp từ hợp đồng cũ. Cần triển khai migration đã review trước khi tạo bản dự thảo.",
+    503,
+    { required_migration: START_MIGRATION, missing_schema: missing },
+  );
+};
+
 const isFixedTerm = (value) =>
   String(value ?? "").trim() === "FIXED_TERM" ||
   /^xác định thời hạn/i.test(String(value ?? "").trim());
