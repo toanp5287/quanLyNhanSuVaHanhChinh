@@ -264,6 +264,10 @@ const LIQUIDATION_COLUMNS = `l.id, l.code, l.employee_id, l.department_id,
     WHERE ls.liquidation_id = l.id AND ls.stage = 'PENDING_DIRECTOR'
   ) AS has_director_signature`;
 
+const LIQUIDATION_DOCUMENT_COLUMNS = `,
+  l.handover_document_json, l.termination_document_json,
+  l.handover_document_html, l.termination_document_html`;
+
 const normalizeLiquidationRow = (row) => {
   if (!row) return row;
   const parsed = { ...row };
@@ -436,7 +440,7 @@ export const createLiquidationRequest = async (user, payload = {}) => {
           title: "Đề xuất thanh lý chờ HR xác minh",
           message: `Đề xuất thanh lý ${code} cho ${employee.full_name || "nhân viên"} đang chờ HR xác minh.`,
           priority: "HIGH",
-          action_url: "#/thanh-ly-hop-dong",
+          action_url: `#/chi-tiet-thanh-ly/${result.insertId}`,
           action_label: "Xem đề xuất thanh lý",
           require_action: true,
           dedupe_key: `LIQUIDATION_HR:${result.insertId}`,
@@ -452,7 +456,7 @@ export const createLiquidationRequest = async (user, payload = {}) => {
           title: "Đề xuất thanh lý chờ Giám đốc ký",
           message: `HR đã trình đề xuất thanh lý ${code} cho ${employee.full_name || "nhân viên"}, chờ Giám đốc ký.`,
           priority: "CRITICAL",
-          action_url: "#/thanh-ly-hop-dong",
+          action_url: `#/chi-tiet-thanh-ly/${result.insertId}`,
           action_label: "Xem đề xuất chờ ký",
           require_action: true,
           dedupe_key: `LIQUIDATION_DIRECTOR:${result.insertId}`,
@@ -563,7 +567,7 @@ export const getLiquidationRequestDetail = async (user, id) => {
   if (!liquidationId) throw fail("Mã đề xuất không hợp lệ");
   const scope = buildEmployeeScope(user);
   const [rows] = await db.query(
-    `SELECT ${LIQUIDATION_COLUMNS} ${buildFromClause()}
+    `SELECT ${LIQUIDATION_COLUMNS}${LIQUIDATION_DOCUMENT_COLUMNS} ${buildFromClause()}
       ${scope.clause ? `${scope.clause} AND` : "WHERE"} l.id = ? LIMIT 1`,
     [...scope.params, liquidationId],
   );
@@ -738,7 +742,7 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
           title: "Đề xuất thanh lý chờ Giám đốc ký",
           message: `Đề xuất ${current.code} đã được HR xác minh, chờ Giám đốc ký.`,
           priority: "CRITICAL",
-          action_url: "#/thanh-ly-hop-dong",
+          action_url: `#/chi-tiet-thanh-ly/${liquidationId}`,
           action_label: "Xem đề xuất chờ ký",
           require_action: true,
           dedupe_key: `LIQUIDATION_DIRECTOR:${liquidationId}`,

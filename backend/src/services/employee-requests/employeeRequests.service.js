@@ -46,6 +46,16 @@ const TEMPORARY_LEAVE_DIRECTOR_AFTER_DAYS = Math.max(
   1,
   Number.parseInt(process.env.TEMPORARY_LEAVE_DIRECTOR_AFTER_DAYS || "3", 10) || 3,
 );
+const REQUEST_ATTACHMENT_MAX_FILES = 5;
+const REQUEST_ATTACHMENT_MAX_SIZE = 10 * 1024 * 1024;
+const REQUEST_ATTACHMENT_EXTENSIONS = new Set([
+  "pdf",
+  "doc",
+  "docx",
+  "jpg",
+  "jpeg",
+  "png",
+]);
 
 const isHrRole = (user) => HR_ROLES.includes(user?.role_id);
 
@@ -212,6 +222,15 @@ const REQUEST_COLUMNS = `r.id, r.employee_id, r.department_id, r.request_type,
     SELECT 1 FROM request_information_requests rir
     WHERE rir.request_id = r.id AND rir.status = 'SUBMITTED'
   ) AS has_pending_supplement`;
+
+const REQUEST_PROFILE_COLUMNS = `,
+  e.work_status AS profile_work_status,
+  DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS profile_hire_date,
+  e.phone AS profile_phone,
+  e.email AS profile_email,
+  COALESCE(p.position_name, p.name, p.title) AS profile_position_title,
+  p.grade_level AS profile_grade_level,
+  e.citizen_id AS profile_citizen_id`;
 
 const parseDate = (value, field) => {
   const text = String(value || "");
@@ -574,16 +593,78 @@ const selectWorkflowHistory = async (executor, requestId) => {
   return rows;
 };
 
+const selectScopedRequestForAttachment = async (executor, user, requestId) => {
+  const scope = buildEmployeeScope(user);
+  const [rows] = await executor.query(
+    `SELECT r.id, r.title, r.employee_id, r.department_id
+      FROM employee_requests r
+      JOIN employees e ON e.id = r.employee_id
+      ${scope.clause || "WHERE 1 = 1"} AND r.id = ?
+      LIMIT 1`,
+    [...scope.params, requestId],
+  );
+  if (!rows.length) throw fail("Không tìm thấy đơn", 404);
+  return rows[0];
+};
+
+const selectEmployeeRequestAttachments = async (executor, requestId) => {
+  const [rows] = await executor.query(
+    `SELECT id, file_name, file_format, mime_type, file_size, created_at
+      FROM employee_request_files
+      WHERE request_id = ?
+      ORDER BY id ASC`,
+    [requestId],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    file_name: row.file_name,
+    file_format: row.file_format,
+    mime_type: row.mime_type,
+    file_size: Number(row.file_size || 0),
+    created_at: row.created_at,
+  }));
+};
+
+const normalizeAttachmentFile = (file) => {
+  if (!Buffer.isBuffer(file?.buffer)) {
+    throw fail("Không đọc được file đính kèm", 400);
+  }
+  const fileName = String(file.originalname || file.name || "")
+    .split(/[\\/]/)
+    .pop()
+    .trim();
+  if (!fileName) throw fail("Tên file đính kèm không hợp lệ", 400);
+  const extension = fileName.includes(".")
+    ? fileName.split(".").pop().toLowerCase()
+    : "";
+  if (!REQUEST_ATTACHMENT_EXTENSIONS.has(extension)) {
+    throw fail("Chỉ hỗ trợ file PDF, DOC, DOCX, JPG, PNG", 400);
+  }
+  const fileSize = Number(file.size || file.buffer.length || 0);
+  if (!fileSize) throw fail("File đính kèm không được rỗng", 400);
+  if (fileSize > REQUEST_ATTACHMENT_MAX_SIZE) {
+    throw fail("Mỗi file đính kèm tối đa 10MB", 400);
+  }
+  return {
+    file_name: fileName.slice(0, 255),
+    file_format: extension.toUpperCase(),
+    mime_type: String(file.mimetype || "application/octet-stream").slice(0, 150),
+    file_size: fileSize,
+    buffer: file.buffer,
+  };
+};
+
 export const getEmployeeRequestDetail = async (user, id) => {
   const requestId = parsePositiveInt(id, "Mã đơn");
   if (!requestId) throw fail("Mã đơn không hợp lệ");
 
   const scope = buildEmployeeScope(user);
   const [rows] = await db.query(
-    `SELECT ${REQUEST_COLUMNS}
+    `SELECT ${REQUEST_COLUMNS}${REQUEST_PROFILE_COLUMNS}
       FROM employee_requests r
       JOIN employees e ON e.id = r.employee_id
       LEFT JOIN departments d ON d.id = r.department_id
+      LEFT JOIN positions p ON p.id = e.position_id
       ${scope.clause || "WHERE 1 = 1"} AND r.id = ?
       LIMIT 1`,
     [...scope.params, requestId],
@@ -592,7 +673,8 @@ export const getEmployeeRequestDetail = async (user, id) => {
 
   const timeline = await selectWorkflowHistory(db, requestId);
   const signatures = await selectRequestSignatures(db, requestId);
-  return { ...normalizeRequestRow(rows[0]), timeline, signatures };
+  const attachments = await selectEmployeeRequestAttachments(db, requestId);
+  return { ...normalizeRequestRow(rows[0]), timeline, signatures, attachments };
 };
 
 export const getEmployeeRequestHistory = async (user, id) => {
@@ -1036,4 +1118,62 @@ export const receiveEmployeeRequest = async (user, id, payload = {}) => {
       received: result.affectedRows,
     };
   });
+};
+
+export const saveEmployeeRequestFiles = async (user, id, files = []) => {
+  const requestId = parsePositiveInt(id, "Mã đơn");
+  if (!requestId) throw fail("Mã đơn không hợp lệ");
+
+  const uploadedFiles = Array.isArray(files) ? files.filter((file) => file?.buffer) : [];
+  if (!uploadedFiles.length) throw fail("Vui lòng chọn file để tải lên", 400);
+  if (uploadedFiles.length > REQUEST_ATTACHMENT_MAX_FILES) {
+    throw fail(`Tối đa ${REQUEST_ATTACHMENT_MAX_FILES} file đính kèm`, 400);
+  }
+
+  const attachments = uploadedFiles.map(normalizeAttachmentFile);
+  const uploadedByName =
+    String(user?.full_name || user?.username || "").slice(0, 255) || null;
+
+  return transaction(async (connection) => {
+    await selectScopedRequestForAttachment(connection, user, requestId);
+    for (const attachment of attachments) {
+      await connection.query(
+        `INSERT INTO employee_request_files
+          (request_id, file_name, file_format, mime_type, file_size, file_data, uploaded_by, uploaded_by_name)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          requestId,
+          attachment.file_name,
+          attachment.file_format,
+          attachment.mime_type,
+          attachment.file_size,
+          attachment.buffer,
+          user.user_id,
+          uploadedByName,
+        ],
+      );
+    }
+    return selectEmployeeRequestAttachments(connection, requestId);
+  });
+};
+
+export const downloadEmployeeRequestFile = async (
+  user,
+  requestIdValue,
+  fileIdValue,
+) => {
+  const requestId = parsePositiveInt(requestIdValue, "Mã đơn");
+  const fileId = parsePositiveInt(fileIdValue, "Mã file");
+  if (!requestId || !fileId) throw fail("Mã file không hợp lệ");
+
+  await selectScopedRequestForAttachment(db, user, requestId);
+  const [rows] = await db.query(
+    `SELECT file_name, mime_type, file_data
+      FROM employee_request_files
+      WHERE id = ? AND request_id = ?
+      LIMIT 1`,
+    [fileId, requestId],
+  );
+  if (!rows.length) throw fail("Không tìm thấy file đính kèm", 404);
+  return rows[0];
 };

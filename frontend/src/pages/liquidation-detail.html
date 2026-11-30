@@ -1,0 +1,203 @@
+<main class="relative pt-[100px] w-full min-h-screen bg-surface px-space-lg py-space-md">
+  <div class="flex flex-col w-full gap-space-lg pb-space-xl" id="liquidationDetailRoot">
+    <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-space-md">
+      <div class="flex flex-col gap-space-xs">
+        <div class="flex items-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
+          <button
+            class="inline-flex items-center gap-1 hover:text-primary transition-colors"
+            id="btnBackLiquidationList"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+            <span>Danh sách đề xuất thanh lý</span>
+          </button>
+          <span class="material-symbols-outlined text-[14px]">chevron_right</span>
+          <span class="text-on-surface font-semibold">Chi tiết đề xuất</span>
+        </div>
+        <h1 class="font-headline-lg text-headline-lg text-on-surface" id="liquidationDetailTitle">
+          Chi tiết đề xuất thanh lý hợp đồng
+        </h1>
+        <p class="font-body-md text-body-md text-on-surface-variant">
+          Theo dõi hồ sơ, văn bản đính kèm, lịch sử duyệt và chữ ký của đề xuất.
+        </p>
+      </div>
+      <div class="flex items-center flex-wrap gap-space-xs" id="liquidationDetailHeaderBadges">
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm" id="liqDetailCode">
+          Đang tải...
+        </span>
+        <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm" id="liqDetailStatus">
+          —
+        </span>
+      </div>
+    </div>
+
+    <div
+      class="hidden items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm"
+      id="liquidationDetailNotice"
+    ></div>
+
+    <div
+      class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant px-space-md py-space-lg text-center text-on-surface-variant"
+      id="liquidationDetailLoading"
+    >
+      Đang tải chi tiết đề xuất...
+    </div>
+
+    <div class="flex flex-col gap-space-lg hidden" id="liquidationDetailContent">
+      <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md">
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
+          <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Thông tin đề xuất</h2>
+          <span class="font-label-sm text-label-sm text-on-surface-variant" id="liqDetailUpdatedAt"></span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-space-md">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Nguồn đề xuất</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailSource">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Nhân viên</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailEmployee">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Phòng ban</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailDepartment">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Chức danh</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailPosition">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ngày chấm dứt hiệu lực</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailEffectiveDate">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Người đề xuất</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailProposedBy">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Đơn gốc</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailSourceRequest">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ngày gửi</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailSubmittedAt">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ngày hoàn tất</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailCompletedAt">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Chữ ký Giám đốc</p>
+            <p class="font-body-md text-body-md text-on-surface font-semibold" id="liqDetailSignatureStatus">—</p>
+          </div>
+        </div>
+
+        <div class="mt-space-md pt-space-md border-t border-surface-variant">
+          <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider mb-1">Lý do thanh lý</p>
+          <p class="whitespace-pre-wrap font-body-md text-body-md text-on-surface" id="liqDetailReason">—</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-space-md mt-space-md pt-space-md border-t border-surface-variant">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Căn cứ / biên bản</p>
+            <p class="font-body-md text-body-md text-on-surface" id="liqDetailViolationReference">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ghi chú bàn giao</p>
+            <p class="font-body-md text-body-md text-on-surface whitespace-pre-wrap" id="liqDetailHandoverNote">—</p>
+          </div>
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ghi chú thanh toán</p>
+            <p class="font-body-md text-body-md text-on-surface whitespace-pre-wrap" id="liqDetailSettlementNote">—</p>
+          </div>
+        </div>
+
+        <div class="hidden mt-space-md pt-space-md border-t border-surface-variant" id="liqDetailRejectBlock">
+          <p class="font-label-sm text-label-sm text-error uppercase tracking-wider mb-1">Lý do từ chối</p>
+          <p class="whitespace-pre-wrap font-body-md text-body-md text-error" id="liqDetailRejectReason"></p>
+        </div>
+      </section>
+
+      <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-primary/30 p-space-md">
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
+          <div>
+            <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Văn bản đính kèm</h2>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">
+              Bấm “Xem” để mở biên bản trong trình soạn ở chế độ chỉ xem.
+            </p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-space-md">
+          <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-space-sm">
+            <div>
+              <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Biên bản bàn giao</p>
+              <p class="font-body-md text-body-md text-on-surface font-semibold">Biên bản bàn giao công việc và tài sản</p>
+              <p class="font-body-sm text-body-sm text-on-surface-variant mt-1" id="liqDetailHandoverDocStatus">—</p>
+            </div>
+            <button
+              class="h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-lg text-label-lg flex items-center gap-1.5"
+              id="btnViewHandoverDocument"
+              type="button"
+            >
+              <span class="material-symbols-outlined text-[18px]">visibility</span>
+              <span>Xem</span>
+            </button>
+          </div>
+
+          <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md flex flex-col sm:flex-row sm:items-center sm:justify-between gap-space-sm">
+            <div>
+              <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Biên bản thanh lý</p>
+              <p class="font-body-md text-body-md text-on-surface font-semibold">Biên bản thanh lý hợp đồng</p>
+              <p class="font-body-sm text-body-sm text-on-surface-variant mt-1" id="liqDetailTerminationDocStatus">—</p>
+            </div>
+            <button
+              class="h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-lg text-label-lg flex items-center gap-1.5"
+              id="btnViewTerminationDocument"
+              type="button"
+            >
+              <span class="material-symbols-outlined text-[18px]">visibility</span>
+              <span>Xem</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section
+        class="hidden bg-surface-container-lowest rounded-lg shadow-sm border border-primary/30 p-space-md"
+        id="liqDetailActionsSection"
+      >
+        <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-md">Thao tác xử lý</h2>
+        <div class="flex flex-wrap items-center justify-end gap-space-xs" id="liqDetailActions"></div>
+      </section>
+
+      <section
+        class="hidden bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"
+        id="liqDetailSignaturesSection"
+      >
+        <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-md">Chữ ký</h2>
+        <div id="liqDetailSignatures"></div>
+      </section>
+
+      <section
+        class="hidden bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"
+        id="liqDetailHistorySection"
+      >
+        <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-md">Lịch sử duyệt các cấp</h2>
+        <div id="liqDetailHistory"></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<div class="fixed inset-0 z-[140] hidden items-center justify-center bg-black/40 p-space-sm" id="modal-liquidation-detail-reject">
+  <div class="w-full max-w-md bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant p-space-md">
+    <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-sm">Từ chối đề xuất</h2>
+    <textarea class="w-full px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none" id="liqDetailRejectInput" rows="4" placeholder="Nhập lý do từ chối"></textarea>
+    <div class="flex justify-end gap-space-xs mt-space-md">
+      <button class="h-9 px-space-md rounded border border-surface-variant text-on-surface" id="btnCancelLiquidationDetailReject" type="button">Hủy</button>
+      <button class="h-9 px-space-md rounded bg-error text-white" id="btnConfirmLiquidationDetailReject" type="button">Xác nhận từ chối</button>
+    </div>
+  </div>
+</div>
