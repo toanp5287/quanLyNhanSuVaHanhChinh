@@ -11,8 +11,12 @@ import {
   initContractRenewalSection,
   renderContractRenewalSection,
   resetContractRenewalSectionState,
-  showContractRenewalSection,
 } from "./contract-renewals-ui.js";
+import { openRenewalListModal } from "./contract-renewal-modal.js";
+import * as pdfjsLib from "pdfjs-dist";
+import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = pdfjsWorker;
 
 const STATUS_META = {
   ALL: {
@@ -160,6 +164,7 @@ const state = {
   selectedEmployee: null,
   creationMethod: "FROM_TEMPLATE",
   templateUploadReplace: false,
+  templateUploadStatus: null,
   terminateContract: null,
   detailContract: null,
   detailFile: null,
@@ -186,6 +191,29 @@ const state = {
   detailLoading: false,
   detailError: "",
   detailLoadSeq: 0,
+  signPreview: {
+    pdf: null,
+    page: 1,
+    total: 0,
+    scale: 1,
+    fitWidth: true,
+    pageWidthPt: 0,
+    pageHeightPt: 0,
+    renderTask: null,
+    renderTasks: [],
+    renderComplete: false,
+    pages: [],
+    canvasCssWidth: 0,
+    canvasCssHeight: 0,
+    sourceHash: "",
+    previewPath: "",
+    previewToken: "",
+    objectUrl: "",
+    placement: { page: 1, x: 48, y: 48, width: 180, height: 72 },
+    dragging: false,
+    resizing: false,
+    dragOffset: null,
+  },
   requestSeq: 0,
   searchTimer: null,
 };
@@ -332,29 +360,28 @@ const ensureViewMounted = () => {
 
   const doc = new DOMParser().parseFromString(contractsHtml, "text/html");
   const view = doc.querySelector("main > div");
-  const formModal = doc.getElementById("modal-contract-form");
-  const terminateModal = doc.getElementById("modal-contract-terminate");
-  const detailModal = doc.getElementById("modal-contract-detail");
-  const signModal = doc.getElementById("modal-contract-sign");
-  const signingRevisionModal = doc.getElementById("modal-contract-signing-revision");
+  const modalIds = [
+    "modal-contract-form",
+    "modal-contract-terminate",
+    "modal-contract-detail",
+    "modal-contract-submit-approval",
+    "modal-contract-review",
+    "modal-contract-sign",
+    "modal-contract-signing-revision",
+    "modal-template-editor",
+  ];
+  const modals = modalIds
+    .map((id) => doc.getElementById(id))
+    .filter(Boolean);
 
   state.templateEditor.generation += 1;
   destroyTemplateEditor();
+  resetContractSignPreview();
   main.innerHTML = "";
-  document.getElementById("modal-contract-form")?.remove();
-  document.getElementById("modal-contract-terminate")?.remove();
-  document.getElementById("modal-contract-detail")?.remove();
-  document.getElementById("modal-contract-sign")?.remove();
-  document.getElementById("modal-contract-signing-revision")?.remove();
+  modalIds.forEach((id) => document.getElementById(id)?.remove());
 
   if (view) main.appendChild(document.importNode(view, true));
-  if (formModal) document.body.appendChild(document.importNode(formModal, true));
-  if (terminateModal) {
-    document.body.appendChild(document.importNode(terminateModal, true));
-  }
-  if (detailModal) {
-    document.body.appendChild(document.importNode(detailModal, true));
-  }
+  modals.forEach((modal) => document.body.appendChild(document.importNode(modal, true)));
 
   const renewalMount = document.getElementById("contractRenewalMount");
   if (renewalMount) renewalMount.innerHTML = renderContractRenewalSection();
@@ -844,6 +871,27 @@ const getTemplateForType = (contractType) => {
 const getTemplateDownloadName = (contractType, fallback = "Mau_hop_dong.docx") =>
   TEMPLATE_DOWNLOAD_NAMES[contractType] || fallback;
 
+const setTemplateUploadStatus = (text, kind = "info") => {
+  state.templateUploadStatus = text ? { text, kind } : null;
+  const hint = document.getElementById("contractTemplateUploadHint");
+  const cardError = document.getElementById("contractTemplateCardError");
+
+  if (hint) {
+    hint.textContent = text
+      ? `Trạng thái: ${text}`
+      : "File sẽ được gắn với loại hợp đồng đang chọn.";
+  }
+  if (cardError) {
+    if (kind === "error" && text) {
+      cardError.textContent = text;
+      cardError.classList.remove("hidden");
+    } else {
+      cardError.textContent = "";
+      cardError.classList.add("hidden");
+    }
+  }
+};
+
 const renderTemplateFileCard = () => {
   const contractType = getCurrentTemplateType();
   const template = getTemplateForType(contractType);
@@ -859,17 +907,28 @@ const renderTemplateFileCard = () => {
   if (hiddenSelect) hiddenSelect.value = template?.id || "";
   if (fileName) fileName.textContent = template?.file_name || "Chưa có file mẫu";
   if (meta) {
-    meta.textContent = template?.has_file
+    const detail = template?.has_file
       ? `${template.file_format || "DOCX"} • ${formatFileSize(template.file_size)} • Cập nhật ${formatDateTime(template.file_updated_at)}`
       : template
         ? "Mẫu đã được lưu nhưng thiếu file. Vui lòng upload lại."
         : "Chưa có file mẫu cho loại hợp đồng này.";
+    meta.textContent = `Trạng thái: ${template?.has_file ? "Đã có file" : "Thiếu file"} • ${detail}`;
   }
-  if (cardError) cardError.textContent = "";
+  if (cardError) {
+    const status = state.templateUploadStatus;
+    if (status?.kind === "error" && status.text) {
+      cardError.textContent = status.text;
+      cardError.classList.remove("hidden");
+    } else {
+      cardError.textContent = "";
+      cardError.classList.add("hidden");
+    }
+  }
 
-  [viewButton, editButton, saveButton, replaceButton].forEach((button) => {
-    if (button) button.disabled = !template?.has_file;
-  });
+  if (viewButton) viewButton.disabled = !template?.has_file;
+  if (editButton) editButton.disabled = !template?.has_file;
+  if (saveButton) saveButton.disabled = !template?.has_file;
+  if (replaceButton) replaceButton.disabled = false;
 };
 
 const syncSelectedTemplateType = () => {
@@ -878,6 +937,7 @@ const syncSelectedTemplateType = () => {
 
   if (hiddenType) hiddenType.value = contractType;
   state.templatePreview = null;
+  setTemplateUploadStatus("");
   syncEndDateState({ compute: true });
   renderTemplateFileCard();
 };
@@ -953,6 +1013,52 @@ const showTemplatePreview = (preview) => {
   openModal("modal-template-preview");
 };
 
+const readTemplateBlob = async (response) => {
+  const blob =
+    response?.data instanceof Blob ? response.data : new Blob([response?.data]);
+  if (!blob.size) throw new Error("File mẫu không hợp lệ.");
+
+  const header = new Uint8Array(await blob.slice(0, 4).arrayBuffer());
+  if (
+    header.length < 4 ||
+    header[0] !== 0x50 ||
+    header[1] !== 0x4b ||
+    header[2] !== 0x03 ||
+    header[3] !== 0x04
+  ) {
+    throw new Error("File mẫu không đúng định dạng DOCX.");
+  }
+  return blob;
+};
+
+const ensureTemplateFileReady = async (template) => {
+  if (!template?.id) {
+    throw new Error("Loại hợp đồng này chưa có mẫu. Vui lòng chọn file DOCX.");
+  }
+
+  try {
+    const response = await api.get(`/contracts/templates/${template.id}/file`, {
+      responseType: "blob",
+      params: { _: Date.now() },
+    });
+    await readTemplateBlob(response);
+    return true;
+  } catch (error) {
+    const body = await readContractApiErrorBody(error);
+    if (body?.message) throw new Error(body.message);
+    if (error?.message && !/Request failed with status code/.test(error.message)) {
+      throw error;
+    }
+    throw new Error("File mẫu không tồn tại hoặc không đúng định dạng DOCX.");
+  }
+};
+
+const loadTemplateTextPreview = async (template) => {
+  const response = await api.get(`/contracts/templates/${template.id}/preview`);
+  state.templatePreview = response.data;
+  showTemplatePreview(response.data);
+};
+
 const loadTemplatePreview = async () => {
   const template = getTemplateForType(getCurrentTemplateType());
   if (!template?.has_file) {
@@ -961,14 +1067,20 @@ const loadTemplatePreview = async () => {
   }
 
   try {
-    const response = await api.get(`/contracts/templates/${template.id}/preview`);
-    state.templatePreview = response.data;
-    showTemplatePreview(response.data);
+    await ensureTemplateFileReady(template);
+    setFormError("");
+    await openTemplateDocument("view", template);
   } catch (error) {
-    setFormError(
-      error.response?.data?.message ||
-        "Không thể đọc nội dung mẫu hợp đồng. Vui lòng thử lại.",
-    );
+    const message =
+      error?.message || "Không thể đọc nội dung mẫu hợp đồng. Vui lòng thử lại.";
+    if (/ONLYOFFICE/.test(message)) {
+      try {
+        await loadTemplateTextPreview(template);
+        setFormError("");
+        return;
+      } catch {}
+    }
+    setFormError(message);
   }
 };
 
@@ -985,7 +1097,8 @@ const downloadTemplateFile = async (notify = true) => {
       responseType: "blob",
       params: { _: Date.now() },
     });
-    const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
+    const blob = await readTemplateBlob(response);
+    const blobUrl = window.URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = blobUrl;
     link.download = getTemplateDownloadName(
@@ -996,13 +1109,35 @@ const downloadTemplateFile = async (notify = true) => {
     link.click();
     link.remove();
     window.URL.revokeObjectURL(blobUrl);
-    if (notify) showToast("Đã tải file mẫu hợp đồng về máy");
+    if (notify) {
+      showToast("Đã tải file mẫu hợp đồng về máy");
+      setTemplateUploadStatus("Đã lưu file mẫu về máy");
+    }
   } catch (error) {
-    setFormError(
-      error.response?.data?.message ||
-        "Không thể tải file mẫu hợp đồng. Vui lòng thử lại.",
-    );
+    const body = await readContractApiErrorBody(error);
+    setFormError(body?.message || error?.message || "Không thể tải file mẫu hợp đồng.");
   }
+};
+
+const getModalZIndex = (element) => {
+  let current = element;
+
+  while (current && current !== document.documentElement) {
+    const zIndex = window.getComputedStyle(current).zIndex;
+    if (zIndex && zIndex !== "auto") return Number(zIndex) || 0;
+    current = current.parentElement;
+  }
+  return 0;
+};
+
+const bringTemplateEditorToFront = (modal) => {
+  if (!modal) return;
+
+  let maxZ = 0;
+  document.querySelectorAll('[id^="modal-"].fixed:not(.hidden)').forEach((element) => {
+    if (element !== modal) maxZ = Math.max(maxZ, getModalZIndex(element));
+  });
+  modal.style.zIndex = String(maxZ + 1);
 };
 
 const destroyTemplateEditor = () => {
@@ -1012,6 +1147,7 @@ const destroyTemplateEditor = () => {
     } catch {}
   }
   state.templateEditor.editor = null;
+  document.getElementById("contractTemplateOnlyOfficeEditor")?.replaceChildren();
 };
 
 const closeTemplateEditor = () => {
@@ -1056,31 +1192,68 @@ const ensureTemplateEditorModal = () => {
   return modal;
 };
 
-const openTemplateEditor = async () => {
-  const template = getTemplateForType(getCurrentTemplateType());
+const refreshTemplateAfterSave = async (previousUpdatedAt) => {
+  const contractType = getCurrentTemplateType();
+
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    try {
+      const response = await api.get("/contracts/templates");
+      state.contractTemplates = Array.isArray(response.data?.templates)
+        ? response.data.templates
+        : [];
+      const current = getTemplateForType(contractType);
+      renderTemplateFileCard();
+      if (current?.file_updated_at && current.file_updated_at !== previousUpdatedAt) {
+        setTemplateUploadStatus("Thay thế thành công");
+        return;
+      }
+    } catch {}
+  }
+
+  setTemplateUploadStatus(
+    "Không xác nhận được việc lưu ONLYOFFICE. Vui lòng kiểm tra lại.",
+    "error",
+  );
+};
+
+const openTemplateDocument = async (mode = "edit", templateArg = null) => {
+  const template = templateArg || getTemplateForType(getCurrentTemplateType());
   if (!template?.has_file) {
-    setFormError("Loại hợp đồng này chưa có file mẫu để chỉnh sửa.");
+    setFormError(
+      mode === "view"
+        ? "Loại hợp đồng này chưa có file mẫu để xem."
+        : "Loại hợp đồng này chưa có file mẫu để chỉnh sửa.",
+    );
     return;
   }
 
   setFormError("");
-  ensureTemplateEditorModal();
+  const editorModal = ensureTemplateEditorModal();
   const status = document.getElementById("templateEditorStatus");
   const title = document.getElementById("templateEditorTitle");
   const generation = ++state.templateEditor.generation;
   const isCurrent = () =>
     generation === state.templateEditor.generation &&
     document.getElementById("modal-template-editor")?.classList.contains("flex");
+  const canEdit = mode === "edit";
+  const previousUpdatedAt = template.file_updated_at || template.updated_at || null;
 
-  if (title) title.textContent = `Chỉnh sửa: ${template.file_name || template.name || "Mẫu hợp đồng"}`;
+  if (title) {
+    title.textContent = `${canEdit ? "Chỉnh sửa" : "Xem"}: ${template.file_name || template.name || "Mẫu hợp đồng"}`;
+  }
   if (status) status.textContent = "Đang mở trình soạn thảo ONLYOFFICE...";
   openModal("modal-template-editor");
+  bringTemplateEditorToFront(editorModal);
   destroyTemplateEditor();
 
   try {
+    await ensureTemplateFileReady(template);
+    if (!isCurrent()) return;
+
     const response = await api.get(
       `/contracts/templates/${template.id}/editor-config`,
-      { params: { mode: "edit", _: Date.now() } },
+      { params: { mode, _: Date.now() } },
     );
     if (!isCurrent()) return;
 
@@ -1101,18 +1274,30 @@ const openTemplateEditor = async () => {
       ...(payload.config || {}),
       events: {
         onDocumentReady: () => {
-          if (isCurrent() && status) {
-            status.textContent = "Sẵn sàng chỉnh sửa. Nội dung sẽ được lưu lại hệ thống khi bạn lưu tài liệu.";
-          }
+          if (!isCurrent() || !status) return;
+          status.textContent = canEdit
+            ? "Sẵn sàng chỉnh sửa. Nội dung sẽ được lưu lại hệ thống khi bạn lưu tài liệu."
+            : "Sẵn sàng xem. Chế độ xem không lưu thay đổi vào mẫu.";
         },
         onDocumentStateChange: (event) => {
-          if (event?.data === false && isCurrent()) loadContractTemplates();
+          if (event?.data !== false || !isCurrent()) return;
+          if (canEdit) {
+            if (status) status.textContent = "Đang lưu nội dung vào hệ thống...";
+            if (state.templateUploadStatus?.text !== "Đang lưu ONLYOFFICE...") {
+              setTemplateUploadStatus("Đang lưu ONLYOFFICE...");
+              refreshTemplateAfterSave(previousUpdatedAt);
+            }
+          } else {
+            loadContractTemplates();
+          }
         },
         onError: (event) => {
-          if (isCurrent() && status) {
+          if (!isCurrent()) return;
+          if (status) {
             status.textContent =
               event?.data?.message || "Có lỗi xảy ra trong trình soạn thảo.";
           }
+          if (canEdit) setTemplateUploadStatus("Thất bại", "error");
         },
       },
     };
@@ -1122,12 +1307,13 @@ const openTemplateEditor = async () => {
       editorConfig,
     );
   } catch (error) {
-    if (isCurrent() && status) {
-      status.textContent =
-        error.response?.data?.message ||
-        error.message ||
-        "Không thể mở trình soạn thảo mẫu hợp đồng.";
-    }
+    if (!isCurrent()) return;
+    const message =
+      error?.response?.data?.message ||
+      error?.message ||
+      "Không thể mở trình soạn thảo mẫu hợp đồng.";
+    if (status) status.textContent = message;
+    if (canEdit) setTemplateUploadStatus("Thất bại", "error");
   }
 };
 
@@ -1135,10 +1321,12 @@ const uploadTemplateFile = async (file, replace = false) => {
   if (!file) return;
   if (!/\.docx$/i.test(file.name)) {
     setFormError("Chỉ chấp nhận file mẫu định dạng .docx.");
+    setTemplateUploadStatus("Thất bại", "error");
     return;
   }
   if (file.size > 10 * 1024 * 1024) {
     setFormError("File mẫu hợp đồng không được vượt quá 10MB.");
+    setTemplateUploadStatus("Thất bại", "error");
     return;
   }
 
@@ -1149,6 +1337,7 @@ const uploadTemplateFile = async (file, replace = false) => {
 
   try {
     setFormError("");
+    setTemplateUploadStatus("Đang tải lên...");
     const response = await api.post("/contracts/templates", formData, {
       headers: { "Content-Type": undefined },
     });
@@ -1157,6 +1346,7 @@ const uploadTemplateFile = async (file, replace = false) => {
         (replace ? "Đã thay thế mẫu hợp đồng" : "Đã thêm mẫu hợp đồng"),
     );
     await loadContractTemplates();
+    setTemplateUploadStatus(replace ? "Thay thế thành công" : "Upload thành công");
   } catch (error) {
     if (
       error.response?.status === 409 &&
@@ -1170,10 +1360,11 @@ const uploadTemplateFile = async (file, replace = false) => {
       return;
     }
 
-    setFormError(
+    const message =
       error.response?.data?.message ||
-        "Không thể upload mẫu hợp đồng. Vui lòng thử lại.",
-    );
+      "Không thể upload mẫu hợp đồng. Vui lòng thử lại.";
+    setFormError(message);
+    setTemplateUploadStatus("Thất bại", "error");
   }
 };
 
@@ -2358,11 +2549,10 @@ const renderContractDetail = () => {
     "contractDetailRequestSigningRevision",
   );
 
-  for (const button of [signButton, revisionButton]) {
-    if (!button) continue;
-    button.hidden = !canSign;
-    button.classList.toggle("hidden", !canSign);
-    button.classList.toggle("flex", canSign);
+  if (signButton) {
+    signButton.hidden = !canSign;
+    signButton.classList.toggle("hidden", !canSign);
+    signButton.classList.toggle("flex", canSign);
   }
   if (revisionButton) {
     revisionButton.hidden = !canRequestSigningRevision;
@@ -2373,6 +2563,7 @@ const renderContractDetail = () => {
 
 const closeContractDetail = () => {
   state.detailLoadSeq += 1;
+  resetContractSignPreview();
   destroyDocumentViewer();
   state.detailContract = null;
   state.detailFile = null;
@@ -2971,31 +3162,386 @@ const renderContractSignErrors = (errors = []) => {
     </ul>`;
 };
 
-const openContractSignModal = () => {
+const contractSignaturePad = {
+  canvas: null,
+  ctx: null,
+  drawing: false,
+  hasInk: false,
+  pointerId: null,
+  resizeHandler: null,
+};
+
+const initContractSignaturePad = () => {
+  const canvas = document.getElementById("contractSignatureCanvas");
+  if (!canvas || contractSignaturePad.canvas === canvas) return;
+  contractSignaturePad.canvas = canvas;
+  contractSignaturePad.ctx = canvas.getContext("2d");
+  const getPoint = (event) => {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  };
+  canvas.addEventListener("pointerdown", (event) => {
+    if (!contractSignaturePad.ctx) return;
+    contractSignaturePad.drawing = true;
+    contractSignaturePad.pointerId = event.pointerId;
+    canvas.setPointerCapture?.(event.pointerId);
+    const p = getPoint(event);
+    contractSignaturePad.ctx.beginPath();
+    contractSignaturePad.ctx.moveTo(p.x, p.y);
+  });
+  canvas.addEventListener("pointermove", (event) => {
+    if (!contractSignaturePad.drawing || event.pointerId !== contractSignaturePad.pointerId) return;
+    const p = getPoint(event);
+    contractSignaturePad.ctx.lineTo(p.x, p.y);
+    contractSignaturePad.ctx.stroke();
+    contractSignaturePad.hasInk = true;
+  });
+  const stop = (event) => {
+    if (event?.pointerId != null && event.pointerId !== contractSignaturePad.pointerId) return;
+    contractSignaturePad.drawing = false;
+    contractSignaturePad.pointerId = null;
+    syncContractSignPlacementImage();
+  };
+  canvas.addEventListener("pointerup", stop);
+  canvas.addEventListener("pointercancel", stop);
+  canvas.addEventListener("pointerleave", stop);
+  contractSignaturePad.resizeHandler = () => {
+    if (contractSignaturePad.hasInk) return;
+    resizeContractSignaturePad();
+  };
+  window.addEventListener("resize", contractSignaturePad.resizeHandler);
+};
+
+const resizeContractSignaturePad = () => {
+  const canvas = contractSignaturePad.canvas || document.getElementById("contractSignatureCanvas");
+  const ctx = canvas?.getContext("2d");
+  if (!canvas || !ctx) return;
+  const rect = canvas.getBoundingClientRect();
+  const ratio = window.devicePixelRatio || 1;
+  const width = Math.max(300, Math.floor(rect.width * ratio));
+  const height = Math.max(160, Math.floor(rect.height * ratio));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.lineWidth = 2;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  ctx.strokeStyle = "#111827";
+  ctx.clearRect(0, 0, rect.width, rect.height);
+  contractSignaturePad.ctx = ctx;
+  contractSignaturePad.hasInk = false;
+};
+
+const clearContractSignaturePad = () => {
+  contractSignaturePad.hasInk = false;
+  resizeContractSignaturePad();
+  syncContractSignPlacementImage();
+};
+
+const getContractSignatureData = () => {
+  const canvas = contractSignaturePad.canvas || document.getElementById("contractSignatureCanvas");
+  if (!canvas || !contractSignaturePad.hasInk) return "";
+  return canvas.toDataURL("image/png");
+};
+
+const SIGN_PREVIEW_MIN_WIDTH_PT = 60;
+const SIGN_PREVIEW_MIN_HEIGHT_PT = 24;
+const SIGN_PREVIEW_PAGE_GAP_PX = 18;
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+
+const resetContractSignPreview = () => {
+  const p = state.signPreview;
+  for (const task of p.renderTasks) { try { task.cancel(); } catch {} }
+  if (p.renderTask) { try { p.renderTask.cancel(); } catch {} }
+  if (p.objectUrl) { try { URL.revokeObjectURL(p.objectUrl); } catch {} }
+  p.pdf = null; p.page = 1; p.total = 0; p.scale = 1; p.fitWidth = true;
+  p.pageWidthPt = 0; p.pageHeightPt = 0; p.renderTask = null;
+  p.renderTasks = []; p.renderComplete = false; p.pages = [];
+  p.canvasCssWidth = 0; p.canvasCssHeight = 0;
+  p.sourceHash = ''; p.previewPath = ''; p.previewToken = ''; p.objectUrl = '';
+  p.placement = { page: 1, x: 48, y: 48, width: 180, height: 72 };
+  p.dragging = false; p.resizing = false;
+  const canvas = document.getElementById('contractSignPdfCanvas');
+  if (canvas) { const ctx = canvas.getContext('2d'); ctx?.clearRect(0,0,canvas.width,canvas.height); canvas.width=0; canvas.height=0; canvas.style.width=''; canvas.style.height=''; }
+  const box = document.getElementById('contractSignPlacement');
+  if (box) box.classList.add('hidden');
+  setText('#contractSignPageInfo', 'Trang -/-');
+  setText('#contractSignZoomInfo', '100%');
+};
+
+const getContractSignPreviewHeaders = (headers) => {
+  const get = (k) => headers?.get?.(k) || headers?.[k] || headers?.[k.toLowerCase()] || '';
+  const rawPath = String(get('x-sign-preview-path') || '');
+  let previewPath = rawPath;
+  try { previewPath = decodeURIComponent(rawPath); } catch {}
+  return {
+    sourceHash: String(get('x-sign-preview-hash') || ''),
+    previewPath,
+    previewToken: String(get('x-sign-preview-token') || ''),
+  };
+};
+
+const readContractApiErrorBody = async (error) => {
+  const data = error?.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const text = await data.text();
+      try { return JSON.parse(text); } catch { return { message: text.slice(0, 500) }; }
+    } catch { return null; }
+  }
+  return data || null;
+};
+
+const syncContractSignPlacementImage = () => {
+  const img = document.getElementById('contractSignPlacementImg');
+  const box = document.getElementById('contractSignPlacement');
+  if (!img || !box) return;
+  const data = getContractSignatureData();
+  if (data) { img.src = data; box.classList.remove('hidden'); }
+  else { img.removeAttribute('src'); box.classList.add('hidden'); }
+};
+
+const updateContractSignPlacementBox = () => {
+  const p = state.signPreview;
+  const box = document.getElementById('contractSignPlacement');
+  const canvas = document.getElementById('contractSignPdfCanvas');
+  const info = p.pages[p.page - 1];
+  if (!box || !canvas || !info || !p.canvasCssWidth || !p.canvasCssHeight) return;
+  if (p.placement.page !== p.page) { box.classList.add('hidden'); return; }
+  if (getContractSignatureData()) box.classList.remove('hidden');
+  const sx = canvas.clientWidth / p.canvasCssWidth;
+  const sy = canvas.clientHeight / p.canvasCssHeight;
+  box.style.left = ((info.left + p.placement.x * p.scale) * sx) + 'px';
+  box.style.top = ((info.top + p.placement.y * p.scale) * sy) + 'px';
+  box.style.width = (p.placement.width * p.scale * sx) + 'px';
+  box.style.height = (p.placement.height * p.scale * sy) + 'px';
+};
+
+const ensureContractSignPlacement = () => {
+  const p = state.signPreview; const pl = p.placement;
+  pl.page = p.page;
+  pl.width = clamp(Number(pl.width) || 180, SIGN_PREVIEW_MIN_WIDTH_PT, Math.max(SIGN_PREVIEW_MIN_WIDTH_PT, p.pageWidthPt));
+  pl.height = clamp(Number(pl.height) || 72, SIGN_PREVIEW_MIN_HEIGHT_PT, Math.max(SIGN_PREVIEW_MIN_HEIGHT_PT, p.pageHeightPt));
+  pl.x = clamp(Number(pl.x) || 0, 0, Math.max(0, p.pageWidthPt - pl.width));
+  pl.y = clamp(Number(pl.y) || 0, 0, Math.max(0, p.pageHeightPt - pl.height));
+};
+
+const renderContractSignPreviewPages = async () => {
+  const p = state.signPreview;
+  const canvas = document.getElementById('contractSignPdfCanvas');
+  const viewportEl = document.getElementById('contractSignPreviewViewport');
+  if (!p.pdf || !canvas || !viewportEl) return;
+  for (const task of p.renderTasks) { try { task.cancel(); } catch {} }
+  p.renderTasks = []; p.renderComplete = false;
+  if (viewportEl) viewportEl.style.maxHeight = 'min(62vh, 680px)';
+  const oldTotalHeight = p.canvasCssHeight || 0;
+  const oldScrollTop = viewportEl.scrollTop;
+  const basePages = [];
+  for (let pageNumber = 1; pageNumber <= p.total; pageNumber += 1) {
+    const page = await p.pdf.getPage(pageNumber);
+    basePages.push({ page, base: page.getViewport({ scale: 1 }) });
+  }
+  if (p.fitWidth) {
+    const available = Math.max(280, viewportEl.clientWidth - 24);
+    const maxWidthPt = Math.max(1, ...basePages.map((item) => Number(item.base.width) || 0));
+    p.scale = clamp(available / maxWidthPt, 0.5, 2.5);
+  }
+  const ratio = window.devicePixelRatio || 1;
+  const scaledPages = basePages.map((item) => {
+    const viewport = item.page.getViewport({ scale: p.scale });
+    return { ...item, viewport, widthPx: Math.floor(viewport.width), heightPx: Math.floor(viewport.height) };
+  });
+  const cssWidth = Math.max(1, ...scaledPages.map((item) => item.widthPx));
+  let cursor = 0;
+  const pageInfos = scaledPages.map((item, index) => {
+    const top = index === 0 ? 0 : cursor + SIGN_PREVIEW_PAGE_GAP_PX;
+    const info = {
+      pageNumber: index + 1,
+      left: Math.floor((cssWidth - item.widthPx) / 2),
+      top,
+      widthPt: Number(item.base.width),
+      heightPt: Number(item.base.height),
+      widthPx: item.widthPx,
+      heightPx: item.heightPx,
+      viewport: item.viewport,
+      page: item.page,
+    };
+    cursor = top + item.heightPx;
+    return info;
+  });
+  const cssHeight = Math.max(1, cursor);
+  canvas.width = Math.floor(cssWidth * ratio); canvas.height = Math.floor(cssHeight * ratio);
+  canvas.style.width = cssWidth + 'px'; canvas.style.height = cssHeight + 'px';
+  p.canvasCssWidth = cssWidth; p.canvasCssHeight = cssHeight;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let index = 1; index < pageInfos.length; index += 1) {
+    const gapTop = (pageInfos[index - 1].top + pageInfos[index - 1].heightPx) * ratio;
+    ctx.fillStyle = '#e5e7eb'; ctx.fillRect(0, gapTop, canvas.width, Math.max(1, SIGN_PREVIEW_PAGE_GAP_PX * ratio));
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(Math.floor(canvas.width * 0.2), gapTop + Math.floor(SIGN_PREVIEW_PAGE_GAP_PX * ratio / 2), Math.max(1, Math.floor(canvas.width * 0.6)), Math.max(1, ratio));
+  }
+  p.pages = pageInfos;
+  const active = pageInfos[clamp(p.page, 1, pageInfos.length) - 1];
+  p.pageWidthPt = active.widthPt; p.pageHeightPt = active.heightPt;
+  for (const info of pageInfos) {
+    const pageCanvas = document.createElement('canvas');
+    pageCanvas.width = Math.max(1, Math.floor(info.widthPx * ratio));
+    pageCanvas.height = Math.max(1, Math.floor(info.heightPx * ratio));
+    const pageCtx = pageCanvas.getContext('2d');
+    pageCtx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const task = info.page.render({ canvasContext: pageCtx, viewport: info.viewport });
+    p.renderTasks.push(task);
+    try { await task.promise; } catch (e) { if (e?.name !== 'RenderingCancelledException') throw e; return; }
+    ctx.drawImage(pageCanvas, Math.floor(info.left * ratio), Math.floor(info.top * ratio));
+  }
+  ctx.strokeStyle = '#d4d4d8'; ctx.lineWidth = Math.max(1, ratio);
+  for (const info of pageInfos) {
+    ctx.strokeRect((info.left + 0.5) * ratio, (info.top + 0.5) * ratio, Math.max(1, (info.widthPx - 1) * ratio), Math.max(1, (info.heightPx - 1) * ratio));
+  }
+  p.renderTasks = []; p.renderComplete = true;
+  viewportEl.scrollTop = oldTotalHeight > 0 ? oldScrollTop * (cssHeight / oldTotalHeight) : 0;
+  ensureContractSignPlacement(); updateContractSignPlacementBox();
+  setText('#contractSignPageInfo', 'Trang ' + p.page + '/' + p.total);
+  setText('#contractSignZoomInfo', Math.round(p.scale * 100) + '%');
+};
+
+const setContractSignPreviewPage = async (nextPage) => {
+  const p = state.signPreview; if (!p.pdf || !p.pages.length) return;
+  p.page = clamp(Number(nextPage) || 1, 1, p.total || p.pages.length);
+  const info = p.pages[p.page - 1];
+  p.pageWidthPt = info.widthPt; p.pageHeightPt = info.heightPt;
+  if (p.placement.page !== p.page) { p.placement.page = p.page; ensureContractSignPlacement(); }
+  const viewportEl = document.getElementById('contractSignPreviewViewport');
+  if (viewportEl) viewportEl.scrollTop = Math.max(0, info.top - 12);
+  syncContractSignPlacementImage(); updateContractSignPlacementBox();
+  setText('#contractSignPageInfo', 'Trang ' + p.page + '/' + p.total);
+};
+
+const setContractSignPreviewZoom = async (nextScale) => {
+  const p = state.signPreview; if (!p.pdf) return;
+  p.fitWidth = false; p.scale = clamp(Number(nextScale) || 1, 0.5, 2.5);
+  await renderContractSignPreviewPages();
+};
+
+const fitContractSignPreviewWidth = async () => {
+  const p = state.signPreview; if (!p.pdf) return;
+  p.fitWidth = true;
+  await renderContractSignPreviewPages();
+};
+
+const loadContractSignPreview = async (contractId) => {
+  const p = state.signPreview; resetContractSignPreview();
+  setText('#contractSignPageInfo', 'Đang tải...');
+  const response = await api.get('/contracts/' + contractId + '/sign-preview', { responseType: 'blob' });
+  const headers = getContractSignPreviewHeaders(response.headers);
+  p.sourceHash = headers.sourceHash; p.previewPath = headers.previewPath; p.previewToken = headers.previewToken;
+  const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'application/pdf' });
+  p.objectUrl = URL.createObjectURL(blob);
+  p.pdf = await pdfjsLib.getDocument({ url: p.objectUrl }).promise;
+  p.total = p.pdf.numPages || 1; p.page = 1; p.placement.page = 1;
+  await renderContractSignPreviewPages();
+};
+
+const initContractSignPlacementInteractions = () => {
+  const box = document.getElementById('contractSignPlacement');
+  const handle = document.getElementById('contractSignPlacementHandle');
+  if (!box || !handle || box.dataset.bound) return;
+  box.dataset.bound = '1';
+  const toPt = (clientX, clientY) => {
+    const canvas = document.getElementById('contractSignPdfCanvas');
+    const rect = canvas.getBoundingClientRect();
+    const p = state.signPreview;
+    const info = p.pages[p.page - 1];
+    if (!info || !p.canvasCssWidth || !p.canvasCssHeight) return { x: 0, y: 0 };
+    const sx = rect.width / p.canvasCssWidth;
+    const sy = rect.height / p.canvasCssHeight;
+    const canvasX = (clientX - rect.left) / sx;
+    const canvasY = (clientY - rect.top) / sy;
+    return {
+      x: clamp((canvasX - info.left) / p.scale, 0, info.widthPt),
+      y: clamp((canvasY - info.top) / p.scale, 0, info.heightPt),
+    };
+  };
+  box.addEventListener('pointerdown', (e) => {
+    if (e.target === handle) return;
+    const p = state.signPreview; if (!p.pdf || p.placement.page !== p.page) return;
+    const pt = toPt(e.clientX, e.clientY); p.dragging = true; p.dragOffset = { x: pt.x - p.placement.x, y: pt.y - p.placement.y };
+    box.setPointerCapture?.(e.pointerId); e.preventDefault();
+  });
+  handle.addEventListener('pointerdown', (e) => {
+    const p = state.signPreview; if (!p.pdf || p.placement.page !== p.page) return;
+    p.resizing = true; box.setPointerCapture?.(e.pointerId); e.stopPropagation(); e.preventDefault();
+  });
+  box.addEventListener('pointermove', (e) => {
+    const p = state.signPreview; if (!p.dragging && !p.resizing) return;
+    const pt = toPt(e.clientX, e.clientY);
+    if (p.dragging) {
+      p.placement.x = clamp(pt.x - p.dragOffset.x, 0, Math.max(0, p.pageWidthPt - p.placement.width));
+      p.placement.y = clamp(pt.y - p.dragOffset.y, 0, Math.max(0, p.pageHeightPt - p.placement.height));
+    } else if (p.resizing) {
+      const maxW = Math.max(SIGN_PREVIEW_MIN_WIDTH_PT, p.pageWidthPt - p.placement.x);
+      const maxH = Math.max(SIGN_PREVIEW_MIN_HEIGHT_PT, p.pageHeightPt - p.placement.y);
+      p.placement.width = clamp(pt.x - p.placement.x, SIGN_PREVIEW_MIN_WIDTH_PT, maxW);
+      p.placement.height = clamp(pt.y - p.placement.y, SIGN_PREVIEW_MIN_HEIGHT_PT, maxH);
+    }
+    updateContractSignPlacementBox();
+  });
+  const stop = () => { state.signPreview.dragging = false; state.signPreview.resizing = false; };
+  box.addEventListener('pointerup', stop); box.addEventListener('pointercancel', stop);
+  window.addEventListener('resize', () => {
+    if (!document.getElementById('modal-contract-sign')?.classList.contains('hidden') && state.signPreview.fitWidth && state.signPreview.pdf) {
+      renderContractSignPreviewPages().catch(() => {});
+    }
+  });
+};
+
+const getContractSignaturePlacementPayload = () => {
+  const p = state.signPreview;
+  if (!p.pdf || !p.renderComplete || !p.pages.length || !p.pageWidthPt || !p.pageHeightPt) return null;
+  if (p.placement.page !== p.page) return null;
+  ensureContractSignPlacement();
+  return {
+    page: p.page, x: Number(p.placement.x.toFixed(2)), y: Number(p.placement.y.toFixed(2)),
+    width: Number(p.placement.width.toFixed(2)), height: Number(p.placement.height.toFixed(2)),
+    pageWidth: Number(p.pageWidthPt.toFixed(2)), pageHeight: Number(p.pageHeightPt.toFixed(2)),
+    unit: 'pt', origin: 'top-left',
+  };
+};
+
+
+const openContractSignModal = async () => {
   const contract = state.detailContract;
   const signing = state.detailSigning;
   if (!contract || !signing?.can_sign) return;
 
-  setText("#contractSignCode", contract.contract_code || "—");
-  setText(
-    "#contractSignEmployee",
-    `${contract.full_name || "—"}${contract.employee_code ? ` (${contract.employee_code})` : ""}`,
-  );
-  setText(
-    "#contractSignVersion",
-    signing.approved_version_no
-      ? `v${signing.approved_version_no}${signing.approved_version_id ? ` (#${signing.approved_version_id})` : ""}`
-      : "—",
-  );
+  setText("#contractSignCode", contract.contract_code || "-");
+  setText("#contractSignEmployee", `${contract.full_name || "-"}${contract.employee_code ? ` (${contract.employee_code})` : ""}`);
+  setText("#contractSignVersion", signing.approved_version_no ? `v${signing.approved_version_no}${signing.approved_version_id ? ` (#${signing.approved_version_id})` : ""}` : "-");
   const confirmInput = document.getElementById("contractConfirmSignCheck");
   if (confirmInput) confirmInput.checked = false;
   const transactionRef = document.getElementById("contractSignTransactionRef");
   if (transactionRef) transactionRef.value = "";
   renderContractSignErrors([]);
   openModal("modal-contract-sign");
+  initContractSignaturePad();
+  initContractSignPlacementInteractions();
+  requestAnimationFrame(() => { clearContractSignaturePad(); syncContractSignPlacementImage(); });
+  try {
+    await loadContractSignPreview(contract.id);
+  } catch (error) {
+    const body = await readContractApiErrorBody(error);
+    const apiErrors = Array.isArray(body?.errors) ? body.errors : [];
+    renderContractSignErrors(apiErrors.length ? apiErrors : [body?.message || "Không thể tải bản xem trước PDF để ký."]);
+  }
 };
 
 const closeContractSignModal = () => {
+  resetContractSignPreview();
   closeModal("modal-contract-sign");
 };
 
@@ -3003,35 +3549,39 @@ const confirmContractSign = async () => {
   if (!state.detailContract || !state.detailSigning?.can_sign) return;
 
   const confirmInput = document.getElementById("contractConfirmSignCheck");
-  if (!confirmInput?.checked) {
-    renderContractSignErrors(["Vui lòng xác nhận trước khi ký hợp đồng"]);
-    return;
-  }
+  const signatureData = getContractSignatureData();
+  const placement = getContractSignaturePlacementPayload();
+  const errors = [];
+  if (!state.signPreview?.sourceHash || !state.signPreview?.previewToken) errors.push("Chưa có bản xem trước PDF hợp lệ. Vui lòng tải lại.");
+  if (!state.signPreview?.renderComplete) errors.push("Bản xem trước PDF chưa render đủ trang. Vui lòng đợi hoặc tải lại.");
+  if (!signatureData) errors.push("Vui lòng ký vào khung chữ ký trước khi xác nhận");
+  if (!placement) errors.push("Vui lòng chọn vị trí chữ ký trên bản xem trước PDF");
+  if (!confirmInput?.checked) errors.push("Vui lòng xác nhận trước khi ký hợp đồng");
+  if (errors.length) { renderContractSignErrors(errors); return; }
 
   const button = document.getElementById("btnConfirmContractSign");
   if (button) button.disabled = true;
   renderContractSignErrors([]);
 
   try {
-    const response = await api.post(`/contracts/${state.detailContract.id}/sign`, {
+    const body = {
       confirm: true,
-      transactionRef:
-        document.getElementById("contractSignTransactionRef")?.value.trim() || "",
-    });
+      signatureData,
+      signaturePlacement: placement,
+      previewHash: state.signPreview.sourceHash,
+      previewToken: state.signPreview.previewToken,
+      transactionRef: document.getElementById("contractSignTransactionRef")?.value.trim() || "",
+    };
+    if (state.signPreview.previewPath) body.previewPath = state.signPreview.previewPath;
+    const response = await api.post(`/contracts/${state.detailContract.id}/sign`, body);
     showToast(response.data?.message || "Đã ký chính thức hợp đồng");
     closeContractSignModal();
     await refreshContractDetail("signing");
     await loadContracts(state.currentUser || getCurrentUser());
   } catch (error) {
-    const errors = error.response?.data?.errors || [];
-    renderContractSignErrors(
-      errors.length
-        ? errors
-        : [error.response?.data?.message || "Không thể ký hợp đồng. Vui lòng thử lại."],
-    );
-    showToast(
-      error.response?.data?.message || "Không thể ký hợp đồng. Vui lòng thử lại.",
-    );
+    const apiErrors = error.response?.data?.errors || [];
+    renderContractSignErrors(apiErrors.length ? apiErrors : [error.response?.data?.message || "Không thể ký hợp đồng. Vui lòng thử lại."]);
+    showToast(error.response?.data?.message || "Không thể ký hợp đồng. Vui lòng thử lại.");
   } finally {
     if (button) button.disabled = false;
   }
@@ -3207,8 +3757,9 @@ const loadContracts = async (user) => {
       hasPermission("HR.CONTRACT_MANAGE", user) &&
       hasPermission("HR.PROFILE_MANAGE", user);
     state.canApprove = Boolean(payload.can_approve);
-    state.canSign =
-      Boolean(payload.can_sign) && hasPermission("HR.CONTRACT_SIGN", user);
+  state.canSign =
+    Boolean(payload.can_sign) &&
+    String(user?.role_id || "").toUpperCase() === "DIRECTOR";
     state.currentUser = user;
 
     renderDepartmentOptions();
@@ -3338,6 +3889,16 @@ const submitDraftForm = async (user) => {
   }
   if (!contractCode) return setFormError("Mã hợp đồng không được để trống.");
   if (!contractType) return setFormError("Vui lòng chọn loại hợp đồng.");
+  if (
+    String(contractType).toUpperCase() === "INTERNSHIP" &&
+    !state.contractTemplates.some(
+      (item) => Number(item.id) === 120001 && Boolean(item.has_file),
+    )
+  ) {
+    return setFormError(
+      "Chức năng tạo hợp đồng thực tập đang tạm khóa. Vui lòng liên hệ HR để cung cấp file mẫu ID 120001.",
+    );
+  }
   if (!startDate) return setFormError("Vui lòng chọn ngày bắt đầu.");
   if (!isIndefiniteType(contractType) && !endDate) {
     return setFormError("Vui lòng chọn ngày kết thúc của hợp đồng.");
@@ -3604,7 +4165,7 @@ const bindEvents = (user) => {
 
   document
     .getElementById("btnRenewContract")
-    ?.addEventListener("click", showContractRenewalSection);
+    ?.addEventListener("click", openRenewalListModal);
 
   document
     .getElementById("btnTerminateContract")
@@ -3676,7 +4237,7 @@ const bindEvents = (user) => {
 
   document
     .getElementById("btnEditTemplateFile")
-    ?.addEventListener("click", openTemplateEditor);
+    ?.addEventListener("click", () => openTemplateDocument("edit"));
 
   document
     .getElementById("btnSaveTemplateFile")
@@ -3894,6 +4455,34 @@ const bindEvents = (user) => {
     .getElementById("btnCancelContractSign")
     ?.addEventListener("click", closeContractSignModal);
   document
+    .getElementById("btnContractSignPrevPage")
+    ?.addEventListener("click", () => {
+      setContractSignPreviewPage(state.signPreview.page - 1).catch(() => {});
+    });
+  document
+    .getElementById("btnContractSignNextPage")
+    ?.addEventListener("click", () => {
+      setContractSignPreviewPage(state.signPreview.page + 1).catch(() => {});
+    });
+  document
+    .getElementById("btnContractSignZoomOut")
+    ?.addEventListener("click", () => {
+      setContractSignPreviewZoom(state.signPreview.scale - 0.1).catch(() => {});
+    });
+  document
+    .getElementById("btnContractSignZoomIn")
+    ?.addEventListener("click", () => {
+      setContractSignPreviewZoom(state.signPreview.scale + 0.1).catch(() => {});
+    });
+  document
+    .getElementById("btnContractSignFitWidth")
+    ?.addEventListener("click", () => {
+      fitContractSignPreviewWidth().catch(() => {});
+    });
+  document
+    .getElementById("btnClearContractSignature")
+    ?.addEventListener("click", clearContractSignaturePad);
+  document
     .getElementById("btnConfirmContractSign")
     ?.addEventListener("click", confirmContractSign);
   document
@@ -3975,11 +4564,9 @@ export const initContracts = (user = getCurrentUser(), status = "ALL") => {
   state.keyword = "";
   state.departmentId = "";
   state.contractType = "";
-  state.canManage =
-    hasPermission("HR.CONTRACT_MANAGE", user) &&
-    hasPermission("HR.PROFILE_MANAGE", user);
-  state.canApprove = String(user?.role_id || "").toUpperCase() === "DIRECTOR";
-  state.canSign = hasPermission("HR.CONTRACT_SIGN", user);
+  state.canManage = false;
+  state.canApprove = false;
+  state.canSign = false;
   state.currentUser = user;
 
   const search = document.getElementById("contractSearch");

@@ -1,0 +1,40 @@
+<main class="relative pt-[100px] w-full min-h-screen bg-surface px-space-lg py-space-md">
+  <div class="flex flex-col w-full gap-space-lg pb-space-xl" id="contractRenewalPageRoot">
+    <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-space-md">
+      <div class="flex flex-col gap-space-xs">
+        <div class="flex items-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
+          <button id="crpBack" type="button" class="inline-flex items-center gap-1 hover:text-primary transition-colors">
+            <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+            <span>Quay lại danh sách hợp đồng</span>
+          </button>
+          <span class="material-symbols-outlined text-[14px]">chevron_right</span>
+          <span class="text-on-surface font-semibold">Tái ký hợp đồng</span>
+        </div>
+        <h1 class="font-headline-lg text-headline-lg text-on-surface">Tái ký hợp đồng</h1>
+        <p class="font-body-md text-body-md text-on-surface-variant">
+          Xem thông tin nhân viên, hợp đồng gốc, bản dự thảo mới, tiến trình và lịch sử xử lý trên một trang riêng.
+        </p>
+      </div>
+      <div class="flex items-center flex-wrap gap-space-xs" id="crpHeaderMeta">
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm">Đang tải hợp đồng...</span>
+      </div>
+    </div>
+
+    <div id="crpNotice" class="hidden items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm"></div>
+
+    <div id="crpLoading" class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant px-space-md py-space-lg text-center text-on-surface-variant">
+      Đang tải dữ liệu tái ký hợp đồng...
+    </div>
+
+    <div id="crpContent" class="hidden flex-col gap-space-lg">
+      <section id="crpEmployeeArea"></section>
+      <section id="crpOldContractArea"></section>
+      <section id="crpNewContractArea"></section>
+      <section id="crpWorkflowArea"></section>
+      <section id="crpHistoryArea"></section>
+      <section id="contractRenewalSection" class="bg-surface-container-lowest rounded-lg shadow-sm overflow-hidden border border-surface-variant">
+        <div id="crpWorkflowPanels"></div>
+      </section>
+    </div>
+  </div>
+</main>

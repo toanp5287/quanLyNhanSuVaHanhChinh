@@ -1,0 +1,8 @@
+◇ injected env (12) from .env
+◇ injected env (0) from .env
+Lỗi ký hợp đồng: Error: ONLYOFFICE_CONVERT_URL is not configured
+    at convertDocxToPdfWithOnlyOffice (file:///D:/quanlyNhanSuVaHanhChinh/backend/src/services/contracts/contract-pdf.service.js:71:19)
+    at signContract (file:///D:/quanlyNhanSuVaHanhChinh/backend/src/services/contracts/contracts.service.js:2261:31)
+    at async signContractHandler (file:///D:/quanlyNhanSuVaHanhChinh/backend/src/controllers/contracts/contracts.controller.js:514:20) {
+  code: 'ONLYOFFICE_CONVERT_UNAVAILABLE'
+}

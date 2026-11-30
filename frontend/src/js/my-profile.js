@@ -1,9 +1,6 @@
-import api from "../services/api.js";
-import myProfileHtml from "../pages/my-profile.html?raw";
 import {
   getCurrentUser,
   hasPermission,
-  updateCurrentUser,
 } from "../services/auth.service.js";
 import { bindFaceEnrollModal, openFaceEnrollModal, setupShell } from "./home.js";
 
@@ -1042,6 +1039,18 @@ export const initMyProfile = (providedUser) => {
 
   bindModal();
   bindMyContracts();
+  const renewalMount = document.getElementById("contractRenewalEmployeeMount");
+  if (renewalMount) {
+    renewalMount.innerHTML =
+      renderContractRenewalEmployeeSection() +
+      (hasPermission("contract_renewal.evaluate", user)
+        ? renderManagerEvaluationSection()
+        : "");
+    initContractRenewalEmployeeSection();
+    if (hasPermission("contract_renewal.evaluate", user)) {
+      initManagerEvaluationSection();
+    }
+  }
   bindFaceEnrollModal();
   updateFaceButtonState(user);
   loadProfile();
