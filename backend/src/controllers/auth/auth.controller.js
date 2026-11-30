@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
 import {
   findUserById,
@@ -11,6 +12,7 @@ import { canViewSalary, hasPermission } from "../../utils/helper.js";
 import { loginIpGuard } from "../../middlewares/deviceSecurity.middleware.js";
 
 const buildTokenPayload = (user) => ({
+  jti: crypto.randomUUID(),
   user_id: user.user_id,
   username: user.username,
   employee_id: user.employee_id,
@@ -67,7 +69,7 @@ export const login = async (req, res) => {
     if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
-        message: "Tài kho?n ho?c m?t kh?u không dúng",
+        message: "Tï¿½i kho?n ho?c m?t kh?u khï¿½ng dï¿½ng",
       });
     }
 
@@ -83,7 +85,7 @@ export const login = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      message: "Ðang nh?p thành công",
+      message: "ï¿½ang nh?p thï¿½nh cï¿½ng",
       token,
       user: toAuthUser(user),
     });

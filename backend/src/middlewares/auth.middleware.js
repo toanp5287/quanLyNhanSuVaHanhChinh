@@ -1,24 +1,76 @@
 import jwt from "jsonwebtoken";
+import { db } from "../config/database.js";
 import { hasAnyPermission, hasPermission } from "../utils/helper.js";
 import { loginIpGuard } from "./deviceSecurity.middleware.js";
 
-const extractToken = (req) => {
+const normalizeRoleId = (value) => String(value || "").trim().toUpperCase();
+
+const extractBearerToken = (req) => {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith("Bearer ")) {
-    return authHeader.split(" ")[1];
+    return authHeader.slice(7).trim() || null;
   }
-  if (req.query?.token) return String(req.query.token);
   return null;
 };
 
-const authorizeRequest = (req, res, next) => {
+const extractStreamToken = (req) =>
+  extractBearerToken(req) || (req.query?.token ? String(req.query.token) : null);
+
+const reloadAuthClaims = async (req) => {
+  const userId = Number(req.user?.user_id ?? req.user?.id);
+  if (!Number.isInteger(userId) || userId <= 0) return;
+
+  const [rows] = await db.query(
+    `SELECT u.id AS user_id, u.employee_id, u.role_id, u.is_active,
+            CASE WHEN u.role_id = 'SUPER_ADMIN' THEN 'ALL'
+                 ELSE COALESCE(e.data_scope, r.data_scope) END AS data_scope
+     FROM users u
+     LEFT JOIN employees e ON e.id = u.employee_id
+     LEFT JOIN roles r ON r.id = u.role_id
+     WHERE u.id = ? LIMIT 1`,
+    [userId],
+  );
+  const row = rows[0];
+  if (!row || Number(row.is_active) !== 1) {
+    throw Object.assign(new Error("Tài khoản không còn hoạt động"), {
+      code: "AUTH_USER_INACTIVE",
+    });
+  }
+
+  const [permissionRows] = await db.query(
+    `SELECT p.permission_code
+     FROM role_permissions rp
+     INNER JOIN permissions p ON p.id = rp.permission_id
+     WHERE rp.role_id = ?
+     ORDER BY p.id`,
+    [row.role_id],
+  );
+
+  req.user = {
+    ...req.user,
+    user_id: Number(row.user_id),
+    employee_id: row.employee_id ? Number(row.employee_id) : null,
+    role_id: row.role_id,
+    data_scope: row.data_scope,
+    permissions: permissionRows.map((permission) => permission.permission_code),
+  };
+};
+
+const authorizeRequest = async (
+  req,
+  res,
+  next,
+  { allowQueryToken = false } = {},
+) => {
   try {
-    const token = extractToken(req);
+    const token = allowQueryToken
+      ? extractStreamToken(req)
+      : extractBearerToken(req);
 
     if (!token) {
       return res.status(401).json({
         success: false,
-        message: "B?n chua dang nh?p",
+        message: "Bạn chưa đăng nhập",
       });
     }
 
@@ -26,25 +78,35 @@ const authorizeRequest = (req, res, next) => {
     if (req.path === "/logout" || req.originalUrl?.includes("/auth/logout")) {
       return next();
     }
+    await reloadAuthClaims(req);
     return loginIpGuard(req, res, next);
   } catch (error) {
+    if (error.code === "AUTH_USER_INACTIVE") {
+      return res.status(401).json({
+        success: false,
+        message: "Tài khoản không còn hoạt động",
+      });
+    }
     return res.status(401).json({
       success: false,
       message:
         error.name === "TokenExpiredError"
-          ? "Token d� h?t h?n, vui l�ng dang nh?p l?i"
-          : "Token kh�ng h?p l?",
+          ? "Token đã hết hạn, vui lòng đăng nhập lại"
+          : "Token không hợp lệ",
     });
   }
 };
 
-export const verifyToken = authorizeRequest;
+export const verifyToken = (req, res, next) => authorizeRequest(req, res, next);
 
-export const verifyStreamToken = authorizeRequest;
+export const verifyStreamToken = (req, res, next) =>
+  authorizeRequest(req, res, next, { allowQueryToken: true });
 
 export const requireRole = (roleId) => {
+  const expected = normalizeRoleId(roleId);
   return (req, res, next) => {
-    if (req.user?.role_id !== roleId) {
+    const current = normalizeRoleId(req.user?.role_id || req.user?.role);
+    if (current !== expected) {
       return res.status(403).json({
         success: false,
         message: "Bạn không có quyền thực hiện chức năng này",
