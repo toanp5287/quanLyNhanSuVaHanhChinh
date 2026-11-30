@@ -1,6 +1,10 @@
 import api from "../services/api.js";
 import { getToken } from "../services/auth.service.js";
 import { bindFaceEnrollModal, openFaceEnrollModal } from "./home.js";
+import {
+  RENEWAL_INTENT_NOTIFICATION_TYPE,
+  openRenewalIntentRequest,
+} from "./contract-renewal-employee-notification.js";
 
 const state = {
   active: false,
@@ -117,6 +121,12 @@ const navigate = (url) => {
 
 const handleAction = (item) => {
   if (!item) return;
+  if (
+    item.type === RENEWAL_INTENT_NOTIFICATION_TYPE &&
+    openRenewalIntentRequest(item)
+  ) {
+    return;
+  }
   if (state.blocking.some((entry) => String(entry.id) === String(item.id))) {
     state.actionDismissedId = String(item.id);
     renderAll();
