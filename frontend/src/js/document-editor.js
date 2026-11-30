@@ -1142,7 +1142,7 @@ function buildPlaceholderValues() {
   const meta = getDocumentMeta();
   const today = new Date();
 
-  return {
+  const values = {
     "document.title": meta.title || "Văn bản",
     "document.number": meta.number || "..........",
     "document.date": formatDate(today),
@@ -1355,20 +1355,31 @@ function setupRequestFlow(context) {
       : formDraft && String(formDraft.type) === String(context.type)
         ? formDraft
         : formDraft || null;
-  state.can = { view: true, edit: true, export: true, manage: false };
+  state.can = context.read_only
+    ? { view: true, edit: false, export: false, manage: false }
+    : { view: true, edit: true, export: true, manage: false };
 
   const isLiquidationFlow = String(context.type || "").startsWith("LIQUIDATION_");
   setText(
     "#documentEditorTitle",
-    isLiquidationFlow ? "Soạn văn bản thanh lý hợp đồng" : "Soạn văn bản cho đơn từ",
+    context.read_only
+      ? "Xem văn bản đơn từ"
+      : isLiquidationFlow
+        ? "Soạn văn bản thanh lý hợp đồng"
+        : "Soạn văn bản cho đơn từ",
   );
   setText(
     "#documentEditorDescription",
-    isLiquidationFlow
-      ? "Biên bản đã tự điền từ đề xuất. Chỉnh sửa rồi nhấn “Lưu và quay lại đề xuất”."
-      : "Mẫu đã được chọn theo loại đơn. Chỉnh sửa nội dung rồi nhấn “Lưu và quay lại đơn”.",
+    context.read_only
+      ? "Chỉ xem nội dung văn bản đã lưu của đơn. Nhấn “Quay lại chi tiết đơn” để trở về."
+      : isLiquidationFlow
+        ? "Biên bản đã tự điền từ đề xuất. Chỉnh sửa rồi nhấn “Lưu và quay lại đề xuất”."
+        : "Mẫu đã được chọn theo loại đơn. Chỉnh sửa nội dung rồi nhấn “Lưu và quay lại đơn”.",
   );
-  setText("#documentEditorPermissionInfo", "Quyền: soạn văn bản đính kèm");
+  setText(
+    "#documentEditorPermissionInfo",
+    context.read_only ? "Quyền: chỉ xem" : "Quyền: soạn văn bản đính kèm",
+  );
 
   const templateSelect = document.getElementById("documentEditorTemplate");
   if (templateSelect) templateSelect.value = templateId;
@@ -1376,9 +1387,11 @@ function setupRequestFlow(context) {
   returnButton?.classList.remove("hidden");
   const returnButtonLabel = returnButton?.querySelector("span:last-child");
   if (returnButtonLabel) {
-    returnButtonLabel.textContent = isLiquidationFlow
-      ? "Lưu và quay lại đề xuất"
-      : "Lưu và quay lại đơn";
+    returnButtonLabel.textContent = context.read_only
+      ? "Quay lại chi tiết đơn"
+      : isLiquidationFlow
+        ? "Lưu và quay lại đề xuất"
+        : "Lưu và quay lại đơn";
   }
 
   let initialContent = DEFAULT_CONTENT;
@@ -1415,6 +1428,19 @@ function setupRequestFlow(context) {
 function saveRequestDocumentAndReturn() {
   const context = state.requestContext;
   if (!context || !editor || editor.isDestroyed) return;
+
+  if (context.read_only) {
+    try {
+      sessionStorage.setItem(context.return_key || REQUEST_RETURN_KEY, "1");
+      sessionStorage.removeItem(REQUEST_CONTEXT_KEY);
+    } catch (error) {
+      showNotice("Không thể quay lại chi tiết đơn.", true);
+      return;
+    }
+    showNotice("Đang quay lại chi tiết đơn...");
+    window.location.hash = context.return_hash || "#/don-tu";
+    return;
+  }
 
   const meta = getDocumentMeta();
   const draftKey = context.draft_key || REQUEST_DOCUMENT_DRAFT_KEY;

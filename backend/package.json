@@ -9,7 +9,8 @@
     "migrate:device-security": "node scripts/migrate-device-security.js",
     "migrate:employee-request-document": "node scripts/migrate-employee-request-document.js",
     "migrate:signatures": "node scripts/migrate-signatures.js",
-    "migrate:liquidation": "node scripts/migrate-liquidation.js"
+    "migrate:liquidation": "node scripts/migrate-liquidation.js",
+    "migrate:employee-request-files": "node scripts/migrate-employee-request-files.js"
   },
   "keywords": [],
   "author": "",
@@ -32,6 +33,7 @@
     "mysql2": "^3.24.6",
     "node-cron": "^4.6.0",
     "pizzip": "^3.3.0",
+    "puppeteer-core": "^25.19.0",
     "zod": "^4.6.7"
   }
 }
