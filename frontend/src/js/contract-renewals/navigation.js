@@ -86,13 +86,20 @@ export const openNewContractView = (
 export const openEmployeeView = (contractId, employeeId = null) =>
   navigateToRenewal(contractId, "employee", { employeeId });
 
+export const armRenewalAutoStart = (contractId) => {
+  const id = Number(contractId);
+  if (Number.isInteger(id) && id > 0) {
+    sessionStorage.setItem(AUTO_START_KEY, String(id));
+  }
+};
+
 export const openRenewalStartPage = (contractId, caseId = null) => {
   const id = Number(contractId);
   if (!Number.isInteger(id) || id <= 0) {
     window.alert("Không tìm thấy thông tin hợp đồng để tái ký.");
     return;
   }
-  sessionStorage.setItem(AUTO_START_KEY, String(id));
+  armRenewalAutoStart(id);
   navigateToRenewal(id, "", { caseId });
 };
 

@@ -8,7 +8,10 @@ import { setupShell } from "../home.js";
 import { mountBell } from "../notifications.js";
 import { initContractRenewalPage } from "../contract-renewal-page.js";
 import { initContractRenewalViewPage } from "../contract-renewal-view-page.js";
-import { openRenewalStartPage } from "./navigation.js";
+import {
+  openRenewalListModal,
+  openRenewalModal,
+} from "../contract-renewal-modal.js";
 import { getContractRenewalRoute } from "./route.js";
 
 let lastHandledHash = "";
@@ -77,6 +80,13 @@ document.addEventListener(
     const row = event.target.closest("tr[data-contract-id]");
     if (row) lastContractId = row.getAttribute("data-contract-id");
 
+    if (event.target.closest("#btnRenewContract")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      openRenewalListModal();
+      return;
+    }
+
     const detailRenew = event.target.closest("#contractDetailRenew");
     const rowRenew = event.target.closest('[data-contract-action="renew"]');
     if (!detailRenew && !rowRenew) return;
@@ -87,7 +97,7 @@ document.addEventListener(
       rowRenew?.getAttribute("data-contract-id") ||
       rowRenew?.closest("tr[data-contract-id]")?.getAttribute("data-contract-id") ||
       lastContractId;
-    openRenewalStartPage(contractId);
+    openRenewalModal(contractId);
   },
   true,
 );

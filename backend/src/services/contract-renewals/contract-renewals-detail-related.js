@@ -1,5 +1,7 @@
 import {
+  EMPLOYEE_RESPONSE_ACTION_CODE,
   HR_EVALUATION_ACTION_CODE,
+  INTENT_REQUEST_ACTION_CODE,
   MANAGER_EVALUATION_ACTION_CODE,
 } from "./contract-renewals-common.js";
 import {
@@ -135,13 +137,27 @@ export const buildCurrentCaseSection = async (context) => {
     sign_status: row.sign_status,
     completion_status: row.completion_status,
     employee_intent: row.employee_intent,
+    employee_intent_note: row.employee_intent_note,
     employee_responded_at: row.employee_responded_at,
+    response_due_at: row.response_due_at,
     new_contract_id: row.new_contract_id,
     completed_at: row.completed_at,
     updated_at: row.case_updated_at,
   };
   try {
     const logs = await fetchProposalHistory(context.caseId);
+    const intentLog = logs
+      .filter((log) => log.action_code === INTENT_REQUEST_ACTION_CODE)
+      .at(-1);
+    const responseLog = logs
+      .filter((log) => log.action_code === EMPLOYEE_RESPONSE_ACTION_CODE)
+      .at(-1);
+    summary.intent_request_sent_at = intentLog?.created_at || null;
+    summary.intent_requester_name = intentLog?.actor_name || null;
+    summary.employee_responder_name = responseLog?.actor_name || null;
+    summary.employee_responder_user_id = responseLog?.actor_user_id || null;
+    summary.employee_responder_employee_id =
+      responseLog?.actor_employee_id || null;
     return {
       available: true,
       items: [summary],

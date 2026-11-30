@@ -57,22 +57,27 @@ export {
   renderManagerEvaluationSection,
 };
 
-const setRenewalSectionVisible = (visible) => {
-  const mount = document.getElementById("contractRenewalMount");
-  mount?.classList.toggle("hidden", !visible);
+const getRenewalMount = (mountId = "contractRenewalMount") =>
+  document.getElementById(mountId);
+
+const setRenewalSectionVisible = (visible, mountId = "contractRenewalMount") => {
+  getRenewalMount(mountId)?.classList.toggle("hidden", !visible);
 };
 
-const ensureRenewalSectionMounted = () => {
-  if (document.getElementById("contractRenewalSection")) return true;
-  const mount = document.getElementById("contractRenewalMount");
+const ensureRenewalSectionMounted = (mountId = "contractRenewalMount") => {
+  const mount = getRenewalMount(mountId);
   if (!mount) return false;
+  if (mount.querySelector("#contractRenewalSection")) return true;
   mount.innerHTML = renderContractRenewalSection();
-  return Boolean(document.getElementById("contractRenewalSection"));
+  return Boolean(mount.querySelector("#contractRenewalSection"));
 };
 
-export function initContractRenewalSection(handlers = {}) {
+export function initContractRenewalSection(
+  handlers = {},
+  mountId = "contractRenewalMount",
+) {
   setViewHandlers(handlers);
-  if (!ensureRenewalSectionMounted()) return;
+  if (!ensureRenewalSectionMounted(mountId)) return;
   bindCandidateEvents();
   initHrEvaluationSection();
   initHrProposalSection();
@@ -82,12 +87,14 @@ export function initContractRenewalSection(handlers = {}) {
   bindSourceEvents();
 }
 
-export function hideContractRenewalSection() {
-  setRenewalSectionVisible(false);
+export function hideContractRenewalSection(mountId = "contractRenewalMount") {
+  setRenewalSectionVisible(false, mountId);
 }
 
-export async function showContractRenewalSection() {
-  if (!ensureRenewalSectionMounted()) return;
+export async function showContractRenewalSection(
+  mountId = "contractRenewalMount",
+) {
+  if (!ensureRenewalSectionMounted(mountId)) return;
   bindCandidateEvents();
   initHrEvaluationSection();
   initHrProposalSection();
@@ -95,8 +102,7 @@ export async function showContractRenewalSection() {
   initContractDraftSection();
   initCaseDetailSection();
   bindSourceEvents();
-  const section = document.getElementById("contractRenewalSection");
-  setRenewalSectionVisible(true);
+  setRenewalSectionVisible(true, mountId);
   await loadCandidates();
 }
 

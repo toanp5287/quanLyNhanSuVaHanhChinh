@@ -39,11 +39,10 @@ const loadCaseForUpdate = async (connection, caseId, role, user) => {
      INNER JOIN employees e ON e.id = cr.employee_id
      INNER JOIN contracts c ON c.id = cr.old_contract_id
      WHERE cr.id = ?
-       AND cr.is_open = 1
-       AND cr.new_contract_id IS NULL
-       AND cr.employee_intent = 'Đồng ý'
-       AND cr.employee_responded_at IS NOT NULL
-       AND ${scope.clause}
+        AND cr.is_open = 1
+        AND cr.new_contract_id IS NULL
+        AND cr.employee_responded_at IS NOT NULL
+        AND ${scope.clause}
      FOR UPDATE`,
     [caseId, ...scope.params],
   );

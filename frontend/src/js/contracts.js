@@ -11,8 +11,8 @@ import {
   initContractRenewalSection,
   renderContractRenewalSection,
   resetContractRenewalSectionState,
-  showContractRenewalSection,
 } from "./contract-renewals-ui.js";
+import { openRenewalListModal } from "./contract-renewal-modal.js";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
@@ -4165,7 +4165,7 @@ const bindEvents = (user) => {
 
   document
     .getElementById("btnRenewContract")
-    ?.addEventListener("click", showContractRenewalSection);
+    ?.addEventListener("click", openRenewalListModal);
 
   document
     .getElementById("btnTerminateContract")

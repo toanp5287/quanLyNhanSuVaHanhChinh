@@ -123,8 +123,8 @@ export const renderNewContractArea = (data) => {
   const actions = `
     <div class="mt-3 flex flex-wrap items-center gap-2">
       ${data.can_create_case ? `<button id="crpStartRenewal" type="button" class="h-9 px-4 rounded bg-primary text-on-primary font-label-md text-label-md">Bắt đầu tái ký</button>` : ""}
-      ${data.case_id ? `<button id="crpOpenIntent" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Gửi yêu cầu xác nhận</button>` : ""}
-      ${data.case_id ? `<button id="crpOpenProposal" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Lập/chỉnh sửa đề xuất</button>` : ""}
+      ${data.case_id ? `<button id="crpOpenIntent" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Gửi yêu cầu xác nhận tái ký</button>` : ""}
+      ${data.case_id ? `<button id="crpOpenProposal" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Bổ sung thông tin hợp đồng</button>` : ""}
       <button id="crpRefresh" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Làm mới</button>
     </div>`;
   return card(
@@ -189,11 +189,42 @@ export const renderWorkflowArea = (data) => {
         )
         .join("")}
     </div>`;
+  const responded = Boolean(current.employee_responded_at);
+  const requestSent = Boolean(current.intent_request_sent_at || current.response_due_at);
+  const responseState = responded
+    ? `Đã phản hồi: ${current.employee_intent || "-"}`
+    : requestSent
+      ? "Chờ phản hồi nhân viên"
+      : "Chưa gửi yêu cầu xác nhận";
+  const responseDetail = responded
+    ? [
+        `Kết quả: ${esc(current.employee_intent || "-")}`,
+        `Người phản hồi: ${esc(current.employee_responder_name || current.employee_responder_employee_id || "-")}`,
+        `Thời gian: ${esc(current.employee_responded_at || "-")}`,
+        current.employee_intent_note
+          ? `Nội dung/lý do: ${esc(current.employee_intent_note)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : requestSent
+      ? [
+          `Đã gửi: ${esc(current.intent_request_sent_at || "-")}`,
+          `Người gửi: ${esc(current.intent_requester_name || "-")}`,
+          `Hạn phản hồi: ${esc(current.response_due_at || "-")}`,
+        ].join(" · ")
+      : "HR chưa gửi yêu cầu xác nhận nguyện vọng cho nhân viên.";
+  const responseBlock = current.case_id
+    ? `<div class="mt-3 rounded-lg border border-surface-variant bg-surface-container-low px-3 py-2">
+        <div class="font-label-md text-label-md text-on-surface">${esc(responseState)}</div>
+        <div class="mt-1 font-body-sm text-body-sm text-on-surface-variant">${responseDetail}</div>
+      </div>`
+    : "";
   return card(
     "D",
     "Tiến trình tái ký",
     "Trạng thái và thao tác hiển thị theo quyền của bạn và bước hiện tại của hồ sơ.",
-    `${stepper}${current.case_id ? statuses : `<div class="mt-3 font-body-sm text-body-sm text-on-surface-variant">Chưa có hồ sơ tái ký. Chọn “Bắt đầu tái ký” ở mục C để tạo hồ sơ và bản dự thảo.</div>`}`,
+    `${stepper}${current.case_id ? statuses : `<div class="mt-3 font-body-sm text-body-sm text-on-surface-variant">Chưa có hồ sơ tái ký. Chọn “Bắt đầu tái ký” ở mục C để tạo hồ sơ và bản dự thảo.</div>`}${responseBlock}`,
     badge(current.case_code || "Chưa có hồ sơ"),
   );
 };

@@ -119,6 +119,8 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
       employee_intent: employeeIntent,
       employee_intent_note: note || null,
       employee_responded_at: updated.employee_responded_at || null,
+      responder_user_id: actorUserId,
+      responder_employee_id: employeeId,
       recipient_user_id: hr?.user_id ? Number(hr.user_id) : null,
       recipient_employee_id: hr?.employee_id ? Number(hr.employee_id) : null,
       notification_event_key: `CONTRACT_RENEWAL_${EMPLOYEE_RESPONSE_ACTION_CODE}:${caseId}`,

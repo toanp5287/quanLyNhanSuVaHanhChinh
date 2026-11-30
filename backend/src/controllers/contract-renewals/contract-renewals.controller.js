@@ -157,15 +157,20 @@ export const sendIntentRequest = async (req, res) => {
       req.body || {},
     );
 
+    const limitations = [
+      "Chưa cập nhật status/current_stage của hồ sơ; trạng thái chờ phản hồi được hiển thị từ log yêu cầu.",
+      "Chưa sinh hợp đồng mới hoặc thay đổi luồng hợp đồng cũ.",
+    ];
+    if (!result.notification_sent) {
+      limitations.unshift(
+        result.notification_reason || "Không gửi được thông báo cho nhân viên.",
+      );
+    }
     return res.status(200).json({
       success: true,
       message: "Đã lưu yêu cầu xác nhận tái ký cho nhân viên.",
       data: result,
-      limitations: [
-        "Chưa gửi thông báo tự động: event_key/dedupe của notification service chưa được duyệt.",
-        "Chưa cập nhật status/current_stage của hồ sơ vì enum bước 3 chưa được chốt.",
-        "Chưa sinh hợp đồng mới hoặc thay đổi luồng hợp đồng cũ.",
-      ],
+      limitations,
     });
   } catch (error) {
     if (!error.status) {

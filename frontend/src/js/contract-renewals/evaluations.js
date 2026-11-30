@@ -150,7 +150,7 @@ const openForm = async (role, caseId) => {
       detail.textContent = [
         `Nhân viên: ${data.full_name || item.employee_name || "-"} (${data.employee_code || item.employee_code || "-"})`,
         `Hợp đồng: ${data.contract_code || item.contract_code || "-"}`,
-        `Nguyện vọng: ${data.employee_intent || "Đồng ý"}`,
+        `Nguyện vọng: ${data.employee_intent || "Chưa phản hồi"}`,
         `Kết quả quản lý hiện có: ${data.evaluations?.manager?.result || "chưa có"}`,
         ...(Array.isArray(data.history) && data.history.length
           ? ["Lịch sử:", ...data.history.map((entry) => `${entry.evaluated_at || "-"} · ${entry.evaluator_name || "Hệ thống"} · ${entry.result || "-"}${entry.note ? ` · ${entry.note}` : ""}`)]

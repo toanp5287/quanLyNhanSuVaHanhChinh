@@ -44,7 +44,6 @@ const buildConditions = (user, role, filters) => {
   const scope = buildEvaluationScope(user, role);
   const conditions = [
     "cr.is_open = 1",
-    "cr.employee_intent = 'Đồng ý'",
     "cr.employee_responded_at IS NOT NULL",
     scope.clause,
   ];
@@ -223,10 +222,9 @@ export const getContractRenewalEvaluationDetail = async (user, caseId) => {
       `SELECT ${EVALUATION_SUMMARY_FIELDS}
        ${fromClause()}
        WHERE cr.id = ?
-         AND cr.is_open = 1
-         AND cr.employee_intent = 'Đồng ý'
-         AND cr.employee_responded_at IS NOT NULL
-         AND ${scope.clause}
+          AND cr.is_open = 1
+          AND cr.employee_responded_at IS NOT NULL
+          AND ${scope.clause}
        LIMIT 1`,
       [caseIdValue, ...scope.params],
     );

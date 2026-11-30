@@ -64,9 +64,11 @@ export const setWorkflowVisibility = (data) => {
   const proposal = processing.approved_proposal?.items?.[0] || {};
   const hasCase = Boolean(data?.case_id);
   const employeeAgreed = /đồng\s*ý/i.test(String(currentCase.employee_intent || ""));
-  const evaluationReady = hasCase && employeeAgreed;
-  const proposalReady =
-    hasCase && (evaluationReady || Boolean(processing.evaluation?.items?.length));
+  const employeeResponded = Boolean(
+    currentCase.employee_responded_at || currentCase.employee_intent,
+  );
+  const evaluationReady = hasCase && employeeResponded;
+  const proposalReady = hasCase && employeeAgreed;
   const draftReady =
     proposal.approval_status === "APPROVED" || Boolean(proposal.draft_status);
   togglePanel("crEvaluationPanel", canManage && evaluationReady);
@@ -85,7 +87,7 @@ const prepareActionButton = (data, mode) => {
     button.dataset.mode = "create";
     button.classList.remove("hidden");
   } else if (data?.can_send_intent) {
-    button.textContent = "Gửi yêu cầu xác nhận";
+    button.textContent = "Gửi yêu cầu xác nhận tái ký";
     button.dataset.mode = "intent";
     button.classList.remove("hidden");
   }

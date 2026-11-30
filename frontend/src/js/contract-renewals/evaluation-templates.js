@@ -27,7 +27,7 @@ export const renderHrEvaluationPanel = () => `
   <div id="crEvaluationPanel" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-surface-container-low">
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
       <div>
-        <div class="font-label-md text-label-md text-on-surface">Đánh giá bước 5 - nhân viên đã đồng ý tái ký</div>
+        <div class="font-label-md text-label-md text-on-surface">Đánh giá bước 5 - sau khi nhân viên phản hồi</div>
         <div class="text-label-sm text-on-surface-variant">HR xem kết quả đánh giá của quản lý và ghi nhận đánh giá của mình. Không tự chuyển sang bước lập đề xuất.</div>
       </div>
       <div class="flex gap-2">
@@ -44,7 +44,7 @@ export const renderManagerEvaluationSection = () => `
   <div class="px-space-md py-space-md border-b border-surface-variant flex flex-col md:flex-row md:items-center justify-between gap-2">
     <div>
       <h2 class="font-headline-sm text-headline-sm text-on-surface font-bold">Đánh giá tái ký của quản lý trực tiếp</h2>
-      <p class="font-body-sm text-body-sm text-on-surface-variant mt-1">Chỉ hiển thị nhân viên thuộc phạm vi quản lý trực tiếp và đã đồng ý tái ký.</p>
+      <p class="font-body-sm text-body-sm text-on-surface-variant mt-1">Chỉ hiển thị nhân viên thuộc phạm vi quản lý trực tiếp và đã phản hồi yêu cầu tái ký.</p>
     </div>
     <button id="crMgrEvalRefresh" type="button" class="h-9 px-3 rounded border border-surface-variant">Làm mới</button>
   </div>
