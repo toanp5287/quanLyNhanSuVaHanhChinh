@@ -3,6 +3,11 @@ import api from "../services/api.js";
 import { getCurrentUser, logout } from "../services/auth.service.js";
 import { setupShell } from "./home.js";
 
+const REQUEST_FORM_DRAFT_KEY = "hrm.employeeRequest.formDraft";
+const REQUEST_DOCUMENT_DRAFT_KEY = "hrm.employeeRequest.documentDraft";
+const REQUEST_DOCUMENT_CONTEXT_KEY = "hrm.documentEditor.requestContext";
+const REQUEST_REOPEN_KEY = "hrm.employeeRequest.reopenForm";
+
 export const ACTIVE_STATUSES = [
   "DRAFT",
   "PENDING_DEPARTMENT",
@@ -100,6 +105,103 @@ const formatDateTime = (value) => {
   });
 };
 
+export const DOCUMENT_TEMPLATE_LABELS = {
+  resignation: "Đơn xin nghỉ việc",
+  "temporary-leave": "Đơn xin tạm nghỉ",
+};
+
+const templateCodeForRequestType = (type) =>
+  type === "TEMPORARY_LEAVE" ? "temporary-leave" : "resignation";
+
+export const requestDocumentTitle = (request) =>
+  request?.document_title ||
+  REQUEST_TYPES[request?.request_type] ||
+  "Văn bản đơn từ";
+
+export const requestDocumentTemplateLabel = (request) => {
+  const code =
+    request?.document_template_code || templateCodeForRequestType(request?.request_type);
+  return DOCUMENT_TEMPLATE_LABELS[code] || code || "Văn bản";
+};
+
+export const buildRequestDocumentHtml = (request = {}) => {
+  const isResignation = request.request_type !== "TEMPORARY_LEAVE";
+  const employee = `${request.full_name_at_submit || request.full_name || "—"} (${request.employee_code_at_submit || request.employee_code || "—"})`;
+  const department = request.department_name_at_submit || request.department_name || "—";
+  const period = isResignation
+    ? `kể từ ngày ${formatDate(request.last_working_date)}`
+    : `từ ngày ${formatDate(request.start_date)} đến ngày ${formatDate(request.end_date)}`;
+  const title = escapeHtml(requestDocumentTitle(request));
+  const reason = escapeHtml(request.reason || "..........");
+  const submitted = formatDate(request.submitted_at || request.created_at);
+
+  return `<h2 style="text-align: center;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập — Tự do — Hạnh phúc</h2>
+<p style="text-align: center;">---o0o---</p>
+<h2 style="text-align: center;">${title}</h2>
+<p style="text-align: center;">Số: ${escapeHtml(request.id ? `#${request.id}` : "..........")}/${new Date().getFullYear()}</p>
+<p>Kính gửi: Ban Giám đốc Công ty</p>
+<p>Tôi tên <strong>${escapeHtml(employee)}</strong>, công tác tại <strong>${escapeHtml(department)}</strong>, xin ${isResignation ? "chấm dứt hợp đồng lao động" : "tạm nghỉ"} ${escapeHtml(period)}.</p>
+<p><strong>Lý do:</strong> ${reason}</p>
+<p>Kính đề nghị Ban Giám đốc xem xét và giải quyết.</p>
+<p style="text-align: right;">${submitted === "—" ? "" : `ngày ${submitted}`}</p>
+<p style="text-align: right;"><strong>Người làm đơn</strong></p>
+<p style="text-align: right;">${escapeHtml(request.full_name_at_submit || request.full_name || "—")}</p>`;
+};
+
+const SIGNATURE_STAGE_LABELS = {
+  PENDING_DEPARTMENT: "Trưởng phòng",
+  PENDING_HR: "HR",
+  PENDING_DIRECTOR: "Giám đốc",
+};
+
+const signatureImageSrc = (value) => {
+  const source = String(value || "");
+  return /^data:image\/(png|jpeg|webp);base64,/.test(source) ? source : "";
+};
+
+export const appendRequestSignatures = (html, request) => {
+  const base = String(html || "").replace(
+    /<!-- HRM_SIGNATURE_BLOCK_START -->[\s\S]*?<!-- HRM_SIGNATURE_BLOCK_END -->/g,
+    "",
+  );
+  const signatures = Array.isArray(request?.signatures) ? request.signatures : [];
+  if (request?.status !== "APPROVED" || !signatures.length) return base;
+
+  const rows = signatures
+    .map((signature) => {
+      const source = signatureImageSrc(signature.signature_data);
+      const label =
+        SIGNATURE_STAGE_LABELS[signature.stage] ||
+        signature.role_id ||
+        "Người duyệt";
+      const signatureCell = source
+        ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}" style="max-width:180px;max-height:70px;object-fit:contain;">`
+        : `<span class="text-outline">Chưa có chữ ký</span>`;
+      return `<tr>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:28%;"><strong>${escapeHtml(label)}</strong><br>${escapeHtml(signature.signer_name || "—")}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;text-align:center;">${signatureCell}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:24%;">${escapeHtml(formatDateTime(signature.signed_at))}</td>
+      </tr>`;
+    })
+    .join("");
+
+  if (!rows) return base;
+
+  return `${base}
+<!-- HRM_SIGNATURE_BLOCK_START -->
+<h3 style="margin-top:24px;">Ký duyệt</h3>
+<table style="width:100%;border-collapse:collapse;font-size:12px;">
+  <tbody>${rows}</tbody>
+</table>
+<!-- HRM_SIGNATURE_BLOCK_END -->`;
+};
+
+export const getRequestDocumentHtml = (request) =>
+  appendRequestSignatures(
+    request?.document_content_html || buildRequestDocumentHtml(request),
+    request,
+  );
+
 const setText = (selector, value) => {
   const element = document.querySelector(selector);
   if (element) element.textContent = value;
@@ -188,7 +290,10 @@ const renderRows = () => {
           : row.end_date;
 
       return `
-        <tr class="hover:bg-surface-container-low transition-colors">
+        <tr
+          class="cursor-pointer hover:bg-surface-container-low transition-colors"
+          data-view-request-id="${escapeHtml(row.id)}"
+        >
           <td class="px-3 py-3 font-semibold text-on-surface">#${escapeHtml(row.id)}</td>
           <td class="px-3 py-3 text-on-surface">${escapeHtml(typeLabel)}</td>
           <td class="px-3 py-3 min-w-[240px]">
@@ -333,23 +438,133 @@ const hideFormError = () => {
   error.classList.add("hidden");
 };
 
-const openCreateForm = (type) => {
-  const modal = document.getElementById("modal-employee-request-form");
-  const form = document.getElementById("employeeRequestForm");
-  if (!modal || !form) return;
+const readSessionJson = (key) => {
+  try {
+    const raw = sessionStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    return null;
+  }
+};
 
-  state.formType = type;
-  const isResignation = type === "RESIGNATION";
+const writeSessionJson = (key, value) => {
+  try {
+    sessionStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch (error) {
+    setFormError("Không thể lưu dữ liệu tạm trên trình duyệt.");
+    return false;
+  }
+};
+
+const templateIdForRequestType = (type) =>
+  type === "TEMPORARY_LEAVE" ? "temporary-leave" : "resignation";
+
+const getRequestFormValues = () => {
+  const user = getCurrentUser() || {};
+  return {
+    type: state.formType,
+    title: REQUEST_TYPES[state.formType] || "Đơn từ",
+    reason: document.getElementById("employeeRequestReason")?.value || "",
+    startDate: document.getElementById("employeeRequestStartDate")?.value || "",
+    endDate: document.getElementById("employeeRequestEndDate")?.value || "",
+    lastWorkingDate:
+      document.getElementById("employeeRequestLastWorkingDate")?.value || "",
+    fullName: user.full_name || user.username || "",
+    employeeCode: user.employee_code || "",
+    departmentName: user.department_name || "",
+    positionName: user.position_name || "",
+  };
+};
+
+const saveRequestFormDraft = () =>
+  writeSessionJson(REQUEST_FORM_DRAFT_KEY, getRequestFormValues());
+
+const restoreRequestFormDraft = () => {
+  const draft = readSessionJson(REQUEST_FORM_DRAFT_KEY);
+  if (!draft) return null;
+
+  const reason = document.getElementById("employeeRequestReason");
+  const startDate = document.getElementById("employeeRequestStartDate");
+  const endDate = document.getElementById("employeeRequestEndDate");
+  const lastWorkingDate = document.getElementById("employeeRequestLastWorkingDate");
+  if (reason) reason.value = draft.reason || "";
+  if (startDate) startDate.value = draft.startDate || "";
+  if (endDate) endDate.value = draft.endDate || "";
+  if (lastWorkingDate) lastWorkingDate.value = draft.lastWorkingDate || "";
+  setText("#employeeRequestReasonCount", `${(draft.reason || "").length} / 5000`);
+  return draft;
+};
+
+const renderAttachedDocument = () => {
+  const summary = document.getElementById("employeeRequestDocumentSummary");
+  const hint = document.getElementById("employeeRequestDocumentHint");
+  const draft = readSessionJson(REQUEST_DOCUMENT_DRAFT_KEY);
+  const active = draft && String(draft.type) === String(state.formType);
+
+  summary?.classList.toggle("hidden", !active);
+  if (active) {
+    const time = draft.saved_at
+      ? new Date(draft.saved_at).toLocaleString("vi-VN")
+      : "";
+    if (summary) {
+      summary.textContent = `Đã lưu văn bản: ${draft.title || "Văn bản đơn từ"}${time ? ` — ${time}` : ""}. Nhấn “Mở mẫu Word” để chỉnh sửa lại.`;
+    }
+  }
+  if (hint) {
+    hint.textContent = active
+      ? "Văn bản mẫu đã được lưu và sẽ gửi kèm cùng đơn."
+      : "Chọn loại đơn rồi mở mẫu Word tương ứng để soạn thảo ngay tại đây.";
+  }
+};
+
+const clearAttachedDocument = () => {
+  try {
+    sessionStorage.removeItem(REQUEST_DOCUMENT_DRAFT_KEY);
+  } catch (error) {
+    setFormError("Không thể xóa văn bản đính kèm tạm.");
+  }
+  renderAttachedDocument();
+};
+
+const openRequestDocument = () => {
+  if (!saveRequestFormDraft()) return;
+  const templateId = templateIdForRequestType(state.formType);
+  const returnHash = window.location.hash.startsWith("#/don-tu")
+    ? window.location.hash
+    : "#/don-tu";
+  const saved = writeSessionJson(REQUEST_DOCUMENT_CONTEXT_KEY, {
+    type: state.formType,
+    template_id: templateId,
+    return_hash: returnHash,
+  });
+  if (!saved) return;
+  try {
+    sessionStorage.setItem(REQUEST_REOPEN_KEY, "1");
+  } catch (error) {
+    setFormError("Không thể lưu trạng thái quay lại form tạo đơn.");
+    return;
+  }
+  closeCreateForm();
+  window.location.hash = "#/soan-van-ban/don-tu";
+};
+
+const applyFormTypeUi = (type) => {
+  state.formType = type === "TEMPORARY_LEAVE" ? "TEMPORARY_LEAVE" : "RESIGNATION";
+  const isResignation = state.formType === "RESIGNATION";
+
+  const typeSelect = document.getElementById("employeeRequestType");
+  if (typeSelect) typeSelect.value = state.formType;
 
   setText(
     "#employeeRequestFormTitle",
-    isResignation ? "Gửi đơn xin nghỉ việc" : "Gửi đơn xin tạm nghỉ",
+    isResignation ? "Tạo đơn xin nghỉ việc" : "Tạo đơn xin tạm nghỉ",
   );
   setText(
     "#employeeRequestFormSubtitle",
     isResignation
       ? "Khai báo ngày bắt đầu nghỉ và ngày làm việc cuối."
-      : "Khai báo thời gian tạm nghỉ và lý do.",
+      : "Khai báo thời gian tạm nghỉ và lý do. Quá 3 ngày hoặc do HR lập sẽ trình Giám đốc ký.",
   );
 
   document
@@ -358,16 +573,27 @@ const openCreateForm = (type) => {
   document
     .getElementById("employeeRequestEndGroup")
     ?.classList.toggle("hidden", isResignation);
-  document.getElementById("employeeRequestLastWorkingDate").required = isResignation;
-  document.getElementById("employeeRequestEndDate").required = !isResignation;
+  const lastWorkingDate = document.getElementById("employeeRequestLastWorkingDate");
+  const endDate = document.getElementById("employeeRequestEndDate");
+  if (lastWorkingDate) lastWorkingDate.required = isResignation;
+  if (endDate) endDate.required = !isResignation;
   setText(
     'label[for="employeeRequestStartDate"]',
     isResignation ? "Ngày bắt đầu nghỉ *" : "Ngày bắt đầu tạm nghỉ *",
   );
+};
 
+const openCreateForm = (type) => {
+  const modal = document.getElementById("modal-employee-request-form");
+  const form = document.getElementById("employeeRequestForm");
+  if (!modal || !form) return;
+
+  const draft = readSessionJson(REQUEST_FORM_DRAFT_KEY);
   form.reset();
-  setText("#employeeRequestReasonCount", "0 / 5000");
   hideFormError();
+  applyFormTypeUi(type || draft?.type || state.formType || "RESIGNATION");
+  restoreRequestFormDraft();
+  renderAttachedDocument();
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 };
@@ -383,6 +609,8 @@ const submitCreateForm = async (event) => {
   event.preventDefault();
   hideFormError();
 
+  const formType = document.getElementById("employeeRequestType")?.value || state.formType;
+  state.formType = formType === "TEMPORARY_LEAVE" ? "TEMPORARY_LEAVE" : "RESIGNATION";
   const isResignation = state.formType === "RESIGNATION";
   const reason = document.getElementById("employeeRequestReason")?.value.trim();
   const startDate = document.getElementById("employeeRequestStartDate")?.value;
@@ -434,6 +662,29 @@ const submitCreateForm = async (event) => {
     };
   }
 
+  const documentDraft = readSessionJson(REQUEST_DOCUMENT_DRAFT_KEY);
+  if (documentDraft && String(documentDraft.type) === String(state.formType)) {
+    payload.document_title = documentDraft.title || REQUEST_TYPES[state.formType];
+    payload.document_template_code =
+      documentDraft.template_id || templateIdForRequestType(state.formType);
+    payload.document_content_json = documentDraft.content || null;
+    payload.document_content_html = documentDraft.html || "";
+  } else {
+    const formValues = getRequestFormValues();
+    const fallbackRequest = {
+      ...payload,
+      request_type: state.formType,
+      submitted_at: new Date().toISOString().slice(0, 10),
+      full_name_at_submit: formValues.fullName,
+      employee_code_at_submit: formValues.employeeCode,
+      department_name_at_submit: formValues.departmentName,
+    };
+    payload.document_title = requestDocumentTitle(fallbackRequest);
+    payload.document_template_code = templateCodeForRequestType(state.formType);
+    payload.document_content_json = null;
+    payload.document_content_html = buildRequestDocumentHtml(fallbackRequest);
+  }
+
   const button = document.getElementById("btnSubmitEmployeeRequest");
   const originalHtml = button?.innerHTML || "";
   if (button) {
@@ -446,6 +697,12 @@ const submitCreateForm = async (event) => {
     closeCreateForm();
     const data = response.data?.data || {};
     showNotice(`Đã gửi ${data.request_type === "TEMPORARY_LEAVE" ? "đơn xin tạm nghỉ" : "đơn xin nghỉ việc"} #${data.id || ""}.`, false);
+    try {
+      sessionStorage.removeItem(REQUEST_FORM_DRAFT_KEY);
+      sessionStorage.removeItem(REQUEST_DOCUMENT_DRAFT_KEY);
+    } catch (error) {
+      showNotice("Đã gửi đơn nhưng không thể dọn dữ liệu tạm.", true);
+    }
     loadRequests();
   } catch (error) {
     setFormError(
@@ -503,12 +760,16 @@ const bindEvents = () => {
     window.location.hash = `#/don-tu/${button.getAttribute("data-view-request-id")}`;
   });
 
-  bindOnce(document.getElementById("btnCreateResignation"), "click", () => {
-    openCreateForm("RESIGNATION");
+  bindOnce(document.getElementById("btnCreateEmployeeRequest"), "click", () => {
+    openCreateForm();
   });
-  bindOnce(document.getElementById("btnCreateTemporaryLeave"), "click", () => {
-    openCreateForm("TEMPORARY_LEAVE");
+  bindOnce(document.getElementById("employeeRequestType"), "change", (event) => {
+    saveRequestFormDraft();
+    const previous = state.formType;
+    applyFormTypeUi(event.target.value);
+    if (previous !== state.formType) clearAttachedDocument();
   });
+  bindOnce(document.getElementById("btnOpenRequestDocument"), "click", openRequestDocument);
   bindOnce(document.getElementById("btnCloseEmployeeRequestForm"), "click", closeCreateForm);
   bindOnce(document.getElementById("btnCancelEmployeeRequestForm"), "click", closeCreateForm);
   bindOnce(document.getElementById("employeeRequestForm"), "submit", submitCreateForm);
@@ -558,4 +819,13 @@ export const initEmployeeRequests = (
   bindEvents();
   renderStatusCards();
   loadRequests();
+
+  try {
+    if (sessionStorage.getItem(REQUEST_REOPEN_KEY) === "1") {
+      sessionStorage.removeItem(REQUEST_REOPEN_KEY);
+      openCreateForm();
+    }
+  } catch (error) {
+    showNotice("Không thể khôi phục form tạo đơn.", true);
+  }
 };

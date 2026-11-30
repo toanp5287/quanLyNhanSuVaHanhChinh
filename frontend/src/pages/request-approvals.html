@@ -111,7 +111,7 @@
   class="fixed inset-0 z-[120] hidden items-center justify-center bg-black/40 p-space-sm"
   id="modal-reject-request"
 >
-  <div class="w-full max-w-lg max-h-[calc(100vh-2rem)] overflow-y-auto bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant">
+  <div class="w-full max-w-3xl max-h-[calc(100vh-2rem)] overflow-y-auto bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant">
     <div class="flex items-center justify-between px-space-md py-space-sm border-b border-surface-variant">
       <div>
         <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Từ chối đơn</h2>
@@ -132,6 +132,22 @@
         class="hidden rounded-lg border border-error/30 bg-error-container px-space-md py-space-sm font-body-sm text-body-sm text-on-error-container"
         id="rejectRequestError"
       ></div>
+      <div
+        class="hidden rounded-lg border border-surface-variant bg-surface-container-low p-space-sm"
+        id="rejectRequestDocumentPreview"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-space-xs mb-space-xs">
+          <p class="font-label-md text-label-md font-bold text-on-surface">
+            Nội dung đơn lúc chờ duyệt
+          </p>
+          <span class="font-label-sm text-label-sm text-on-surface-variant" id="rejectRequestDocumentTemplate"></span>
+        </div>
+        <p class="font-body-md text-body-md font-semibold text-on-surface mb-space-xs" id="rejectRequestDocumentTitle"></p>
+        <div
+          class="max-h-64 overflow-y-auto rounded border border-surface-variant bg-surface-container-lowest p-space-sm font-body-sm text-body-sm text-on-surface"
+          id="rejectRequestDocumentContent"
+        ></div>
+      </div>
       <div class="flex flex-col gap-1">
         <label class="font-label-md text-label-md font-semibold text-on-surface" for="rejectRequestReason">
           Lý do từ chối <span class="text-error">*</span>
