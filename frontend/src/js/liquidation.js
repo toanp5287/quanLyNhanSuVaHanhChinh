@@ -8,7 +8,6 @@ const HANDOVER_DRAFT_KEY = "hrm.liquidation.handoverDraft";
 const TERMINATION_DRAFT_KEY = "hrm.liquidation.terminationDraft";
 const REOPEN_KEY = "hrm.liquidation.reopenForm";
 const EDITOR_CONTEXT_KEY = "hrm.documentEditor.requestContext";
-const HR_ROLES = ["HR_ADMIN", "SUPER_ADMIN"];
 
 const STATUS_META = {
   PENDING_HR: { label: "Chờ HR xác minh", badge: "bg-blue-100 text-blue-700" },
@@ -21,15 +20,6 @@ const SOURCE_LABELS = {
   RESIGNATION: "Đơn nghỉ việc",
   VIOLATION: "Vi phạm / kỷ luật",
   OTHER: "Khác",
-};
-
-const STAGE_LABELS = {
-  PENDING_HR: "HR xác minh",
-  PENDING_DIRECTOR: "Giám đốc ký duyệt",
-  SUBMIT: "Lập đề xuất",
-  VERIFY: "HR xác minh",
-  COMPLETE: "Giám đốc ký",
-  REJECT: "Từ chối",
 };
 
 const state = {
@@ -46,8 +36,6 @@ const state = {
   searchTimer: null,
   requestSeq: 0,
   form: null,
-  rejectId: null,
-  detail: null,
 };
 
 const emptyForm = () => ({
@@ -69,11 +57,6 @@ const escapeHtml = (value) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#039;");
-
-const sanitizeHtml = (value) =>
-  String(value ?? "")
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
 
 const formatDate = (value) => {
   if (!value) return "—";
@@ -168,13 +151,9 @@ const ensureViewMounted = () => {
 
   main.innerHTML = "";
   document.getElementById("modal-liquidation-form")?.remove();
-  document.getElementById("modal-liquidation-detail")?.remove();
-  document.getElementById("modal-liquidation-reject")?.remove();
   main.appendChild(document.importNode(view, true));
-  ["modal-liquidation-form", "modal-liquidation-detail", "modal-liquidation-reject"].forEach((id) => {
-    const modal = doc.getElementById(id);
-    if (modal) document.body.appendChild(document.importNode(modal, true));
-  });
+  const modal = doc.getElementById("modal-liquidation-form");
+  if (modal) document.body.appendChild(document.importNode(modal, true));
 };
 
 const openModal = (id) => {
@@ -425,11 +404,7 @@ const closeForm = () => {
 };
 
 const removeLiquidationModals = () => {
-  [
-    "modal-liquidation-form",
-    "modal-liquidation-detail",
-    "modal-liquidation-reject",
-  ].forEach((id) => document.getElementById(id)?.remove());
+  document.getElementById("modal-liquidation-form")?.remove();
 };
 
 const saveFormDraft = () => {
@@ -541,143 +516,6 @@ const submitLiquidation = async (event) => {
   }
 };
 
-const renderDocumentPreview = (title, html) => `
-  <div class="rounded-lg border border-surface-variant overflow-hidden">
-    <div class="px-space-md py-space-sm bg-surface-container-low font-label-md text-label-md font-semibold text-on-surface">${escapeHtml(title)}</div>
-    <div class="p-space-md bg-white text-slate-800 text-[13px] leading-relaxed" style="max-height:360px;overflow:auto">
-      ${html ? sanitizeHtml(html) : '<p class="text-on-surface-variant">Chưa có nội dung.</p>'}
-    </div>
-  </div>
-`;
-
-const renderHistory = (history = []) => {
-  if (!history.length) return '<p class="text-on-surface-variant">Chưa có lịch sử xử lý.</p>';
-  return `<div class="space-y-2">${history
-    .map(
-      (item) => `
-        <div class="flex items-start gap-space-sm rounded border border-surface-variant px-space-sm py-2">
-          <span class="material-symbols-outlined text-primary text-[18px]">check_circle</span>
-          <div>
-            <p class="font-label-md text-label-md font-semibold text-on-surface">${escapeHtml(STAGE_LABELS[item.action] || item.action)} — ${escapeHtml(item.actor_name || "Hệ thống")}</p>
-            <p class="font-body-sm text-body-sm text-on-surface-variant">${escapeHtml(item.from_status || "—")} → ${escapeHtml(item.to_status || "—")} · ${formatDateTime(item.created_at)}</p>
-            ${item.comment ? `<p class="font-body-sm text-body-sm text-on-surface mt-1">${escapeHtml(item.comment)}</p>` : ""}
-          </div>
-        </div>
-      `,
-    )
-    .join("")}</div>`;
-};
-
-const renderSignatureList = (signatures = []) => {
-  if (!signatures.length) return '<p class="text-on-surface-variant">Chưa có chữ ký.</p>';
-  return `<div class="grid grid-cols-1 md:grid-cols-2 gap-space-sm">${signatures
-    .map((signature) => {
-      const source = String(signature.signature_data || "");
-      const validSource = /^data:image\/(png|jpeg|webp);base64,/.test(source);
-      return `
-        <div class="rounded border border-surface-variant p-space-sm">
-          <p class="font-label-md text-label-md font-semibold text-on-surface">${escapeHtml(STAGE_LABELS[signature.stage] || signature.role_id)}</p>
-          <p class="font-body-sm text-body-sm text-on-surface-variant">${escapeHtml(signature.signer_name)} · ${formatDateTime(signature.signed_at)}</p>
-          ${
-            validSource
-              ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name)}" class="mt-2 max-h-[60px] max-w-full object-contain" />`
-              : '<p class="font-body-sm text-body-sm text-on-surface-variant mt-2">Chưa có chữ ký hình ảnh</p>'
-          }
-        </div>
-      `;
-    })
-    .join("")}</div>`;
-};
-
-const renderDetail = () => {
-  if (!state.detail) return;
-  const { request, history, signatures } = state.detail;
-  const status = STATUS_META[request.status] || {
-    label: request.status,
-    badge: "bg-surface-container-high text-on-surface-variant",
-  };
-  const content = document.getElementById("liqDetailContent");
-  if (content) {
-    content.innerHTML = `
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
-        <div class="rounded-lg bg-surface-container-low p-space-md">
-          <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Mã đề xuất</p>
-          <p class="font-headline-sm text-headline-sm font-bold text-on-surface">${escapeHtml(request.code || `#${request.id}`)}</p>
-          <p class="font-body-sm text-body-sm text-on-surface-variant mt-2">Trạng thái: <span class="rounded-full px-2 py-0.5 ${status.badge}">${escapeHtml(status.label)}</span></p>
-          ${request.reject_reason ? `<p class="font-body-sm text-body-sm text-error mt-2">Lý do từ chối: ${escapeHtml(request.reject_reason)}</p>` : ""}
-        </div>
-        <div class="rounded-lg bg-surface-container-low p-space-md">
-          <p class="font-label-md text-label-md font-semibold text-on-surface">${escapeHtml(request.full_name || "—")}</p>
-          <p class="font-body-sm text-body-sm text-on-surface-variant">${escapeHtml(request.employee_code || "")} · ${escapeHtml(request.department_name || "")} · ${escapeHtml(request.position_name || "")}</p>
-          <p class="font-body-sm text-body-sm text-on-surface-variant mt-1">Nguồn: ${escapeHtml(SOURCE_LABELS[request.source_type] || request.source_type)}</p>
-          ${request.source_request_id ? `<p class="font-body-sm text-body-sm text-on-surface-variant">Đơn gốc: #${escapeHtml(request.source_request_id)}</p>` : ""}
-          <p class="font-body-sm text-body-sm text-on-surface-variant">Ngày chấm dứt: ${formatDate(request.effective_date)}</p>
-          <p class="font-body-sm text-body-sm text-on-surface-variant">Người đề xuất: ${escapeHtml(request.proposed_by_name || "—")} (${escapeHtml(request.proposed_by_role || "")})</p>
-        </div>
-      </div>
-      <div class="rounded-lg border border-surface-variant p-space-md">
-        <p class="font-label-md text-label-md font-semibold text-on-surface mb-1">Lý do thanh lý</p>
-        <p class="font-body-md text-body-md text-on-surface whitespace-pre-wrap">${escapeHtml(request.reason)}</p>
-        ${request.violation_reference ? `<p class="font-body-sm text-body-sm text-on-surface-variant mt-2">Căn cứ: ${escapeHtml(request.violation_reference)}</p>` : ""}
-      </div>
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-space-md">
-        ${renderDocumentPreview("Biên bản bàn giao công việc và tài sản", request.handover_document_html)}
-        ${renderDocumentPreview("Biên bản thanh lý hợp đồng", request.termination_document_html)}
-      </div>
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-space-md">
-        <div><p class="font-label-md text-label-md font-semibold text-on-surface mb-2">Lịch sử xử lý</p>${renderHistory(history)}</div>
-        <div><p class="font-label-md text-label-md font-semibold text-on-surface mb-2">Chữ ký</p>${renderSignatureList(signatures)}</div>
-      </div>
-    `;
-  }
-
-  const actions = document.getElementById("liqDetailActions");
-  if (!actions) return;
-  const buttons = [];
-  if (request.status === "PENDING_HR" && HR_ROLES.includes(state.user?.role_id)) {
-    buttons.push(`<button class="h-9 px-space-md rounded bg-primary text-white font-label-sm text-label-sm" data-liq-action="VERIFY" data-liq-id="${escapeHtml(request.id)}" type="button">Xác minh & trình Giám đốc</button>`);
-    buttons.push(`<button class="h-9 px-space-md rounded border border-error text-error font-label-sm text-label-sm" data-liq-action="REJECT" data-liq-id="${escapeHtml(request.id)}" type="button">Từ chối</button>`);
-  }
-  if (request.status === "PENDING_DIRECTOR" && state.user?.role_id === "DIRECTOR") {
-    buttons.push(`<button class="h-9 px-space-md rounded bg-primary text-white font-label-sm text-label-sm" data-liq-action="COMPLETE" data-liq-id="${escapeHtml(request.id)}" type="button">Ký và hoàn tất</button>`);
-    buttons.push(`<button class="h-9 px-space-md rounded border border-error text-error font-label-sm text-label-sm" data-liq-action="REJECT" data-liq-id="${escapeHtml(request.id)}" type="button">Từ chối ký</button>`);
-  }
-  actions.innerHTML = buttons.join("") || '<span class="font-body-sm text-body-sm text-on-surface-variant">Không có thao tác nào cho đề xuất này.</span>';
-};
-
-const openDetail = async (id) => {
-  hideNotice();
-  try {
-    const response = await api.get(`/liquidation-requests/${id}`);
-    state.detail = response?.data?.data || null;
-    renderDetail();
-    openModal("modal-liquidation-detail");
-  } catch (error) {
-    showNotice(
-      error?.response?.data?.message || "Không thể tải chi tiết đề xuất.",
-      true,
-    );
-  }
-};
-
-const processRequest = async (id, action, rejectReason = "") => {
-  try {
-    await api.post(`/liquidation-requests/${id}/process`, {
-      action,
-      reject_reason: rejectReason || undefined,
-    });
-    closeModal("modal-liquidation-reject");
-    closeModal("modal-liquidation-detail");
-    showNotice("Đã xử lý đề xuất thanh lý.");
-    await loadRequests();
-  } catch (error) {
-    showNotice(
-      error?.response?.data?.message || "Không thể xử lý đề xuất.",
-      true,
-    );
-  }
-};
-
 const bindEvents = () => {
   bindOnce(document.getElementById("btnRefreshLiquidations"), "click", loadRequests);
   bindOnce(document.getElementById("btnCreateLiquidation"), "click", () => openForm());
@@ -700,40 +538,11 @@ const bindEvents = () => {
     if (event.target === event.currentTarget) closeForm();
   });
 
-  bindOnce(document.getElementById("btnCloseLiquidationDetail"), "click", () => closeModal("modal-liquidation-detail"));
-  bindOnce(document.getElementById("modal-liquidation-detail"), "click", (event) => {
-    if (event.target === event.currentTarget) closeModal("modal-liquidation-detail");
-  });
-
   bindOnce(document.getElementById("liqBody"), "click", (event) => {
     const viewButton = event.target.closest("[data-view-liquidation-id]");
-    if (viewButton) {
-      openDetail(viewButton.getAttribute("data-view-liquidation-id"));
-    }
-  });
-
-  bindOnce(document.getElementById("liqDetailActions"), "click", (event) => {
-    const button = event.target.closest("[data-liq-action]");
-    if (!button) return;
-    const id = button.getAttribute("data-liq-id");
-    const action = button.getAttribute("data-liq-action");
-    if (action === "REJECT") {
-      state.rejectId = id;
-      document.getElementById("liqRejectReason").value = "";
-      openModal("modal-liquidation-reject");
-      return;
-    }
-    processRequest(id, action);
-  });
-
-  bindOnce(document.getElementById("btnCancelLiquidationReject"), "click", () => closeModal("modal-liquidation-reject"));
-  bindOnce(document.getElementById("btnConfirmLiquidationReject"), "click", () => {
-    const reason = document.getElementById("liqRejectReason")?.value || "";
-    if (!reason.trim()) {
-      showNotice("Vui lòng nhập lý do từ chối.", true);
-      return;
-    }
-    processRequest(state.rejectId, "REJECT", reason);
+    if (!viewButton) return;
+    const id = viewButton.getAttribute("data-view-liquidation-id");
+    if (id) window.location.hash = `#/chi-tiet-thanh-ly/${id}`;
   });
 
   bindOnce(document.getElementById("btnUseResignation"), "click", () => {
