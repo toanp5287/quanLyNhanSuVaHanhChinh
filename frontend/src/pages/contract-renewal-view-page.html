@@ -1,0 +1,31 @@
+<main class="relative pt-[100px] w-full min-h-screen bg-surface px-space-lg py-space-md">
+  <div class="flex flex-col w-full gap-space-lg pb-space-xl" id="contractRenewalViewRoot">
+    <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-space-md">
+      <div class="flex flex-col gap-space-xs">
+        <div class="flex items-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
+          <button id="crvBack" type="button" class="inline-flex items-center gap-1 hover:text-primary transition-colors">
+            <span class="material-symbols-outlined text-[15px]">arrow_back</span>
+            <span>Quay lại danh sách hợp đồng</span>
+          </button>
+          <span class="material-symbols-outlined text-[14px]">chevron_right</span>
+          <span class="text-on-surface font-semibold" id="crvBreadcrumb">Xem chi tiết</span>
+        </div>
+        <h1 class="font-headline-lg text-headline-lg text-on-surface" id="crvTitle">Xem chi tiết</h1>
+        <p class="font-body-md text-body-md text-on-surface-variant" id="crvSubtitle"></p>
+      </div>
+      <div class="flex items-center flex-wrap gap-space-xs" id="crvMeta"></div>
+    </div>
+
+    <div id="crvNotice" class="hidden items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm"></div>
+
+    <div id="crvLoading" class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant px-space-md py-space-lg text-center text-on-surface-variant">
+      Đang tải dữ liệu...
+    </div>
+
+    <div id="crvContent" class="hidden flex-col gap-space-lg">
+      <section id="crvInfo" class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"></section>
+      <section id="crvFiles" class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"></section>
+      <section id="crvActions" class="flex items-center gap-space-sm"></section>
+    </div>
+  </div>
+</main>
