@@ -34,6 +34,10 @@ import {
   initRequestApprovals,
 } from "./js/request-approvals.js";
 import { initLiquidation } from "./js/liquidation.js";
+import {
+  getLiquidationDetailIdFromHash,
+  initLiquidationDetail,
+} from "./js/liquidation-detail.js";
 import { initDocumentEditor } from "./js/document-editor.js";
 import { initGiaiTrinhDiMuon } from "./js/giai-trinh-di-muon.js";
 import {
@@ -339,6 +343,19 @@ function showLiquidation(user) {
   initLiquidation(user);
 }
 
+function showLiquidationDetail(user, id) {
+  const allowedRoles = ["MANAGER", "HR_ADMIN", "SUPER_ADMIN", "DIRECTOR"];
+  if (!user || !allowedRoles.includes(user.role_id)) {
+    clearHash();
+    showHome(user);
+    return;
+  }
+
+  mountPage(homeHtml);
+  setupShell(user);
+  initLiquidationDetail(user, id);
+}
+
 function showDocumentEditor(user, inRequestFlow = false) {
   if (!user || !getUiAccess(user).canUseDocumentEditor) {
     clearHash();
@@ -367,9 +384,15 @@ function showGiaiTrinhDiMuon(user) {
 function renderRouteView(user) {
   const hash = window.location.hash;
   const detailId = getEmployeeRequestIdFromHash(hash);
+  const liquidationDetailId = getLiquidationDetailIdFromHash(hash);
 
   if (detailId) {
     showEmployeeRequestDetail(user, detailId);
+    return;
+  }
+
+  if (liquidationDetailId) {
+    showLiquidationDetail(user, liquidationDetailId);
     return;
   }
 

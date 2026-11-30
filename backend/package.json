@@ -9,7 +9,8 @@
     "migrate:device-security": "node scripts/migrate-device-security.js",
     "migrate:employee-request-document": "node scripts/migrate-employee-request-document.js",
     "migrate:signatures": "node scripts/migrate-signatures.js",
-    "migrate:liquidation": "node scripts/migrate-liquidation.js"
+    "migrate:liquidation": "node scripts/migrate-liquidation.js",
+    "migrate:employee-request-files": "node scripts/migrate-employee-request-files.js"
   },
   "keywords": [],
   "author": "",

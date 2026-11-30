@@ -51,4 +51,12 @@ api.interceptors.response.use(
   },
 );
 
+export const uploadEmployeeRequestFiles = async (requestId, files = []) => {
+  const formData = new FormData();
+  files.forEach((file) => formData.append("files", file));
+  return api.post(`/employee-requests/${requestId}/files`, formData, {
+    timeout: 60000,
+  });
+};
+
 export default api;

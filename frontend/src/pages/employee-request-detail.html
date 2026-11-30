@@ -87,17 +87,26 @@
         </div>
 
         <div class="hidden mt-space-md pt-space-md border-t border-surface-variant" id="detailDocumentSection">
-          <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-space-xs">
             <div>
               <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Văn bản đính kèm</p>
               <p class="font-body-md text-body-md text-on-surface font-semibold" id="detailDocumentTitle">—</p>
             </div>
-            <span class="inline-flex items-center gap-1 rounded bg-primary-fixed px-2 py-0.5 font-label-sm text-label-sm text-on-primary-fixed">
-              <span class="material-symbols-outlined text-[14px]">description</span>
-              <span id="detailDocumentTemplate">—</span>
-            </span>
+            <div class="flex items-center gap-space-xs flex-wrap">
+              <span class="inline-flex items-center gap-1 rounded bg-primary-fixed px-2 py-0.5 font-label-sm text-label-sm text-on-primary-fixed">
+                <span class="material-symbols-outlined text-[14px]">description</span>
+                <span id="detailDocumentTemplate">—</span>
+              </span>
+              <button
+                class="h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-lg text-label-lg flex items-center gap-1.5"
+                id="btnViewDetailDocument"
+                type="button"
+              >
+                <span class="material-symbols-outlined text-[18px]">visibility</span>
+                <span>Xem</span>
+              </button>
+            </div>
           </div>
-          <div class="rounded border border-surface-variant bg-surface-container-low px-space-md py-space-sm text-body-sm text-body-sm" id="detailDocumentContent"></div>
         </div>
       </section>
 
@@ -110,7 +119,7 @@
             <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">
               Hồ sơ nhân viên liên quan
             </h2>
-            <p class="font-body-sm text-body-sm text-on-surface-variant">
+            <p class="font-body-sm text-body-sm text-on-surface-variant" id="detailHrProfileSubtitle">
               Dữ liệu hiện tại từ hồ sơ nhân sự, hợp đồng và quỹ phép.
             </p>
           </div>
@@ -197,11 +206,6 @@
         </div>
       </section>
 
-      <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md">
-        <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-md">Tiến trình xử lý</h2>
-        <div class="flex flex-col md:flex-row md:items-start gap-space-sm overflow-x-auto" id="detailProgress"></div>
-      </section>
-
       <section
         class="hidden rounded-lg border border-error/30 bg-error-container p-space-md"
         id="detailRejectionBox"
@@ -273,7 +277,7 @@
                   accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
                 />
                 <p class="font-label-sm text-label-sm text-orange-900">
-                  Chưa có API lưu file; nội dung bổ sung sẽ được gửi qua mục "Nội dung bổ sung".
+                  Tối đa 5 file, mỗi file 10MB (PDF, DOC, DOCX, JPG, PNG). File bổ sung sẽ hiển thị trong chi tiết đơn.
                 </p>
               </div>
 
@@ -395,6 +399,39 @@
               </button>
             </div>
           </form>
+        </div>
+      </div>
+
+      <div
+        class="fixed inset-0 z-[140] hidden items-center justify-center bg-black/50 p-space-sm"
+        id="detailAttachmentViewer"
+      >
+        <div class="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-surface-variant bg-surface-container-lowest shadow-xl">
+          <div class="flex items-center justify-between gap-space-sm border-b border-surface-variant px-space-md py-space-sm">
+            <div class="min-w-0">
+              <h2 class="truncate font-headline-sm text-headline-sm font-bold text-on-surface" id="detailAttachmentViewerTitle">Xem file đính kèm</h2>
+              <p class="font-label-sm text-label-sm text-on-surface-variant" id="detailAttachmentViewerMeta"></p>
+            </div>
+            <div class="flex shrink-0 items-center gap-space-xs">
+              <button
+                class="h-8 px-space-sm rounded border border-surface-variant text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1"
+                id="btnDownloadDetailAttachmentViewer"
+                type="button"
+              >
+                <span class="material-symbols-outlined text-[16px]">download</span>
+                <span>Tải xuống</span>
+              </button>
+              <button
+                class="w-8 h-8 rounded text-on-surface-variant hover:bg-surface-container-high flex items-center justify-center"
+                id="btnCloseDetailAttachmentViewer"
+                type="button"
+                aria-label="Đóng"
+              >
+                <span class="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+          </div>
+          <div class="min-h-0 flex-1 overflow-auto bg-surface-container-low" id="detailAttachmentViewerBody"></div>
         </div>
       </div>
     </div>

@@ -1,5 +1,5 @@
 import employeeRequestsHtml from "../pages/employee-requests.html?raw";
-import api from "../services/api.js";
+import api, { uploadEmployeeRequestFiles } from "../services/api.js";
 import { getCurrentUser, logout } from "../services/auth.service.js";
 import { setupShell } from "./home.js";
 
@@ -685,6 +685,9 @@ const submitCreateForm = async (event) => {
     payload.document_content_html = buildRequestDocumentHtml(fallbackRequest);
   }
 
+  const attachmentFiles = Array.from(
+    document.getElementById("employeeRequestFiles")?.files || [],
+  );
   const button = document.getElementById("btnSubmitEmployeeRequest");
   const originalHtml = button?.innerHTML || "";
   if (button) {
@@ -694,9 +697,17 @@ const submitCreateForm = async (event) => {
 
   try {
     const response = await api.post(endpoint, payload);
-    closeCreateForm();
     const data = response.data?.data || {};
-    showNotice(`Đã gửi ${data.request_type === "TEMPORARY_LEAVE" ? "đơn xin tạm nghỉ" : "đơn xin nghỉ việc"} #${data.id || ""}.`, false);
+    let uploadWarning = "";
+    if (data.id && attachmentFiles.length) {
+      try {
+        await uploadEmployeeRequestFiles(data.id, attachmentFiles);
+      } catch (uploadError) {
+        uploadWarning = ` Đã gửi đơn nhưng tải file chưa thành công: ${uploadError.response?.data?.message || "vui lòng thử lại sau."}`;
+      }
+    }
+    closeCreateForm();
+    showNotice(`Đã gửi ${data.request_type === "TEMPORARY_LEAVE" ? "đơn xin tạm nghỉ" : "đơn xin nghỉ việc"} #${data.id || ""}.${uploadWarning}`, Boolean(uploadWarning));
     try {
       sessionStorage.removeItem(REQUEST_FORM_DRAFT_KEY);
       sessionStorage.removeItem(REQUEST_DOCUMENT_DRAFT_KEY);
