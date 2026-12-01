@@ -1430,6 +1430,27 @@ function setupRequestFlow(context) {
 
   if (editor && !editor.isDestroyed) editor.destroy();
   createEditor(initialContent);
+
+  if (!context.read_only && !savedDraft?.content && !savedDraft?.html && !isLiquidationFlow) {
+    api
+      .get("/signatures/me")
+      .then((res) => {
+        const sig = String(res.data?.data?.signature_data || "");
+        if (!/^data:image\/(png|jpeg|webp);base64,/.test(sig)) return;
+        if (!editor || editor.isDestroyed) return;
+        const currentHtml = editor.getHTML();
+        if (currentHtml.includes("data:image/")) return;
+        const sigHtml = `<p style="text-align:right"><img src="${sig}" alt="Chữ ký người làm đơn"></p>`;
+        const updatedHtml = currentHtml.replace(
+          /(<p[^>]*>\s*<strong>Người làm đơn<\/strong>\s*<\/p>)/i,
+          `$1${sigHtml}`,
+        );
+        if (updatedHtml !== currentHtml) {
+          editor.commands.setContent(updatedHtml, { emitUpdate: false });
+        }
+      })
+      .catch(() => {});
+  }
   return true;
 }
 
@@ -1687,7 +1708,7 @@ function createEditor(initialContent = DEFAULT_CONTENT) {
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       TableKit.configure({ table: { resizable: true } }),
-      Image.configure({ allowBase64: false }),
+      Image.configure({ allowBase64: true, inline: true }),
       CharacterCount.configure({ limit: null }),
     ],
     content: initialContent,

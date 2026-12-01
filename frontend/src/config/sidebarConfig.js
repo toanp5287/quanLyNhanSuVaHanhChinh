@@ -57,6 +57,14 @@ export const ESS_FLAT_SIDEBAR_ITEMS = [
     match: ["#/don-tu"],
   },
   {
+    id: "ess-liquidation",
+    label: "Bàn giao & Thanh lý HĐ",
+    icon: "assignment_return",
+    href: "#/thanh-ly-hop-dong",
+    anyPermissions: ["ESS.SELF_PROFILE"],
+    match: ["#/thanh-ly-hop-dong", "#/chi-tiet-thanh-ly"],
+  },
+  {
     id: "ess-payslip",
     label: "Phiếu lương & Lịch sử",
     icon: "payments",
@@ -137,6 +145,15 @@ export const ADMIN_SIDEBAR_ITEMS = [
     anyPermissions: ["LEAVE.APPROVE", "LEAVE.QUOTA_MANAGE", "LEAVE.VIEW_REQUEST"],
     minScope: "DEPARTMENT",
     match: ["#/duyet-don", "#/hr-don-tu", "#/giam-doc-don-tu"],
+  },
+  {
+    id: "thanh-ly",
+    label: "Thanh lý & Kiểm tra bàn giao",
+    icon: "assignment_return",
+    href: "#/thanh-ly-hop-dong",
+    allowedRoles: ["MANAGER", "HR_ADMIN", "OFFICE_ADMIN", "DIRECTOR", "SUPER_ADMIN"],
+    minScope: "DEPARTMENT",
+    match: ["#/thanh-ly-hop-dong", "#/chi-tiet-thanh-ly"],
   },
   {
     id: "tien-luong",
@@ -344,8 +361,11 @@ export const renderDynamicSidebar = (user, currentHash = window.location.hash) =
   const personalItems = ESS_COMPACT_GROUP_ITEMS.filter((item) =>
     canAccess(item, effective),
   );
-  const adminItems = ADMIN_SIDEBAR_ITEMS.filter((item) =>
-    canAccess(item, effective),
+  const adminItems = ADMIN_SIDEBAR_ITEMS.filter(
+    (item) =>
+      canAccess(item, effective) &&
+      (!Array.isArray(item.allowedRoles) ||
+        item.allowedRoles.includes(effective.role_id)),
   );
 
   const divider =

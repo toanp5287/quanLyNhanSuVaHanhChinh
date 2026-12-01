@@ -313,7 +313,25 @@ const setupHeaderUser = (user) => {
       <p><span class="text-on-surface-variant">Vị trí:</span> <span class="font-medium">${escapeHtml(user.position_title || "-")}</span></p>
       <p><span class="text-on-surface-variant">Vai trò:</span> <span class="font-medium">${escapeHtml(roleLabel)}</span></p>
     </div>
+    <div class="mt-3 pt-3 border-t border-surface-variant">
+      <button
+        id="btnOpenSignatureFromMenu"
+        type="button"
+        class="w-full h-9 px-3 rounded-lg bg-primary-fixed/60 hover:bg-primary-fixed text-on-primary-fixed font-label-md text-label-md font-semibold flex items-center justify-center gap-1.5 transition-colors"
+      >
+        <span class="material-symbols-outlined text-[18px]">draw</span>
+        <span>Chữ ký cá nhân của tôi</span>
+      </button>
+    </div>
   `;
+
+  dropdown
+    .querySelector("#btnOpenSignatureFromMenu")
+    ?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      dropdown.classList.add("hidden");
+      openSignatureModal();
+    });
 
   if (button.dataset.bound === "1") return;
   button.dataset.bound = "1";
@@ -369,16 +387,29 @@ const applyCardPermissions = (rawUser) => {
       allowed = false;
     }
 
-    if (title === "Chữ ký của tôi" && user.role_id !== "DIRECTOR") {
-      allowed = false;
+    if (title === "Chữ ký của tôi") {
+      allowed = true;
     }
 
-    if (
-      title === "Đề xuất thanh lý hợp đồng" &&
-      (!isDeptOrAbove ||
-        !["MANAGER", "HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"].includes(user.role_id))
-    ) {
-      allowed = false;
+    if (title === "Đề xuất thanh lý hợp đồng") {
+      const canAccessLiquidation = [
+        "EMPLOYEE",
+        "MANAGER",
+        "HR_ADMIN",
+        "OFFICE_ADMIN",
+        "DIRECTOR",
+        "SUPER_ADMIN",
+      ].includes(user.role_id);
+      allowed = canAccessLiquidation;
+      const heading = card.querySelector("h4");
+      const desc = card.querySelector("p");
+      if (user.role_id === "EMPLOYEE") {
+        if (heading) heading.textContent = "Bàn giao & Thanh lý HĐ";
+        if (desc) desc.textContent = "Xác nhận bàn giao công việc & theo dõi thanh lý";
+      } else if (user.role_id === "OFFICE_ADMIN") {
+        if (heading) heading.textContent = "Kiểm tra bàn giao & Thanh lý";
+        if (desc) desc.textContent = "Hành chính kiểm tra bàn giao tài sản, công việc";
+      }
     }
 
     if (title === "Trung tâm Phê duyệt") {
@@ -1549,7 +1580,7 @@ const getSignaturePoint = (canvas, event) => {
   return { x: event.clientX - rect.left, y: event.clientY - rect.top };
 };
 
-const openSignatureModal = () => {
+export const openSignatureModal = () => {
   const modal = document.getElementById("modal-signature");
   if (!modal) return;
   modal.classList.remove("hidden");
@@ -1566,11 +1597,46 @@ const closeSignatureModal = () => {
   modal.classList.remove("flex");
 };
 
+const loadSignatureImageOntoCanvas = (file) => {
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp)$/i.test(file.type || "")) {
+    setSignatureNotice("Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.", true);
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.getElementById("signatureCanvas");
+      if (!canvas) return;
+      const ctx = prepareSignatureCanvas();
+      if (!ctx) return;
+      const rect = canvas.getBoundingClientRect();
+      const pad = 10;
+      const maxW = Math.max(1, rect.width - pad * 2);
+      const maxH = Math.max(1, rect.height - pad * 2);
+      const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+      const drawW = img.width * scale;
+      const drawH = img.height * scale;
+      const dx = (rect.width - drawW) / 2;
+      const dy = (rect.height - drawH) / 2;
+      ctx.drawImage(img, dx, dy, drawW, drawH);
+      signatureCanvasState.hasDrawn = true;
+      setSignatureNotice("Đã tải ảnh chữ ký lên khung vẽ. Nhấn “Lưu chữ ký” để xác nhận.");
+    };
+    img.onerror = () => {
+      setSignatureNotice("Không thể đọc file ảnh chữ ký.", true);
+    };
+    img.src = String(reader.result || "");
+  };
+  reader.readAsDataURL(file);
+};
+
 const saveCurrentSignature = async () => {
   const canvas = document.getElementById("signatureCanvas");
   if (!canvas) return;
   if (!signatureCanvasState.hasDrawn) {
-    setSignatureNotice("Vui lòng vẽ chữ ký trước khi lưu.", true);
+    setSignatureNotice("Vui lòng vẽ hoặc tải ảnh chữ ký trước khi lưu.", true);
     return;
   }
 
@@ -1579,11 +1645,17 @@ const saveCurrentSignature = async () => {
     const response = await api.put("/signatures/me", {
       signature_data: signatureData,
     });
-    showSignaturePreview(response.data?.data?.signature_data || signatureData);
+    const saved = response.data?.data?.signature_data || signatureData;
+    showSignaturePreview(saved);
     setSignatureNotice(
-      "Đã lưu chữ ký. Hệ thống sẽ tự dùng chữ ký này khi bạn duyệt đơn.",
+      "Đã lưu chữ ký cá nhân. Hệ thống sẽ dùng chữ ký này khi bạn gửi đơn, duyệt hoặc ký hồ sơ.",
     );
-    showToast(response.data?.message || "Đã lưu chữ ký");
+    showToast(response.data?.message || "Đã lưu chữ ký cá nhân");
+    window.dispatchEvent(
+      new CustomEvent("hrm:signature-updated", {
+        detail: { signature_data: saved },
+      }),
+    );
   } catch (error) {
     setSignatureNotice(
       error.response?.data?.message || "Không thể lưu chữ ký",
@@ -1651,6 +1723,18 @@ const bindSignatureModal = () => {
       ?.addEventListener("click", () => {
         prepareSignatureCanvas();
         setSignatureNotice("");
+      });
+    document
+      .getElementById("btnUploadSignatureImage")
+      ?.addEventListener("click", () => {
+        document.getElementById("signatureImageFileInput")?.click();
+      });
+    document
+      .getElementById("signatureImageFileInput")
+      ?.addEventListener("change", (event) => {
+        const file = event.target.files?.[0];
+        if (file) loadSignatureImageOntoCanvas(file);
+        event.target.value = "";
       });
     document
       .getElementById("btnSaveSignature")

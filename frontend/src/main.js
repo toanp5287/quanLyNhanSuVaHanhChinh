@@ -391,7 +391,14 @@ function showRequestApprovals(user, status = "ALL") {
 
 function showLiquidation(user) {
   const effective = getEffectiveUser(user);
-  const allowedRoles = ["MANAGER", "HR_ADMIN", "SUPER_ADMIN", "DIRECTOR"];
+  const allowedRoles = [
+    "EMPLOYEE",
+    "MANAGER",
+    "HR_ADMIN",
+    "OFFICE_ADMIN",
+    "SUPER_ADMIN",
+    "DIRECTOR",
+  ];
   if (!effective || !allowedRoles.includes(effective.role_id)) {
     denyAndRedirect(user, "Bạn không có quyền truy cập Đề xuất thanh lý hợp đồng.");
     return;
@@ -496,7 +503,10 @@ function renderRouteView(rawUser) {
     showContracts(user, getContractStatusFromHash(hash));
   } else if (hash === "#/duyet-don" || hash.startsWith("#/duyet-don/")) {
     showRequestApprovals(user, getApprovalStatusFromHash(hash));
-  } else if (hash === "#/thanh-ly-hop-dong") {
+  } else if (
+    hash === "#/thanh-ly-hop-dong" ||
+    hash.startsWith("#/thanh-ly-hop-dong?")
+  ) {
     showLiquidation(user);
   } else if (hash === "#/hr-don-tu" || hash.startsWith("#/hr-don-tu/")) {
     const approvalHash = hash.replace("#/hr-don-tu", "#/duyet-don");
@@ -687,6 +697,15 @@ document.addEventListener("click", (event) => {
   }
 });
 
+const isHardAuthFailure = (error) => {
+  const status = error?.response?.status;
+  if (status === 401) return true;
+  if (status === 403 && error?.response?.data?.code === "LOGIN_IP_NOT_ALLOWED") {
+    return true;
+  }
+  return false;
+};
+
 window.addEventListener("hashchange", async () => {
   if (window.location.hash === "#/face-id") {
     transitionTo(() => initFaceKiosk());
@@ -701,12 +720,36 @@ window.addEventListener("hashchange", async () => {
     return;
   }
 
+  if (!getToken()) {
+    clearSession();
+    showLogin();
+    return;
+  }
+
+  const cachedUser = getCurrentUser();
+  if (cachedUser) {
+    renderRoute(cachedUser);
+    getMe()
+      .then((freshUser) => {
+        if (freshUser) applyUiPermissions(freshUser);
+      })
+      .catch((error) => {
+        if (isHardAuthFailure(error)) {
+          clearSession();
+          showLogin();
+        }
+      });
+    return;
+  }
+
   try {
     const user = await getMe();
     renderRoute(user);
-  } catch {
-    clearSession();
-    showLogin();
+  } catch (error) {
+    if (isHardAuthFailure(error) || !getCurrentUser()) {
+      clearSession();
+      showLogin();
+    }
   }
 });
 
@@ -752,9 +795,11 @@ const syncUiFromServer = async () => {
 
   try {
     applyUiPermissions(await getMe());
-  } catch {
-    clearSession();
-    showLogin();
+  } catch (error) {
+    if (isHardAuthFailure(error)) {
+      clearSession();
+      showLogin();
+    }
   }
 };
 
@@ -838,7 +883,13 @@ async function bootstrap() {
     const user = await getMe();
     initNotifications(user);
     renderRoute(user);
-  } catch {
+  } catch (error) {
+    const cachedUser = getCurrentUser();
+    if (!isHardAuthFailure(error) && cachedUser) {
+      initNotifications(cachedUser);
+      renderRoute(cachedUser);
+      return;
+    }
     clearSession();
     showLogin();
   }

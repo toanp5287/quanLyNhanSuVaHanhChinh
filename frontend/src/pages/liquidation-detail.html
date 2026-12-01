@@ -44,6 +44,14 @@
     </div>
 
     <div class="flex flex-col gap-space-lg hidden" id="liquidationDetailContent">
+      <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-primary/30 p-space-md" id="liqDetailProgressSection">
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-sm">
+          <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Tiến trình thanh lý &amp; bàn giao công việc</h2>
+          <span class="font-label-sm text-label-sm text-on-surface-variant">Nhân viên xác nhận bàn giao → Chuyên viên Nhân sự &amp; Hành chính kiểm tra và ký hoàn tất</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-space-sm" id="liqDetailProgressSteps"></div>
+      </section>
+
       <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md">
         <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
           <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Thông tin đề xuất</h2>
@@ -168,7 +176,31 @@
         class="hidden bg-surface-container-lowest rounded-lg shadow-sm border border-primary/30 p-space-md"
         id="liqDetailActionsSection"
       >
-        <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-md">Thao tác xử lý</h2>
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
+          <div>
+            <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface" id="liqDetailActionsTitle">Thao tác xử lý</h2>
+            <p class="font-body-sm text-body-sm text-on-surface-variant" id="liqDetailActionsSubtitle">Sử dụng chữ ký cá nhân để xác nhận bước xử lý của bạn.</p>
+          </div>
+          <button
+            class="h-8 px-space-sm rounded border border-primary/40 text-primary hover:bg-primary-fixed font-label-sm text-label-sm flex items-center gap-1"
+            id="btnLiqOpenMySignature"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[16px]">draw</span>
+            <span>Chữ ký cá nhân của tôi</span>
+          </button>
+        </div>
+        <div class="hidden mb-space-md" id="liqEmployeeHandoverBox">
+          <label class="font-label-md text-label-md font-semibold text-on-surface block mb-1" for="liqEmployeeHandoverInput">
+            Nội dung / ghi chú xác nhận bàn giao công việc &amp; tài sản
+          </label>
+          <textarea
+            class="w-full px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none"
+            id="liqEmployeeHandoverInput"
+            rows="3"
+            placeholder="VD: Đã bàn giao toàn bộ hồ sơ công việc, tài liệu, laptop và thẻ ra vào cho bộ phận liên quan..."
+          ></textarea>
+        </div>
         <div class="flex flex-wrap items-center justify-end gap-space-xs" id="liqDetailActions"></div>
       </section>
 
@@ -193,11 +225,11 @@
 
 <div class="fixed inset-0 z-[140] hidden items-center justify-center bg-black/40 p-space-sm" id="modal-liquidation-detail-reject">
   <div class="w-full max-w-md bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant p-space-md">
-    <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-sm">Từ chối đề xuất</h2>
-    <textarea class="w-full px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none" id="liqDetailRejectInput" rows="4" placeholder="Nhập lý do từ chối"></textarea>
+    <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface mb-space-sm" id="liqDetailRejectModalTitle">Từ chối đề xuất</h2>
+    <textarea class="w-full px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none" id="liqDetailRejectInput" rows="4" placeholder="Nhập lý do..."></textarea>
     <div class="flex justify-end gap-space-xs mt-space-md">
       <button class="h-9 px-space-md rounded border border-surface-variant text-on-surface" id="btnCancelLiquidationDetailReject" type="button">Hủy</button>
-      <button class="h-9 px-space-md rounded bg-error text-white" id="btnConfirmLiquidationDetailReject" type="button">Xác nhận từ chối</button>
+      <button class="h-9 px-space-md rounded bg-error text-white" id="btnConfirmLiquidationDetailReject" type="button">Xác nhận</button>
     </div>
   </div>
 </div>
