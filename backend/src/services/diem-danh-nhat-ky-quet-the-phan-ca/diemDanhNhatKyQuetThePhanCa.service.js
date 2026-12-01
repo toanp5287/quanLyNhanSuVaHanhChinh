@@ -1,10 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { db } from "../../config/database.js";
 import { assertCanApprove, buildEmployeeScope } from "../../utils/helper.js";
+import { resolveOpenPayrollMonth } from "../../utils/monthLock.js";
 import { recalculateEmployeeMonth } from "../tong-hop-chot-cong/tongHopChotCong.service.js";
 import {
+  applyLatePenalty,
   buildPolicySnapshot,
-  calculateLatePenalty,
   computeWorkDay,
   ensureAttendancePolicySchema,
   getKioskConfig,
@@ -14,11 +15,14 @@ import {
 } from "../attendance-policy/attendancePolicy.service.js";
 import {
   notifyEmployee,
+  publishAttendanceChanged,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
 import {
   ensureLateExplanationSchema,
   handleLateCheckinHook,
+  isLateExplanationSubjectRole,
+  resolveEmployeeRoleId,
 } from "../late-explanation/lateExplanation.service.js";
 
 export const attendanceError = (message, status = 400) =>
@@ -166,6 +170,8 @@ export const ensureOvertimeSchema = async () => {
         ["requested_hours", "DECIMAL(4,2) NULL DEFAULT NULL AFTER end_time"],
         ["actual_ot_hours", "DECIMAL(4,2) NULL DEFAULT NULL AFTER requested_hours"],
         ["reject_reason", "VARCHAR(255) NULL DEFAULT NULL AFTER approved_at"],
+        ["requested_ot_type", "VARCHAR(32) NULL DEFAULT NULL AFTER ot_type"],
+        ["ot_rate_adjust_reason", "VARCHAR(255) NULL DEFAULT NULL AFTER requested_ot_type"],
       ];
       for (const [column, definition] of columns) {
         if (await hasColumn(db, "overtime_requests", column)) continue;
@@ -689,8 +695,6 @@ const listDateRange = (fromDate, toDate) => {
   return dates;
 };
 
-const monthFromDate = (dateValue) => String(formatDateOnly(dateValue) || "").slice(0, 7);
-
 const OT_TYPE_RATES = { WEEKDAY: 1.5, WEEKEND: 2, HOLIDAY: 3 };
 const DAY_NAME_CODES = {
   SUN: 0,
@@ -841,24 +845,8 @@ export const validateDate = (value) => {
   return date;
 };
 
-export const assertMonthOpen = async (connection, employeeId, date) => {
-  const month = date.slice(0, 7);
-  await connection.query(
-    `INSERT INTO monthly_timesheets
-      (employee_id, month_year, standard_days, actual_work_days, paid_leave_days,
-       unpaid_leave_days, total_payable_days, late_count, total_late_minutes,
-       ot_hours_150, ot_hours_200, ot_hours_300, status)
-     VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 'OPEN')
-     ON DUPLICATE KEY UPDATE employee_id = employee_id`,
-    [employeeId, month],
-  );
-  const [rows] = await connection.query(
-    "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? FOR UPDATE",
-    [employeeId, month],
-  );
-  if (rows[0]?.status === "LOCKED")
-    throw attendanceError("Bảng công tháng này đã khóa", 409);
-};
+export const assertMonthOpen = async (connection, employeeId, date) =>
+  resolveOpenPayrollMonth(connection, employeeId, date);
 
 const SHIFT_SELECT = `SELECT s.id AS shift_id, s.code AS shift_code, s.name,
   s.start_time, s.end_time, s.checkin_start, s.checkin_end,
@@ -884,8 +872,7 @@ const getDefaultShift = async (connection = db) => {
   return rows[0] || null;
 };
 
-const getTodayShift = async (employeeId, connection = db, dateValue = null) => {
-  const date = dateValue || (await serverDate(connection));
+const getAssignedOrDefaultShift = async (employeeId, connection, date) => {
   const [rows] = await connection.query(
     `${SHIFT_SELECT}
       INNER JOIN employee_shifts es ON es.shift_id = s.id
@@ -896,12 +883,59 @@ const getTodayShift = async (employeeId, connection = db, dateValue = null) => {
       LIMIT 1`,
     [employeeId, date, date],
   );
-  const assigned = shiftWithAllowedLimit(rows[0] || null);
-  if (rows[0]) {
-    return isShiftWorkingOnDate(assigned, date) ? assigned : null;
+  if (rows[0]) return shiftWithAllowedLimit(rows[0]);
+  return shiftWithAllowedLimit(await getDefaultShift(connection));
+};
+
+const getTodayShift = async (employeeId, connection = db, dateValue = null) => {
+  const date = dateValue || (await serverDate(connection));
+  const shift = await getAssignedOrDefaultShift(employeeId, connection, date);
+  return shift && isShiftWorkingOnDate(shift, date) ? shift : null;
+};
+
+const getDayOffReason = async (connection, employeeId, workDate) => {
+  const date = formatDateOnly(workDate);
+  if (!date) return null;
+  const [otRows] = await connection.query(
+    `SELECT id FROM overtime_requests
+      WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
+      LIMIT 1`,
+    [employeeId, date],
+  );
+  if (otRows.length) return null;
+
+  const [leaveRows] = await connection.query(
+    `SELECT id FROM leave_requests
+      WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
+      LIMIT 1`,
+    [employeeId, date],
+  );
+  if (leaveRows.length)
+    return "Hôm nay là ngày nghỉ phép đã được duyệt, không thể chấm công.";
+
+  const [holidayRows] = await connection.query(
+    "SELECT name FROM holidays WHERE holiday_date = ? LIMIT 1",
+    [date],
+  );
+  if (holidayRows.length) {
+    const name = String(holidayRows[0].name || "").trim();
+    return name
+      ? `Hôm nay là ngày nghỉ lễ (${name}), không thể chấm công.`
+      : "Hôm nay là ngày nghỉ lễ, không thể chấm công.";
   }
-  const defaultShift = await getDefaultShift(connection);
-  return isShiftWorkingOnDate(defaultShift, date) ? defaultShift : null;
+
+  const shift = await getAssignedOrDefaultShift(employeeId, connection, date);
+  const configuredDays = shift
+    ? normalizeWorkingDays(shift.working_days)
+    : null;
+  const isoDay = getIsoWeekday(date);
+  const isWorkingDay = configuredDays
+    ? configuredDays.includes(isoDay)
+    : isoDay >= 1 && isoDay <= 5;
+  if (!isWorkingDay)
+    return "Hôm nay là ngày nghỉ theo lịch ca làm việc, không thể chấm công.";
+
+  return null;
 };
 
 export const getShiftForDate = async (employeeId, dateValue, connection = db) => {
@@ -1013,6 +1047,33 @@ const isOvernightShift = (shift) => {
   return Number(shift?.is_overnight) === 1 && start !== null && end !== null && end <= start;
 };
 
+const overlappingMinutes = (start, end, windowStart, windowEnd) =>
+  Math.max(0, Math.min(end, windowEnd) - Math.max(start, windowStart));
+
+export const calculateNightHours = (startMinute, endMinute, breakRanges = []) => {
+  const start = Number(startMinute);
+  const end = Number(endMinute);
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0;
+  const windows = [
+    [0, 6 * 60],
+    [22 * 60, 24 * 60],
+    [24 * 60, 30 * 60],
+  ];
+  let minutes = windows.reduce(
+    (sum, [from, to]) => sum + overlappingMinutes(start, end, from, to),
+    0,
+  );
+  for (const range of Array.isArray(breakRanges) ? breakRanges : []) {
+    minutes -= overlappingMinutes(
+      start,
+      end,
+      Number(range?.start ?? range?.[0] ?? 0),
+      Number(range?.end ?? range?.[1] ?? 0),
+    );
+  }
+  return round2(Math.max(0, minutes) / 60);
+};
+
 const shiftTimeWindow = (shift, type) => {
   const shiftStart = toMinutes(shift.start_time) ?? 0;
   const rawShiftEnd = toMinutes(shift.end_time) ?? 1439;
@@ -1105,27 +1166,25 @@ const reconcileMissingCheckout = async (employeeId, workDate) => {
       await connection.commit();
       return attendance;
     }
-    const [timesheets] = await connection.query(
-      "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? LIMIT 1",
-      [employeeId, workDate.slice(0, 7)],
+    const targetMonth = await resolveOpenPayrollMonth(
+      connection,
+      employeeId,
+      workDate,
     );
-    if (timesheets[0]?.status === "LOCKED") {
-      await connection.commit();
-      return attendance;
-    }
     const withUpdatedAt = await hasColumn(connection, "attendances", "updated_at");
     await connection.query(
       `UPDATE attendances
-          SET status = 'MISSING_CHECKOUT'${withUpdatedAt ? ", updated_at = NOW()" : ""}
+          SET status = 'MISSING_CHECKOUT', payroll_month_year = ?${withUpdatedAt ? ", updated_at = NOW()" : ""}
         WHERE id = ? AND check_in IS NOT NULL AND check_out IS NULL`,
-      [attendance.id],
+      [targetMonth, attendance.id],
     );
-    await recalculateEmployeeMonth(
-      connection,
-      employeeId,
-      workDate.slice(0, 7),
-    );
+    await recalculateEmployeeMonth(connection, employeeId, targetMonth);
     await connection.commit();
+    await publishAttendanceChanged([employeeId], {
+      employee_id: Number(employeeId),
+      work_date: workDate,
+      month: targetMonth,
+    });
     const today = await serverDate(connection);
     const notificationRows = await notifyEmployee(db, employeeId, {
       type: "MISSING_CHECKOUT",
@@ -1304,6 +1363,7 @@ export const recalculateDailyAttendance = async (
   let totalWorkday = 0;
   let rawOtMinutes = 0;
   let approvedOtHours = 0;
+  let nightHours = 0;
   let otRate = toNumber(attendance.ot_rate, 1.5) || 1.5;
   const minimumOtMinutes = Math.max(0, toNumber(attendance.min_ot_minutes, 30));
   const otDetails = [];
@@ -1318,7 +1378,7 @@ export const recalculateDailyAttendance = async (
     if (
       checkIn !== null &&
       effectiveStart !== null &&
-      checkIn > effectiveStart + toNumber(attendance.grace_period, 0)
+      checkIn > effectiveStart + gracePeriod
     ) {
       lateMinutes = checkIn - effectiveStart;
       if (leave?.leave_type === "LATE_EARLY_EXEMPT")
@@ -1364,6 +1424,13 @@ export const recalculateDailyAttendance = async (
             : 0;
         netWorkMinutes = Math.max(0, workEnd - clampIn - overlap);
         actualWorkHours = round2(netWorkMinutes / 60);
+        nightHours = calculateNightHours(
+          clampIn,
+          workEnd,
+          overlap > 0
+            ? [{ start: Math.max(clampIn, breakStart), end: Math.min(workEnd, breakEnd) }]
+            : [],
+        );
         baseWorkday = round2(
           Math.min(
             workdayCap,
@@ -1448,7 +1515,20 @@ export const recalculateDailyAttendance = async (
   let penaltyNote = null;
   let exemptionReason = null;
   const penaltyRulesApplicable = Boolean(snapshot?.policy) || (!attendance.recalculated_at && Boolean(checkIn));
-  if (lateMinutes > 0 && leave) exemptionReason = "đơn nghỉ/xin phép đã duyệt";
+  const penaltyRules = {
+    ...rules,
+    grace_minutes: gracePeriod,
+    grace_late_minutes: gracePeriod,
+  };
+  if (lateMinutes > 0) {
+    const employeeRole = await resolveEmployeeRoleId(connection, employeeId);
+    if (employeeRole && !isLateExplanationSubjectRole(employeeRole)) {
+      exemptionReason = "miễn trừ cấp quản lý trở lên";
+    }
+  }
+  if (lateMinutes > 0 && !exemptionReason && leave) {
+    exemptionReason = "đơn nghỉ/xin phép đã duyệt";
+  }
   if (lateMinutes > 0 && !exemptionReason) {
     await ensureLateExplanationSchema();
     if (await hasTable(connection, "employee_requests")) {
@@ -1480,17 +1560,22 @@ export const recalculateDailyAttendance = async (
       if (graceRows.length) exemptionReason = "lượt ân hạn đã sử dụng";
     }
   }
-  if (exemptionReason) {
-    penaltyNote = `Miễn phạt: ${exemptionReason}`;
-  } else if (lateMinutes > 0 && penaltyRulesApplicable) {
-    const penalty = calculateLatePenalty({ lateMinutes, rules });
-    if (penalty.exempt || penalty.matched) penaltyNote = penalty.note;
-    if (!penalty.exempt && penalty.matched) {
-      penaltyAmount = round2(penalty.amount);
-      if (penalty.max_workday !== null)
-        finalWorkday = round2(Math.max(0, Math.min(finalWorkday, penalty.max_workday)));
-    }
+  const penalty = applyLatePenalty({
+    lateMinutes,
+    earlyLeaveMinutes,
+    baseWorkday,
+    rules: penaltyRules,
+    exemptionNote: exemptionReason ? `Miễn phạt (${exemptionReason})` : null,
+  });
+  if (penaltyRulesApplicable && lateMinutes > 0) {
+    penaltyAmount = penalty.penaltyAmount;
+    finalWorkday = penalty.finalWorkday;
+    penaltyNote = penalty.penaltyNote;
   }
+
+  const payrollMonth =
+    attendance.payroll_month_year ||
+    (await resolveOpenPayrollMonth(connection, employeeId, workDate));
 
   let snapshotJson = null;
   const shouldCaptureSnapshot = Boolean(checkIn);
@@ -1502,14 +1587,16 @@ export const recalculateDailyAttendance = async (
 
   await connection.query(
     `UPDATE attendances
-        SET check_out = ?, late_minutes = ?, early_leave_minutes = ?, actual_work_hours = ?,
+        SET payroll_month_year = COALESCE(payroll_month_year, ?),
+            check_out = ?, late_minutes = ?, early_leave_minutes = ?, actual_work_hours = ?,
             base_workday = ?, paid_leave_workday = ?, total_workday = ?,
             final_workday = ?, penalty_amount = ?, penalty_note = ?,
             net_work_minutes = ?, work_day = ?, policy_snapshot = COALESCE(policy_snapshot, ?),
             recalculated_at = NOW(),
-            raw_ot_minutes = ?, approved_ot_hours = ?, ot_rate = ?, status = ?
+            raw_ot_minutes = ?, approved_ot_hours = ?, night_hours = ?, ot_rate = ?, status = ?
       WHERE id = ?`,
     [
+      payrollMonth,
       storedCheckOut,
       lateMinutes,
       earlyLeaveMinutes,
@@ -1525,6 +1612,7 @@ export const recalculateDailyAttendance = async (
       snapshotJson,
       rawOtMinutes,
       approvedOtHours,
+      nightHours,
       otRate,
       status,
       attendance.id,
@@ -1548,6 +1636,7 @@ export const recalculateDailyAttendance = async (
     total_workday: totalWorkday,
     raw_ot_minutes: rawOtMinutes,
     approved_ot_hours: approvedOtHours,
+    night_hours: nightHours,
     ot_rate: otRate,
     status,
   };
@@ -1600,16 +1689,23 @@ const upsertDailyAttendance = async (
   values,
 ) => {
   const withUser = await hasColumn(connection, "attendances", "user_id");
+  const withPayrollMonth = await hasColumn(
+    connection,
+    "attendances",
+    "payroll_month_year",
+  );
   const checkOutUpdate = values.overwriteCheckOut
     ? "check_out = VALUES(check_out), check_out_ip = VALUES(check_out_ip),"
     : "check_out = COALESCE(check_out, VALUES(check_out)), check_out_ip = COALESCE(check_out_ip, VALUES(check_out_ip)),";
   await connection.query(
     `INSERT INTO attendances
       (employee_id, ${withUser ? "user_id, " : ""}shift_id, work_date,
+       ${withPayrollMonth ? "payroll_month_year, " : ""}
        check_in, check_out, check_in_ip, check_out_ip, note, status)
-     VALUES (?, ${withUser ? "?, " : ""}?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ${withUser ? "?, " : ""}?, ?, ${withPayrollMonth ? "?, " : ""}?, ?, ?, ?, ?, ?)
      ON DUPLICATE KEY UPDATE
        ${withUser ? "user_id = VALUES(user_id)," : ""}
+       ${withPayrollMonth ? "payroll_month_year = COALESCE(payroll_month_year, VALUES(payroll_month_year))," : ""}
        shift_id = VALUES(shift_id),
        check_in = COALESCE(check_in, VALUES(check_in)),
         ${checkOutUpdate}
@@ -1622,6 +1718,7 @@ const upsertDailyAttendance = async (
       ...(withUser ? [account.user_id] : []),
       shift.shift_id,
       workDate,
+      ...(withPayrollMonth ? [values.payrollMonth] : []),
       values.checkIn || null,
       values.checkOut || null,
       values.checkInIp || null,
@@ -1670,6 +1767,8 @@ const checkInInternal = async (employeeId, account, meta, connection) => {
       shift: await getShiftById(openOvernight.shift_id, connection),
     };
   }
+  const dayOffReason = await getDayOffReason(connection, employeeId, now.today);
+  if (dayOffReason) return { error: "DAY_OFF", message: dayOffReason };
   const shift = await getTodayShift(employeeId, connection, now.today);
   if (!shift) return { error: "NO_SHIFT" };
   const existing = await getAttendanceForDate(
@@ -1689,6 +1788,11 @@ const checkInInternal = async (employeeId, account, meta, connection) => {
   const doublePunch = await assertNoDoublePunch(employeeId, now, connection);
   if (doublePunch) return { ...doublePunch, shift };
 
+  const targetMonth = await resolveOpenPayrollMonth(
+    connection,
+    employeeId,
+    now.today,
+  );
   await insertRawScan(
     connection,
     employeeId,
@@ -1698,15 +1802,19 @@ const checkInInternal = async (employeeId, account, meta, connection) => {
     meta.face_score ?? null,
   );
   await upsertDailyAttendance(connection, employeeId, account, shift, now.today, {
+    payrollMonth: targetMonth,
     checkIn: now.now_time,
     checkInIp: meta.ip || null,
     note: meta.note || null,
     status: "IN_PROGRESS",
   });
   await recalculateDailyAttendance(connection, employeeId, now.today);
-  await recalculateEmployeeMonth(connection, employeeId, now.today.slice(0, 7));
+  await recalculateEmployeeMonth(connection, employeeId, targetMonth);
   const final = await getAttendanceForDate(employeeId, now.today, connection);
-  await handleLateCheckinHook(connection, final);
+  await handleLateCheckinHook(
+    connection,
+    final ? { ...final, role_id: account?.role_id || null } : final,
+  );
   const updated = await getAttendanceForDate(employeeId, now.today, connection);
   return { log: legacyLog(updated, "FACE_ID"), shift, account };
 };
@@ -1728,7 +1836,11 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
     : overnightAttendance
       ? formatDateOnly(overnightAttendance.work_date)
       : now.today;
-  if (!existing?.check_in) return { error: "NO_CHECK_IN_FOUND" };
+  if (!existing?.check_in) {
+    const dayOffReason = await getDayOffReason(connection, employeeId, now.today);
+    if (dayOffReason) return { error: "DAY_OFF", message: dayOffReason };
+    return { error: "NO_CHECK_IN_FOUND" };
+  }
   const config = await getKioskConfig(connection);
   if (
     existing.check_out &&
@@ -1751,6 +1863,9 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
   const doublePunch = await assertNoDoublePunch(employeeId, now, connection);
   if (doublePunch) return { ...doublePunch, shift };
 
+  const targetMonth =
+    existing.payroll_month_year ||
+    (await resolveOpenPayrollMonth(connection, employeeId, attendanceDate));
   await insertRawScan(
     connection,
     employeeId,
@@ -1760,6 +1875,7 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
     meta.face_score ?? null,
   );
   await upsertDailyAttendance(connection, employeeId, account, shift, attendanceDate, {
+    payrollMonth: targetMonth,
     checkIn: existing.check_in,
     checkOut: now.now_time,
     checkInIp: existing.check_in_ip,
@@ -1769,7 +1885,7 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
     overwriteCheckOut: config.checkout_repeat_policy === "OVERWRITE_LATEST",
   });
   await recalculateDailyAttendance(connection, employeeId, attendanceDate);
-  await recalculateEmployeeMonth(connection, employeeId, attendanceDate.slice(0, 7));
+  await recalculateEmployeeMonth(connection, employeeId, targetMonth);
   const final = await getAttendanceForDate(employeeId, attendanceDate, connection);
   return { log: legacyLog(final, "FACE_ID"), shift, account, work_date: attendanceDate };
 };
@@ -1783,6 +1899,7 @@ const recordSelfAttendance = async (
 ) => {
   if (!employeeId) return { error: "NO_EMPLOYEE" };
   await ensureWorkShiftSchema();
+  await ensureOvertimeSchema();
   await reconcileMissingCheckout(employeeId, await serverDate());
   const aiConfig = (await getKioskConfig()).ai_config;
   const verification = !verifiedIdentity?.samples ? prepareAttendanceVerification(meta) : null;
@@ -1865,6 +1982,14 @@ const recordSelfAttendance = async (
       return result;
     }
     await connection.commit();
+    const workDate = result.work_date || result.log?.work_date;
+    if (workDate) {
+      await publishAttendanceChanged([employeeId], {
+        employee_id: Number(employeeId),
+        work_date: workDate,
+        month: String(workDate).slice(0, 7),
+      });
+    }
     return result;
   } catch (error) {
     await connection.rollback();
@@ -1966,12 +2091,15 @@ export const kioskAttendance = async (
   const errors = {
     NO_CHECK_IN_FOUND: "Bạn chưa chấm công Vào hôm nay, không thể chấm Ra!",
     NO_SHIFT: "Chưa cấu hình ca làm việc cho nhân viên.",
+    DAY_OFF: result.message || "Hôm nay là ngày nghỉ, không thể chấm công.",
     CHECK_IN_WINDOW_CLOSED: "Ngoài khung giờ cho phép chấm công vào ca.",
     CHECK_OUT_WINDOW_CLOSED: "Ngoài khung giờ cho phép chấm công tan ca.",
     DOUBLE_PUNCH_TOO_FAST: `Quét quá nhanh sau lần chấm trước. Vui lòng đợi ${result.wait_seconds || 0} giây.`,
   };
   if (result.error) {
-    const status = result.error === "NO_CHECK_IN_FOUND" ? 400 : 409;
+    const status = ["NO_CHECK_IN_FOUND", "DAY_OFF"].includes(result.error)
+      ? 400
+      : 409;
     const error = attendanceError(
       errors[result.error] || "Không thể chấm công",
       status,
@@ -2011,11 +2139,13 @@ export const getTodayStatus = async (employeeId) => {
             COALESCE(mt.status, 'OPEN') AS month_status
        FROM employees e
        LEFT JOIN departments d ON d.id = e.department_id
-       LEFT JOIN users u ON u.employee_id = e.id
-       LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id AND mt.month_year = ?
-      WHERE e.id = ?
-      LIMIT 1`,
-    [today.slice(0, 7), employeeId],
+        LEFT JOIN users u ON u.employee_id = e.id
+        LEFT JOIN attendances a ON a.employee_id = e.id AND a.work_date = ?
+        LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id
+             AND mt.month_year = COALESCE(a.payroll_month_year, ?)
+       WHERE e.id = ?
+       LIMIT 1`,
+    [today, today.slice(0, 7), employeeId],
   );
   return {
     log: legacyLog(log),
@@ -2056,8 +2186,9 @@ export const listAttendanceByDate = async (date, user) => {
         LEFT JOIN attendances a ON a.employee_id = e.id AND a.work_date = ?
         ${withUser ? "LEFT JOIN users u ON u.id = a.user_id" : ""}
         LEFT JOIN work_shifts ws ON ws.id = a.shift_id
-       LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id AND mt.month_year = ?
-       ${scope.clause || "WHERE 1 = 1"} AND e.work_status = 'WORKING'
+        LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id
+             AND mt.month_year = COALESCE(a.payroll_month_year, ?)
+        ${scope.clause || "WHERE 1 = 1"} AND e.work_status = 'WORKING'
       ORDER BY e.employee_code`,
     [targetDate, targetDate, targetDate, targetDate.slice(0, 7), ...scope.params],
   );
@@ -2109,7 +2240,7 @@ export const getMyAttendanceHistory = async (user, monthValue) => {
   }
 
   const [attendances] = await db.query(
-    `SELECT DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date,
+    `SELECT DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date, a.payroll_month_year,
             TIME_FORMAT(a.check_in, '%H:%i') AS check_in,
             TIME_FORMAT(a.check_out, '%H:%i') AS check_out,
              a.check_in_ip, a.status, a.actual_work_hours, a.base_workday,
@@ -2122,17 +2253,18 @@ export const getMyAttendanceHistory = async (user, monthValue) => {
             TIME_FORMAT(ws.end_time, '%H:%i') AS end_time
        FROM attendances a
        LEFT JOIN work_shifts ws ON ws.id = a.shift_id
-      WHERE a.employee_id = ? AND DATE_FORMAT(a.work_date, '%Y-%m') = ?
+       WHERE a.employee_id = ? AND a.payroll_month_year = ?
       ORDER BY a.work_date`,
     [employeeId, month],
   );
 
   const [leaves] = await db.query(
-    `SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date,
-            leave_type, reason, paid_workday, exempt_minutes
-       FROM leave_requests
-      WHERE employee_id = ? AND status = 'APPROVED'
-        AND DATE_FORMAT(work_date, '%Y-%m') = ?
+    `SELECT DATE_FORMAT(lr.work_date, '%Y-%m-%d') AS work_date,
+            lr.leave_type, lr.reason, lr.paid_workday, lr.exempt_minutes
+       FROM leave_requests lr
+       LEFT JOIN attendances a ON a.employee_id = lr.employee_id AND a.work_date = lr.work_date
+      WHERE lr.employee_id = ? AND lr.status = 'APPROVED'
+        AND COALESCE(a.payroll_month_year, DATE_FORMAT(lr.work_date, '%Y-%m')) = ?
       ORDER BY work_date`,
     [employeeId, month],
   );
@@ -2223,9 +2355,12 @@ export const getAttendanceDetail = async (employeeId, dateValue, user) => {
             total_late_minutes, ot_hours_150, ot_hours_200, ot_hours_300,
             status, locked_at
        FROM monthly_timesheets
-      WHERE employee_id = ? AND month_year = ?
+       WHERE employee_id = ? AND month_year = ?
       LIMIT 1`,
-    [employee.id, targetDate.slice(0, 7)],
+    [
+      employee.id,
+      attendance?.payroll_month_year || targetDate.slice(0, 7),
+    ],
   );
   const shift = attendance?.shift_id
     ? await getShiftById(attendance.shift_id)
@@ -2292,7 +2427,11 @@ export const updateAttendanceManual = async (payload = {}, user) => {
       user,
       true,
     );
-    await assertMonthOpen(connection, employee.id, targetDate);
+    const targetMonth = await assertMonthOpen(
+      connection,
+      employee.id,
+      targetDate,
+    );
     const [existingRows] = await connection.query(
       "SELECT * FROM attendances WHERE employee_id = ? AND work_date = ? FOR UPDATE",
       [employee.id, targetDate],
@@ -2307,10 +2446,11 @@ export const updateAttendanceManual = async (payload = {}, user) => {
     await connection.query(
       `UPDATE attendances
           SET check_in = ?, check_out = ?, note = ?,
+              payroll_month_year = COALESCE(payroll_month_year, ?),
               ${withUpdatedAt ? "updated_at = NOW()," : ""}
               status = ?
         WHERE id = ?`,
-      [checkIn, checkOut, note, existing.status, existing.id],
+      [checkIn, checkOut, note, targetMonth, existing.status, existing.id],
     );
     await insertRawScan(
       connection,
@@ -2323,8 +2463,13 @@ export const updateAttendanceManual = async (payload = {}, user) => {
       },
     );
     await recalculateDailyAttendance(connection, employee.id, targetDate);
-    await recalculateEmployeeMonth(connection, employee.id, targetDate.slice(0, 7));
+    await recalculateEmployeeMonth(connection, employee.id, targetMonth);
     await connection.commit();
+    await publishAttendanceChanged([employee.id], {
+      employee_id: Number(employee.id),
+      work_date: targetDate,
+      month: targetMonth,
+    });
     return await getAttendanceDetail(employee.id, targetDate, user);
   } catch (error) {
     await connection.rollback();
@@ -2365,7 +2510,7 @@ const markEmployees = async (ids, date, type, user, skipExisting = false) => {
         throw attendanceError("Nhân viên ngoài phạm vi quản lý", 403);
 
       const account = await resolveActiveAccount(connection, id);
-      await assertMonthOpen(connection, id, targetDate);
+      const targetMonth = await assertMonthOpen(connection, id, targetDate);
       const [existing] = await connection.query(
         "SELECT id FROM attendances WHERE employee_id = ? AND work_date = ? FOR UPDATE",
         [id, targetDate],
@@ -2405,11 +2550,12 @@ const markEmployees = async (ids, date, type, user, skipExisting = false) => {
       });
       await connection.query(
         `INSERT INTO attendances
-          (employee_id, ${withUser ? "user_id, " : ""}shift_id, work_date,
+          (employee_id, ${withUser ? "user_id, " : ""}shift_id, work_date, payroll_month_year,
            check_in, check_out, base_workday, total_workday, status, note)
-         VALUES (?, ${withUser ? "?, " : ""}?, ?, ?, ?, ?, ?, ?, ?)
+         VALUES (?, ${withUser ? "?, " : ""}?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
            ${withUser ? "user_id = VALUES(user_id)," : ""}
+           payroll_month_year = COALESCE(payroll_month_year, VALUES(payroll_month_year)),
            shift_id = VALUES(shift_id),
            check_in = VALUES(check_in), check_out = VALUES(check_out),
            base_workday = VALUES(base_workday), total_workday = VALUES(total_workday),
@@ -2419,6 +2565,7 @@ const markEmployees = async (ids, date, type, user, skipExisting = false) => {
           ...(withUser ? [account.user_id] : []),
           shift.shift_id,
           targetDate,
+          targetMonth,
           type === "ABSENT" ? null : formatTime(start),
           type === "ABSENT" ? null : formatTime(checkOutMinutes),
           units,
@@ -2428,14 +2575,14 @@ const markEmployees = async (ids, date, type, user, skipExisting = false) => {
         ],
       );
       await recalculateDailyAttendance(connection, id, targetDate);
-      await recalculateEmployeeMonth(
-        connection,
-        id,
-        targetDate.slice(0, 7),
-      );
+      await recalculateEmployeeMonth(connection, id, targetMonth);
       count += 1;
     }
     await connection.commit();
+    await publishAttendanceChanged(ids, {
+      work_date: targetDate,
+      month: targetDate.slice(0, 7),
+    });
     return { count };
   } catch (error) {
     await connection.rollback();
@@ -2882,12 +3029,11 @@ const recalcImpactedAttendanceDates = async (connection, impacts = []) => {
     const dates = [...new Set((impact.dates || []).map(formatDateOnly).filter(Boolean))];
     if (!employeeId || !dates.length) continue;
     for (const workDate of dates) {
-      const month = monthFromDate(workDate);
-      const [monthRows] = await connection.query(
-        "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? FOR UPDATE",
-        [employeeId, month],
+      const month = await resolveOpenPayrollMonth(
+        connection,
+        employeeId,
+        workDate,
       );
-      if (monthRows[0]?.status === "LOCKED") { summary.skipped_locked_days += 1; continue; }
       await recalculateDailyAttendance(connection, employeeId, workDate);
       summary.recalculated_days += 1;
       seenEmployees.add(employeeId);
@@ -2896,11 +3042,6 @@ const recalcImpactedAttendanceDates = async (connection, impacts = []) => {
     }
   }
   for (const item of employeeMonths.values()) {
-    const [monthRows] = await connection.query(
-      "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? FOR UPDATE",
-      [item.employee_id, item.month_year],
-    );
-    if (monthRows[0]?.status === "LOCKED") continue;
     await recalculateEmployeeMonth(connection, item.employee_id, item.month_year);
     summary.affected_months.push(item);
   }
@@ -2953,6 +3094,10 @@ export const createShiftAssignment = async (user, payload = {}) => {
     const impactDates = await getShiftAssignmentImpactDates(connection, employeeId, effectiveFrom, effectiveTo);
     const recalc_summary = await recalcImpactedAttendanceDates(connection, [{ employee_id: employeeId, dates: impactDates }]);
     await connection.commit();
+    await publishAttendanceChanged([employeeId], {
+      employee_id: Number(employeeId),
+      month: effectiveFrom.slice(0, 7),
+    });
     return { id: result.insertId, recalc_summary };
   } catch (error) {
     await connection.rollback();
@@ -3103,7 +3248,7 @@ export const submitExplanation = async (user, payload = {}) => {
     ]);
     if (workDate > today)
       throw attendanceError("Không thể gửi giải trình cho ngày trong tương lai");
-    await assertMonthOpen(connection, employeeId, workDate);
+    const targetMonth = await assertMonthOpen(connection, employeeId, workDate);
     const account = await resolveActiveAccount(connection, employeeId);
     const shift = await getShiftForDate(employeeId, workDate, connection);
 
@@ -3144,13 +3289,14 @@ export const submitExplanation = async (user, payload = {}) => {
       });
       await connection.query(
         `INSERT INTO attendances
-          (employee_id, ${withUser ? "user_id, " : ""}shift_id, work_date, note, status)
-         VALUES (?, ${withUser ? "?, " : ""}?, ?, ?, 'IN_PROGRESS')`,
+          (employee_id, ${withUser ? "user_id, " : ""}shift_id, work_date, payroll_month_year, note, status)
+         VALUES (?, ${withUser ? "?, " : ""}?, ?, ?, ?, 'IN_PROGRESS')`,
         [
           employeeId,
           ...(withUser ? [account.user_id] : []),
           shift.shift_id,
           workDate,
+          targetMonth,
           buildExplanationNote(noteData),
         ],
       );
@@ -3161,8 +3307,10 @@ export const submitExplanation = async (user, payload = {}) => {
       if (existingExplanation?.status === "APPROVED")
         throw attendanceError("Giải trình ngày này đã được duyệt", 409);
       await connection.query(
-        "UPDATE attendances SET note = ? WHERE id = ?",
-        [buildExplanationNote(noteData), attendance.id],
+        `UPDATE attendances
+            SET note = ?, payroll_month_year = COALESCE(payroll_month_year, ?)
+          WHERE id = ?`,
+        [buildExplanationNote(noteData), targetMonth, attendance.id],
       );
     }
 
@@ -3189,7 +3337,7 @@ export const listExplanations = async (user, filters = {}) => {
   if (filters.month) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(filters.month)))
       throw attendanceError("Kỳ giải trình không hợp lệ (YYYY-MM)");
-    conditions.push("DATE_FORMAT(a.work_date, '%Y-%m') = ?");
+    conditions.push("a.payroll_month_year = ?");
     params.push(filters.month);
   }
 
@@ -3207,7 +3355,7 @@ export const listExplanations = async (user, filters = {}) => {
       LEFT JOIN departments d ON d.id = e.department_id
       LEFT JOIN work_shifts s ON s.id = a.shift_id
       ${withUser ? "LEFT JOIN users u ON u.id = a.user_id" : ""}
-      LEFT JOIN monthly_timesheets mt ON mt.employee_id = a.employee_id AND mt.month_year = DATE_FORMAT(a.work_date, '%Y-%m')
+      LEFT JOIN monthly_timesheets mt ON mt.employee_id = a.employee_id AND mt.month_year = a.payroll_month_year
       WHERE ${conditions.join(" AND ")}
       ORDER BY a.work_date DESC, a.id DESC`,
     params,
@@ -3265,7 +3413,9 @@ export const approveExplanation = async (user, explanationId, payload = {}) => {
       throw attendanceError("Giải trình đã được xử lý trước đó", 409);
     await assertCanApprove(connection, user, log.employee_id);
     const workDate = log.work_date_str;
-    await assertMonthOpen(connection, log.employee_id, workDate);
+    const targetMonth =
+      log.payroll_month_year ||
+      (await assertMonthOpen(connection, log.employee_id, workDate));
 
     const checkIn = payload.check_in
       ? normalizeTime(payload.check_in)
@@ -3290,8 +3440,11 @@ export const approveExplanation = async (user, explanationId, payload = {}) => {
       reject_reason: null,
     };
     await connection.query(
-      "UPDATE attendances SET check_in = ?, check_out = ?, note = ? WHERE id = ?",
-      [checkIn, checkOut, buildExplanationNote(approved), log.id],
+      `UPDATE attendances
+          SET check_in = ?, check_out = ?, note = ?,
+              payroll_month_year = COALESCE(payroll_month_year, ?)
+        WHERE id = ?`,
+      [checkIn, checkOut, buildExplanationNote(approved), targetMonth, log.id],
     );
     await recalculateDailyAttendance(connection, log.employee_id, workDate);
     if ([0, 0.5, 1].includes(Number(payload.work_unit))) {
@@ -3300,13 +3453,14 @@ export const approveExplanation = async (user, explanationId, payload = {}) => {
         [Number(payload.work_unit), Number(payload.work_unit), log.id],
       );
     }
-    await recalculateEmployeeMonth(
-      connection,
-      log.employee_id,
-      workDate.slice(0, 7),
-    );
+    await recalculateEmployeeMonth(connection, log.employee_id, targetMonth);
 
     await connection.commit();
+    await publishAttendanceChanged([log.employee_id], {
+      employee_id: Number(log.employee_id),
+      work_date: workDate,
+      month: targetMonth,
+    });
     return { id: log.id, explanation: approved };
   } catch (error) {
     await connection.rollback();
@@ -3333,7 +3487,9 @@ export const rejectExplanation = async (user, explanationId, payload = {}) => {
       throw attendanceError("Giải trình đã được xử lý trước đó", 409);
     await assertCanApprove(connection, user, log.employee_id);
     const workDate = log.work_date_str;
-    await assertMonthOpen(connection, log.employee_id, workDate);
+    const targetMonth =
+      log.payroll_month_year ||
+      (await assertMonthOpen(connection, log.employee_id, workDate));
 
     const rejected = {
       ...explanation,
@@ -3343,22 +3499,27 @@ export const rejectExplanation = async (user, explanationId, payload = {}) => {
       reject_reason: rejectReason,
     };
     await connection.query(
-      "UPDATE attendances SET check_in = ?, check_out = ?, note = ? WHERE id = ?",
+      `UPDATE attendances
+          SET check_in = ?, check_out = ?, note = ?,
+              payroll_month_year = COALESCE(payroll_month_year, ?)
+        WHERE id = ?`,
       [
         explanation.original?.check_in ?? log.check_in,
         explanation.original?.check_out ?? log.check_out,
         buildExplanationNote(rejected),
+        targetMonth,
         log.id,
       ],
     );
     await recalculateDailyAttendance(connection, log.employee_id, workDate);
-    await recalculateEmployeeMonth(
-      connection,
-      log.employee_id,
-      workDate.slice(0, 7),
-    );
+    await recalculateEmployeeMonth(connection, log.employee_id, targetMonth);
 
     await connection.commit();
+    await publishAttendanceChanged([log.employee_id], {
+      employee_id: Number(log.employee_id),
+      work_date: workDate,
+      month: targetMonth,
+    });
     return { id: log.id, explanation: rejected };
   } catch (error) {
     await connection.rollback();
@@ -3378,16 +3539,22 @@ export const cancelExplanation = async (user, explanationId) => {
     );
     if (Number(log.employee_id) !== Number(user?.employee_id))
       throw attendanceError("Chỉ được hủy giải trình của chính mình", 403);
-    await assertMonthOpen(connection, log.employee_id, log.work_date_str);
+    const targetMonth =
+      log.payroll_month_year ||
+      (await assertMonthOpen(connection, log.employee_id, log.work_date_str));
     if (explanation.status !== "PENDING")
       throw attendanceError("Chỉ có thể hủy giải trình đang chờ duyệt", 409);
     const cancelled = { ...explanation, status: "CANCELLED" };
     await connection.query(
-      "UPDATE attendances SET check_in = ?, check_out = ?, note = ? WHERE id = ?",
+      `UPDATE attendances
+          SET check_in = ?, check_out = ?, note = ?,
+              payroll_month_year = COALESCE(payroll_month_year, ?)
+        WHERE id = ?`,
       [
         explanation.original?.check_in ?? log.check_in,
         explanation.original?.check_out ?? log.check_out,
         buildExplanationNote(cancelled),
+        targetMonth,
         log.id,
       ],
     );
@@ -3396,13 +3563,14 @@ export const cancelExplanation = async (user, explanationId) => {
       log.employee_id,
       log.work_date_str,
     );
-    await recalculateEmployeeMonth(
-      connection,
-      log.employee_id,
-      log.work_date_str.slice(0, 7),
-    );
+    await recalculateEmployeeMonth(connection, log.employee_id, targetMonth);
 
     await connection.commit();
+    await publishAttendanceChanged([log.employee_id], {
+      employee_id: Number(log.employee_id),
+      work_date: log.work_date_str,
+      month: targetMonth,
+    });
     return { id: log.id, explanation: cancelled };
   } catch (error) {
     await connection.rollback();

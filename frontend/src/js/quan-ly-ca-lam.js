@@ -42,6 +42,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
   const qa = (sel) => Array.from(root.querySelectorAll(sel));
 
   const canManage = hasPermission("ATT.SHIFT_OT_MANAGE", user);
+  const canManagePenaltyRules = ["HR_ADMIN", "SUPER_ADMIN"].includes(user?.role_id);
   const state = {
     tab: "shifts",
     shifts: [],
@@ -49,6 +50,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     employees: [],
     departments: [],
     policies: [],
+    penaltyRules: null,
     kioskConfig: null,
     busy: false,
   };
@@ -75,7 +77,12 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     state.busy = busy;
     qa("button, input, select").forEach((el) => {
       if (el.dataset.keepEnabled === "1") return;
-      if (el.closest("#shiftForm") || el.closest("#assignForm") || el.closest("#policyForm") || el.closest("#kioskConfigForm") || ["btnNewShift", "btnNewAssign", "btnNewPolicy"].includes(el.id)) {
+      const inPenaltyPanel =
+        Boolean(el.closest(".penalty-rules-panel")) ||
+        el.id === "btnSavePenaltyRules";
+      if (inPenaltyPanel) {
+        el.disabled = busy || !canManagePenaltyRules;
+      } else if (el.closest("#shiftForm") || el.closest("#assignForm") || el.closest("#policyForm") || el.closest("#kioskConfigForm") || ["btnNewShift", "btnNewAssign", "btnNewPolicy"].includes(el.id)) {
         el.disabled = busy || !canManage;
       } else {
         el.disabled = busy;
@@ -369,7 +376,10 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       .map((policy) => {
         const rules = policy.rules || policy.rules_json || {};
         const mode = rules.work_day_mode === "CUSTOM_TIERS" ? "CUSTOM_TIERS" : "PRO_RATA";
-        const summary = `${mode === "PRO_RATA" ? `Bước ${rules.pro_rata?.round_step ?? 0.25} công` : `${(rules.tiers || []).length} bậc công`}${rules.late_penalty?.enabled ? ` • Phạt muộn: ${(rules.late_penalty.tiers || []).length} bậc` : " • Không phạt muộn"}`;
+        const penaltySummary = Array.isArray(rules.late_penalty_rules) && rules.late_penalty_rules.length
+          ? ` • Phạt muộn: ${rules.late_penalty_rules.length} bậc (ân hạn ${rules.grace_minutes ?? 5}p)`
+          : " • Không phạt muộn";
+        const summary = `${mode === "PRO_RATA" ? `Bước ${rules.pro_rata?.round_step ?? 0.25} công` : `${(rules.tiers || []).length} bậc công`}${penaltySummary}`;
         const actions = canManage
           ? `<button data-edit-policy="${policy.id}" class="text-primary hover:underline mr-3">Sửa</button><button data-del-policy="${policy.id}" class="text-error hover:underline">Xóa</button>`
           : `<span class="text-on-surface-variant">Chỉ xem</span>`;
@@ -378,18 +388,18 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       .join("");
   };
 
-  const DEFAULT_PENALTY_TIERS = [
-    { from_minute: 16, to_minute: 30, amount: 100000, max_workday: null, label: "Muộn 16–30 phút" },
-    { from_minute: 31, to_minute: 60, amount: 200000, max_workday: 0.75, label: "Muộn 31–60 phút" },
-    { from_minute: 61, to_minute: null, amount: 300000, max_workday: 0.5, label: "Muộn trên 60 phút" },
+  const DEFAULT_PENALTY_RULES = [
+    { id: "tier_1", label: "Đi muộn 6 - 30 phút", min_minutes: 6, max_minutes: 30, fine_amount: 100000, workday_cap: null },
+    { id: "tier_2", label: "Đi muộn 31 - 60 phút", min_minutes: 31, max_minutes: 60, fine_amount: 300000, workday_cap: null },
+    { id: "tier_3", label: "Đi muộn trên 60 phút (tính nửa công)", min_minutes: 61, max_minutes: null, fine_amount: 0, workday_cap: 0.5 },
   ];
 
   const penaltyTierRow = (tier = {}) => `
-    <tr data-penalty-tier>
-      <td class="px-2 py-2"><input data-field="from" type="number" min="0" step="1" value="${escapeHtml(tier.from_minute ?? 0)}" class="w-20 rounded border px-2 py-1" /></td>
-      <td class="px-2 py-2"><input data-field="to" type="number" min="0" step="1" placeholder="Trở lên" value="${escapeHtml(tier.to_minute ?? "")}" class="w-28 rounded border px-2 py-1" /></td>
-      <td class="px-2 py-2"><input data-field="amount" type="number" min="0" step="1000" value="${escapeHtml(tier.amount ?? 0)}" class="w-32 rounded border px-2 py-1" /></td>
-      <td class="px-2 py-2"><input data-field="max" type="number" min="0" max="1" step="0.05" placeholder="Không giới hạn" value="${escapeHtml(tier.max_workday ?? "")}" class="w-28 rounded border px-2 py-1" /></td>
+    <tr data-penalty-tier data-tier-id="${escapeHtml(tier.id || "")}">
+      <td class="px-2 py-2"><input data-field="min" type="number" min="1" step="1" value="${escapeHtml(tier.min_minutes ?? 6)}" class="w-20 rounded border px-2 py-1" /></td>
+      <td class="px-2 py-2"><input data-field="max" type="number" min="1" step="1" placeholder="Trở lên" value="${escapeHtml(tier.max_minutes ?? "")}" class="w-28 rounded border px-2 py-1" /></td>
+      <td class="px-2 py-2"><input data-field="fine" type="number" min="0" step="1000" value="${escapeHtml(tier.fine_amount ?? 0)}" class="w-32 rounded border px-2 py-1" /></td>
+      <td class="px-2 py-2"><input data-field="cap" type="number" min="0" max="1" step="0.05" placeholder="Không giới hạn" value="${escapeHtml(tier.workday_cap ?? "")}" class="w-28 rounded border px-2 py-1" /></td>
       <td class="px-2 py-2"><input data-field="label" maxlength="255" value="${escapeHtml(tier.label || "")}" class="w-40 rounded border px-2 py-1" /></td>
       <td class="px-2 py-2"><button type="button" data-remove-penalty class="text-error hover:underline">Xóa</button></td>
     </tr>`;
@@ -397,31 +407,37 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
   const renderPenaltyTiers = (tiers = []) => {
     const body = q("#penaltyTiersBody");
     if (!body) return;
-    body.innerHTML = (tiers.length ? tiers : DEFAULT_PENALTY_TIERS).map(penaltyTierRow).join("");
+    body.innerHTML = (tiers.length ? tiers : DEFAULT_PENALTY_RULES).map(penaltyTierRow).join("");
   };
 
   const readPenaltyTiers = () =>
-    qa("[data-penalty-tier]").map((row) => {
+    qa("[data-penalty-tier]").map((row, index) => {
       const field = (name) => row.querySelector(`[data-field="${name}"]`)?.value ?? "";
-      const to = String(field("to")).trim();
-      const max = String(field("max")).trim();
+      const min = Math.max(1, Math.floor(Number(field("min")) || 1));
+      const to = String(field("max")).trim();
+      const cap = String(field("cap")).trim();
       return {
-        from_minute: Math.max(0, Number(field("from")) || 0),
-        to_minute: to === "" ? null : Math.max(0, Number(to) || 0),
-        amount: Math.max(0, Number(field("amount")) || 0),
-        max_workday: max === "" ? null : Math.max(0, Math.min(1, Number(max) || 0)),
+        id: String(row.dataset.tierId || "").trim() || `tier_${index + 1}`,
         label: String(field("label")).trim(),
+        min_minutes: min,
+        max_minutes: to === "" ? null : Math.max(min, Math.floor(Number(to) || min)),
+        fine_amount: Math.max(0, Math.round(Number(field("fine")) || 0)),
+        workday_cap: cap === "" ? null : Math.max(0, Math.min(1, Number(cap) || 0)),
       };
     });
 
   const validatePenaltyTiers = (tiers) => {
     for (let index = 0; index < tiers.length; index += 1) {
       const tier = tiers[index];
-      if (tier.to_minute !== null && tier.to_minute <= tier.from_minute)
-        return `Bậc phạt thứ ${index + 1}: phút kết thúc phải lớn hơn phút bắt đầu.`;
+      if (tier.min_minutes < 1)
+        return `Bậc phạt thứ ${index + 1}: phút bắt đầu phải lớn hơn hoặc bằng 1.`;
+      if (tier.max_minutes !== null && tier.max_minutes < tier.min_minutes)
+        return `Bậc phạt thứ ${index + 1}: phút kết thúc phải lớn hơn hoặc bằng phút bắt đầu.`;
+      if (tier.workday_cap !== null && (tier.workday_cap < 0 || tier.workday_cap > 1))
+        return `Bậc phạt thứ ${index + 1}: công tối đa phải nằm trong đoạn 0 đến 1.`;
       if (index > 0) {
         const previous = tiers[index - 1];
-        if (previous.to_minute === null || tier.from_minute <= previous.to_minute)
+        if (previous.max_minutes === null || tier.min_minutes <= previous.max_minutes)
           return "Các bậc phạt đi muộn bị chồng lấn khoảng phút.";
       }
     }
@@ -442,10 +458,18 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
         return [];
       }
     })(),
-    grace_late_minutes: Number(q("#policyGrace").value || 0),
+    grace_minutes: Number(q("#policyGrace").value || 5),
+    grace_late_minutes: Number(q("#policyGrace").value || 5),
+    late_penalty_rules: readPenaltyTiers(),
     late_penalty: {
-      enabled: q("#policyPenaltyEnabled").checked,
-      tiers: readPenaltyTiers(),
+      enabled: true,
+      tiers: readPenaltyTiers().map((tier) => ({
+        from_minute: tier.min_minutes,
+        to_minute: tier.max_minutes,
+        amount: tier.fine_amount,
+        max_workday: tier.workday_cap,
+        label: tier.label,
+      })),
     },
   });
 
@@ -492,17 +516,32 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     q("#policyMode").value = rules.work_day_mode === "CUSTOM_TIERS" ? "CUSTOM_TIERS" : "PRO_RATA";
     q("#policyRoundStep").value = rules.pro_rata?.round_step ?? 0.25;
     q("#policyRoundMethod").value = rules.pro_rata?.round_method || "ROUND";
-    q("#policyGrace").value = rules.grace_late_minutes ?? 5;
+    q("#policyGrace").value = rules.grace_minutes ?? state.penaltyRules?.grace_minutes ?? 5;
     q("#policyTiers").value = JSON.stringify(
       rules.tiers || [{ min_hours: 7.5, work_day: 1, label: "Đủ công" }],
       null,
       2,
     );
-    q("#policyPenaltyEnabled").checked = Boolean(rules.late_penalty?.enabled);
-    renderPenaltyTiers(rules.late_penalty?.tiers || []);
+    q("#policyPenaltyEnabled").checked = true;
+    renderPenaltyTiers(
+      rules.late_penalty_rules || state.penaltyRules?.late_penalty_rules || DEFAULT_PENALTY_RULES,
+    );
     q("#penaltyTestResult").textContent = "Nhập số phút đi muộn để xem kết quả.";
     q("#policyIsDefault").checked = Boolean(Number(policy?.is_default));
     q("#policyFormTitle").textContent = policy ? `Sửa quy chế: ${policy.code}` : "Thêm quy chế";
+  };
+
+  const loadPenaltyRules = async () => {
+    if (!canManagePenaltyRules) return;
+    const res = await api.get("/attendance/penalty-rules");
+    state.penaltyRules = res.data?.data || null;
+  };
+
+  const fillPenaltyRules = (data = state.penaltyRules) => {
+    if (!data) return;
+    q("#policyGrace").value = data.grace_minutes ?? 5;
+    q("#policyPenaltyEnabled").checked = true;
+    renderPenaltyTiers(data.late_penalty_rules || []);
   };
 
   const fillKioskConfigForm = () => {
@@ -526,7 +565,13 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     try {
       setBusy(true);
       setNotice("");
-      await Promise.all([loadShifts(), loadLookups(), loadPolicies(), loadKioskConfig()]);
+      await Promise.all([
+        loadShifts(),
+        loadLookups(),
+        loadPolicies(),
+        loadKioskConfig(),
+        loadPenaltyRules(),
+      ]);
       await loadAssignments();
       renderShifts();
       renderSelectOptions();
@@ -534,6 +579,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       renderPolicyOptions();
       renderPolicies();
       fillKioskConfigForm();
+      fillPenaltyRules();
       if (showSuccess) setNotice("Đã tải dữ liệu quản lý ca làm.", "success");
     } catch (e) {
       setNotice(apiErrorMessage(e), "error");
@@ -704,7 +750,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
   q("#btnCancelPolicy")?.addEventListener("click", () => q("#policyFormWrap")?.classList.add("hidden"));
   q("#btnCancelPolicyEdit")?.addEventListener("click", () => q("#policyFormWrap")?.classList.add("hidden"));
   q("#btnAddPenaltyTier")?.addEventListener("click", () => {
-    q("#penaltyTiersBody")?.insertAdjacentHTML("beforeend", penaltyTierRow({ from_minute: "", to_minute: "", amount: 0, max_workday: null, label: "" }));
+    q("#penaltyTiersBody")?.insertAdjacentHTML("beforeend", penaltyTierRow({ min_minutes: 1, max_minutes: null, fine_amount: 0, workday_cap: null, label: "" }));
     previewPenalty();
   });
   q("#penaltyTiersBody")?.addEventListener("click", (e) => {
@@ -715,6 +761,35 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
   q("#penaltyTiersBody")?.addEventListener("input", previewPenalty);
   q("#policyPenaltyEnabled")?.addEventListener("change", previewPenalty);
   q("#penaltyTestMinutes")?.addEventListener("input", previewPenalty);
+  q("#btnSavePenaltyRules")?.addEventListener("click", async () => {
+    if (!canManagePenaltyRules || state.busy) return;
+    const tiers = readPenaltyTiers();
+    const validation = validatePenaltyTiers(tiers);
+    if (validation) {
+      setNotice(validation, "error");
+      return;
+    }
+    const payload = {
+      grace_minutes: Number(q("#policyGrace").value || 5),
+      late_penalty_rules: tiers,
+    };
+    try {
+      setBusy(true);
+      const res = await api.put("/attendance/penalty-rules", payload);
+      state.penaltyRules = res.data?.data || payload;
+      await loadPolicies();
+      renderPolicies();
+      renderPolicyOptions();
+      setNotice(
+        "Đã lưu quy chế phạt đi muộn. Cấu hình mới chỉ áp dụng cho lượt chấm công mới.",
+        "success",
+      );
+    } catch (err) {
+      setNotice(apiErrorMessage(err), "error");
+    } finally {
+      setBusy(false);
+    }
+  });
   q("#policyTableBody")?.addEventListener("click", async (e) => {
     if (!canManage) return;
     const edit = e.target.closest("[data-edit-policy]");
@@ -756,7 +831,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       return;
     }
     const rules = buildPolicyRules();
-    const penaltyError = validatePenaltyTiers(rules.late_penalty.tiers);
+    const penaltyError = validatePenaltyTiers(rules.late_penalty_rules);
     if (penaltyError) {
       setNotice(penaltyError, "error");
       return;
@@ -826,6 +901,11 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     q("#btnNewShift")?.classList.add("hidden");
     q("#btnNewAssign")?.classList.add("hidden");
     q("#btnNewPolicy")?.classList.add("hidden");
+  }
+  if (!canManagePenaltyRules) {
+    q("#btnSavePenaltyRules")?.classList.add("hidden");
+    q("#btnAddPenaltyTier")?.classList.add("hidden");
+    q("#penaltyTiersBody")?.querySelectorAll("button").forEach((el) => el.classList.add("hidden"));
   }
 
   setTab("shifts");

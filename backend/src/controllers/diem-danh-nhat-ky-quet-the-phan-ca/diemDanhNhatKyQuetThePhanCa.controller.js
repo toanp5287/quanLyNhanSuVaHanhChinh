@@ -26,8 +26,10 @@ import {
 import {
   deletePolicy,
   getKioskConfig,
+  getPenaltyRules,
   listPolicies,
   previewLatePenalty,
+  savePenaltyRules,
   savePolicy,
   updateKioskConfig,
 } from "../../services/attendance-policy/attendancePolicy.service.js";
@@ -81,6 +83,7 @@ export const attendanceCheckIn = async (req, res) => {
     if (result.error) {
       const messages = {
         NO_SHIFT: "Chưa cấu hình ca làm việc cho nhân viên",
+        DAY_OFF: result.message || "Hôm nay là ngày nghỉ, không thể chấm công",
         ALREADY_CHECKED_IN: "Đã chấm công vào ca hôm nay",
         CHECK_IN_WINDOW_CLOSED: "Ngoài khung giờ cho phép chấm công vào ca",
         DOUBLE_PUNCH_TOO_FAST: `Quét quá nhanh sau lần chấm trước. Vui lòng đợi ${result.wait_seconds || 0} giây.`,
@@ -135,6 +138,7 @@ export const attendanceCheckOut = async (req, res) => {
     if (result.error) {
       const messages = {
         NO_CHECK_IN_FOUND: "Bạn chưa chấm công Vào hôm nay, không thể chấm Ra!",
+        DAY_OFF: result.message || "Hôm nay là ngày nghỉ, không thể chấm công",
         ALREADY_CHECKED_OUT: "Đã chấm công tan ca hôm nay",
         CHECK_OUT_WINDOW_CLOSED: "Ngoài khung giờ cho phép chấm công tan ca",
         DOUBLE_PUNCH_TOO_FAST: `Quét quá nhanh sau lần chấm trước. Vui lòng đợi ${result.wait_seconds || 0} giây.`,
@@ -434,6 +438,30 @@ export const saveAttendancePolicyHandler = async (req, res) => {
     });
   } catch (error) {
     return respondError(res, error, "Không thể lưu quy chế tính công");
+  }
+};
+
+export const getPenaltyRulesHandler = async (req, res) => {
+  try {
+    return res.status(200).json({ success: true, data: await getPenaltyRules() });
+  } catch (error) {
+    return respondError(res, error, "Không thể tải quy chế phạt đi muộn");
+  }
+};
+
+export const savePenaltyRulesHandler = async (req, res) => {
+  try {
+    const data = await savePenaltyRules(
+      req.body || {},
+      req.user ? { user_id: req.user.user_id } : null,
+    );
+    return res.status(200).json({
+      success: true,
+      message: "Đã cập nhật quy chế phạt đi muộn",
+      data,
+    });
+  } catch (error) {
+    return respondError(res, error, "Không thể lưu quy chế phạt đi muộn");
   }
 };
 

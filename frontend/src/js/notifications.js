@@ -1,10 +1,28 @@
 import api from "../services/api.js";
-import { getToken } from "../services/auth.service.js";
+import {
+  clearSession,
+  getCurrentUser,
+  getMe,
+  getToken,
+} from "../services/auth.service.js";
+import { getUiAccess } from "../utils/uiAccess.js";
 import { bindFaceEnrollModal, openFaceEnrollModal } from "./home.js";
 import {
-  RENEWAL_INTENT_NOTIFICATION_TYPE,
+  openMySalaryDetailDrawer,
+  openSalaryDetailDrawer,
+} from "./salary-detail-drawer.js";
+import {
   openRenewalIntentRequest,
+  RENEWAL_INTENT_NOTIFICATION_TYPE,
 } from "./contract-renewal-employee-notification.js";
+
+const STREAM_EVENT_TYPES = [
+  "notification:new",
+  "notification:resolved",
+  "attendance:updated",
+  "RBAC_UPDATED",
+];
+const subscribers = new Set();
 
 const state = {
   active: false,
@@ -25,7 +43,21 @@ const escapeHtml = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
 
-const priorityLabel = { CRITICAL: "Khẩn cấp", HIGH: "Cao", MEDIUM: "Trung bình", LOW: "Thấp" };
+const parsePayload = (value) => {
+  if (typeof value !== "string") return value || {};
+  try {
+    return JSON.parse(value || "{}");
+  } catch {
+    return {};
+  }
+};
+
+const priorityLabel = {
+  CRITICAL: "Khẩn cấp",
+  HIGH: "Cao",
+  MEDIUM: "Trung bình",
+  LOW: "Thấp",
+};
 const scopeLabel = {
   COMPANY: "Toàn công ty",
   DEPARTMENT: "Phòng ban",
@@ -33,10 +65,14 @@ const scopeLabel = {
   ROLE: "Theo vai trò",
 };
 const scopeOf = (item) => {
-  const raw = String(item.audience_scope || item.payload?.scope || "").toUpperCase();
+  const raw = String(
+    item.audience_scope || item.payload?.scope || "",
+  ).toUpperCase();
   if (scopeLabel[raw]) return raw;
   const legacy = String(item.payload?.target_type || "").toUpperCase();
-  return legacy === "COMPANY" || legacy === "DEPARTMENT" ? legacy : "INDIVIDUAL";
+  return legacy === "COMPANY" || legacy === "DEPARTMENT"
+    ? legacy
+    : "INDIVIDUAL";
 };
 const priorityColor = {
   CRITICAL: "bg-error text-on-error",
@@ -69,12 +105,14 @@ const ensureContainers = () => {
 
   const toasts = document.createElement("div");
   toasts.id = "hrmNotificationToasts";
-  toasts.className = "fixed top-20 right-6 z-[160] flex flex-col gap-2 w-[360px] max-w-[calc(100vw-2rem)] pointer-events-none";
+  toasts.className =
+    "fixed top-20 right-6 z-[160] flex flex-col gap-2 w-[360px] max-w-[calc(100vw-2rem)] pointer-events-none";
   document.body.appendChild(toasts);
 
   const dropdown = document.createElement("div");
   dropdown.id = "hrmNotificationDropdown";
-  dropdown.className = "hidden fixed z-[120] w-[380px] max-w-[calc(100vw-2rem)] bg-surface-container-lowest rounded-lg shadow-xl border border-outline-variant overflow-hidden";
+  dropdown.className =
+    "hidden fixed z-[120] w-[380px] max-w-[calc(100vw-2rem)] bg-surface-container-lowest rounded-lg shadow-xl border border-outline-variant overflow-hidden";
   document.body.appendChild(dropdown);
 
   document.addEventListener("click", (event) => {
@@ -142,6 +180,35 @@ const handleAction = (item) => {
     void openFaceEnrollModal();
     return;
   }
+  if (
+    ["TIMESHEET_REVIEW", "TIMESHEET_LOCKED", "TIMESHEET_DISPUTED"].includes(
+      item.type,
+    )
+  ) {
+    const timesheetId =
+      item.payload?.timesheet_id || item.metadata?.timesheet_id;
+    const month = item.payload?.month_year || item.metadata?.month_year;
+    const access = getUiAccess(getCurrentUser());
+    const open =
+      access.canRunPayroll && timesheetId
+        ? () => openSalaryDetailDrawer(timesheetId)
+        : () => openMySalaryDetailDrawer(month);
+    void open().catch(() => {
+      navigate(item.action_url || "#/chot-cong");
+    });
+    return;
+  }
+  if (["PAYROLL_PUBLISHED", "PAYROLL_PAID"].includes(item.type)) {
+    const month = item.payload?.month_year || item.metadata?.month_year;
+    const payrollId = item.payload?.payroll_id || item.metadata?.payroll_id;
+    const params = new URLSearchParams();
+    if (month) params.set("month", month);
+    if (payrollId) params.set("id", String(payrollId));
+    const query = params.toString();
+    const base = item.action_url || "#/phieu-luong";
+    navigate(query ? `${base.split("?")[0]}?${query}` : base);
+    return;
+  }
   navigate(item.action_url);
 };
 
@@ -156,7 +223,9 @@ const resolveBlocking = async (item) => {
   }
   sessionStorage.removeItem(deferredKey(item.id));
   state.blocking = state.blocking.filter((entry) => entry.id !== item.id);
-  state.notifications = state.notifications.filter((entry) => entry.id !== item.id);
+  state.notifications = state.notifications.filter(
+    (entry) => entry.id !== item.id,
+  );
   renderAll();
 };
 
@@ -193,8 +262,12 @@ const renderBanner = () => {
       ${isFaceAlert(item) ? "" : `<button type="button" data-banner-resolve class="h-7 px-3 rounded bg-white/20 hover:bg-white/30 text-xs font-semibold">Đã xử lý</button>`}
     </div>
   `;
-  banner.querySelector("[data-banner-action]")?.addEventListener("click", () => handleAction(item));
-  banner.querySelector("[data-banner-resolve]")?.addEventListener("click", () => resolveBlocking(item));
+  banner
+    .querySelector("[data-banner-action]")
+    ?.addEventListener("click", () => handleAction(item));
+  banner
+    .querySelector("[data-banner-resolve]")
+    ?.addEventListener("click", () => resolveBlocking(item));
   addBannerOffset();
   document.body.classList.add("hrm-banner-open");
 };
@@ -215,7 +288,8 @@ const renderModal = () => {
     return;
   }
 
-  container.className = "fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm";
+  container.className =
+    "fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm";
   container.innerHTML = `
     <div class="bg-surface-container-lowest rounded-lg shadow-2xl w-[440px] max-w-[calc(100vw-2rem)] p-6 flex flex-col gap-4">
       <div class="flex items-center gap-3">
@@ -235,9 +309,15 @@ const renderModal = () => {
       </div>
     </div>
   `;
-  container.querySelector("[data-modal-later]")?.addEventListener("click", () => deferBlocking(item));
-  container.querySelector("[data-modal-action]")?.addEventListener("click", () => handleAction(item));
-  container.querySelector("[data-modal-resolve]")?.addEventListener("click", () => resolveBlocking(item));
+  container
+    .querySelector("[data-modal-later]")
+    ?.addEventListener("click", () => deferBlocking(item));
+  container
+    .querySelector("[data-modal-action]")
+    ?.addEventListener("click", () => handleAction(item));
+  container
+    .querySelector("[data-modal-resolve]")
+    ?.addEventListener("click", () => resolveBlocking(item));
 };
 
 const renderDropdown = () => {
@@ -250,7 +330,7 @@ const renderDropdown = () => {
         <p class="font-bold text-on-surface">Thông báo</p>
         <p class="text-xs text-on-surface-variant">${state.unread} chưa đọc</p>
       </div>
-      <button type="button" data-mark-all class="text-xs font-semibold text-primary hover:underline">Đánh dấu đã đọc</button>
+      ${state.unread > 0 ? '<button type="button" data-mark-all class="text-xs font-semibold text-primary hover:underline">Đánh dấu đã đọc</button>' : ""}
     </div>
     <div class="max-h-[420px] overflow-y-auto">
       ${
@@ -258,8 +338,9 @@ const renderDropdown = () => {
           ? items
               .map(
                 (item) => `
-        <div class="px-4 py-3 border-b border-outline-variant/60 hover:bg-surface-container-low cursor-pointer" data-notif-id="${escapeHtml(item.id)}">
+        <div class="px-4 py-3 border-b border-outline-variant/60 hover:bg-surface-container-low cursor-pointer ${item.is_read ? "opacity-75" : "bg-primary/5"}" data-notif-id="${escapeHtml(item.id)}">
           <div class="flex items-center gap-2">
+            ${item.is_read ? "" : '<span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>'}
             <span class="px-2 py-0.5 rounded text-[10px] font-bold ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
             <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container text-on-primary-container">${escapeHtml(scopeLabel[scopeOf(item)])}</span>
             <p class="font-semibold text-sm text-on-surface truncate">${escapeHtml(item.title)}</p>
@@ -268,11 +349,13 @@ const renderDropdown = () => {
         </div>`,
               )
               .join("")
-          : `<p class="px-4 py-8 text-center text-sm text-on-surface-variant">Không có thông báo nào</p>`
+          : '<div class="px-4 py-8 text-center text-sm text-on-surface-variant">Chưa có thông báo nào.</div>'
       }
     </div>
   `;
-  dropdown.querySelector("[data-mark-all]")?.addEventListener("click", markAllRead);
+  dropdown
+    .querySelector("[data-mark-all]")
+    ?.addEventListener("click", markAllRead);
   dropdown.querySelectorAll("[data-notif-id]").forEach((element) => {
     element.addEventListener("click", () => {
       const item = itemFromDom(element);
@@ -307,10 +390,32 @@ const showToast = (item) => {
       </button>
     </div>
   `;
-  toast.querySelector("[data-toast-action]")?.addEventListener("click", () => handleAction(item));
-  toast.querySelector("[data-toast-close]")?.addEventListener("click", () => toast.remove());
+  toast.querySelector("[data-toast-action]")?.addEventListener("click", () => {
+    void markRead(item.id);
+    handleAction(item);
+  });
+  toast
+    .querySelector("[data-toast-close]")
+    ?.addEventListener("click", () => toast.remove());
   container.appendChild(toast);
   window.setTimeout(() => toast.remove(), sticky ? 10000 : 5000);
+};
+
+const isPayrollNotification = (item) =>
+  ["PAYROLL_PUBLISHED", "PAYROLL_PAID"].includes(item?.type);
+
+const syncPayrollNotificationState = () => {
+  const unreadPayroll = state.notifications.filter(
+    (item) => isPayrollNotification(item) && !item.is_read,
+  );
+  const detail = {
+    unreadCount: unreadPayroll.length,
+    latest: unreadPayroll[0] || null,
+  };
+  window.__HRM_PAYROLL_NOTIF_STATE__ = detail;
+  window.dispatchEvent(
+    new CustomEvent("hrm:payroll-notifications-updated", { detail }),
+  );
 };
 
 const renderAll = () => {
@@ -318,13 +423,18 @@ const renderAll = () => {
   renderDropdown();
   renderBanner();
   renderModal();
+  syncPayrollNotificationState();
 };
 
 const markRead = async (id) => {
-  const local = state.notifications.find((item) => String(item.id) === String(id));
+  const local = state.notifications.find(
+    (item) => String(item.id) === String(id),
+  );
+  const wasUnread = Boolean(local && !local.is_read);
   if (local) local.is_read = true;
-  if (state.unread > 0) state.unread -= 1;
+  if (wasUnread && state.unread > 0) state.unread -= 1;
   updateBadge();
+  syncPayrollNotificationState();
   try {
     await api.patch(`/api/v1/notifications/${id}/read`);
   } catch {
@@ -349,16 +459,29 @@ const handleIncoming = (payload) => {
   if (!payload) return;
   const item = {
     ...payload,
-    payload: payload.payload || {},
+    payload: parsePayload(payload.payload),
     priority_rank: Number(payload.priority_rank || 2),
   };
-  state.notifications = [item, ...state.notifications.filter((entry) => String(entry.id) !== String(item.id))];
+  state.notifications = [
+    item,
+    ...state.notifications.filter(
+      (entry) => String(entry.id) !== String(item.id),
+    ),
+  ];
   state.unread += 1;
-  if (item.priority === "CRITICAL" && !state.blocking.some((entry) => String(entry.id) === String(item.id))) {
+  if (
+    item.priority === "CRITICAL" &&
+    !state.blocking.some((entry) => String(entry.id) === String(item.id))
+  ) {
     state.blocking.unshift(item);
   }
   renderAll();
   showToast(item);
+  if (isPayrollNotification(item)) {
+    window.dispatchEvent(
+      new CustomEvent("hrm:payroll-notification", { detail: item }),
+    );
+  }
 };
 
 const handleResolved = (payload) => {
@@ -366,9 +489,7 @@ const handleResolved = (payload) => {
   const type = payload?.type;
   state.actionDismissedId = null;
   state.blocking = state.blocking.filter(
-    (entry) =>
-      String(entry.id) !== id &&
-      !(type && entry.type === type),
+    (entry) => String(entry.id) !== id && !(type && entry.type === type),
   );
   state.notifications = state.notifications.filter(
     (entry) => String(entry.id) !== id && !(type && entry.type === type),
@@ -376,34 +497,121 @@ const handleResolved = (payload) => {
   renderAll();
 };
 
-const connectStream = () => {
+export const subscribeNotificationEvents = (handler) => {
+  if (typeof handler !== "function") return () => {};
+  subscribers.add(handler);
+  return () => subscribers.delete(handler);
+};
+
+export const stopNotificationStream = () => {
+  state.active = false;
+  window.clearTimeout(state.reconnectTimer);
+  state.reconnectTimer = null;
+  try {
+    state.source?.close();
+  } catch {}
+  state.source = null;
+};
+
+const buildStreamUrl = () => {
   const token = getToken();
-  if (!state.active || !token || state.source) return;
-  const base = String(api.defaults.baseURL || "").replace(/\/$/, "");
-  const stream = new EventSource(
-    `${base}/api/v1/notifications/stream?token=${encodeURIComponent(token)}`,
-  );
+  if (!token) return null;
+  const base = String(api.defaults.baseURL || "").replace(/\/+$/, "");
+  const isAbsolute = /^https?:\/\//i.test(base);
+  const normalizedBase = isAbsolute ? base.replace(/\/api$/, "") : base;
+  const suffix =
+    isAbsolute && normalizedBase !== base
+      ? "/v1/notifications/stream"
+      : "/api/v1/notifications/stream";
+  return `${normalizedBase}${suffix}?token=${encodeURIComponent(token)}`;
+};
+
+const checkSession = async () => {
+  if (!getToken()) return "expired";
+  try {
+    await getMe();
+    return "ok";
+  } catch (error) {
+    if (error?.response?.data?.code === "LOGIN_IP_NOT_ALLOWED") return "blocked";
+    const status = error?.response?.status;
+    if (status === 401 || status === 403 || !getToken()) return "expired";
+    return "offline";
+  }
+};
+
+const handleSessionExpired = () => {
+  stopNotificationStream();
+  clearSession();
+  window.dispatchEvent(new CustomEvent("hrm:session-expired"));
+};
+
+const handleRbacUpdated = async (payload) => {
+  try {
+    const freshUser = await getMe();
+    if (freshUser) {
+      window.dispatchEvent(new CustomEvent("hrm:user-updated", { detail: freshUser }));
+      window.dispatchEvent(
+        new CustomEvent("hrm:rbac-realtime-updated", {
+          detail: { user: freshUser, payload },
+        }),
+      );
+      showToast({
+        id: `rbac-${Date.now()}`,
+        priority: "MEDIUM",
+        title: "Cập nhật phân quyền",
+        message: "Quyền truy cập của bạn vừa được cập nhật theo thời gian thực.",
+      });
+    }
+  } catch {
+    return;
+  }
+};
+
+const dispatchStreamEvent = (type, event) => {
+  let data = null;
+  try {
+    data = JSON.parse(event.data);
+  } catch {
+    data = null;
+  }
+  if (type === "notification:new" && data) handleIncoming(data);
+  if (type === "notification:resolved" && data) handleResolved(data);
+  if (type === "RBAC_UPDATED") void handleRbacUpdated(data);
+  for (const subscriber of subscribers) {
+    try {
+      subscriber({ type, data });
+    } catch {}
+  }
+};
+
+const connectStream = () => {
+  if (!state.active || typeof EventSource === "undefined") return;
+  const url = buildStreamUrl();
+  if (!url) return;
+  state.source?.close();
+  state.source = null;
+  const stream = new EventSource(url);
   state.source = stream;
 
-  stream.addEventListener("notification:new", (event) => {
+  for (const type of STREAM_EVENT_TYPES) {
+    stream.addEventListener(type, (event) => dispatchStreamEvent(type, event));
+  }
+  stream.onerror = async () => {
+    const failedStream = stream;
     try {
-      handleIncoming(JSON.parse(event.data));
-    } catch {
-      return;
-    }
-  });
-  stream.addEventListener("notification:resolved", (event) => {
-    try {
-      handleResolved(JSON.parse(event.data));
-    } catch {
-      return;
-    }
-  });
-  stream.onerror = () => {
-    stream.close();
-    if (state.source === stream) state.source = null;
+      failedStream.close();
+    } catch {}
+    if (state.source === failedStream) state.source = null;
     if (!state.active) return;
     window.clearTimeout(state.reconnectTimer);
+    state.reconnectTimer = null;
+    const session = await checkSession();
+    if (session === "expired") {
+      handleSessionExpired();
+      return;
+    }
+    if (session === "blocked") return;
+    if (!state.active) return;
     state.reconnectTimer = window.setTimeout(connectStream, 5000);
   };
 };
@@ -412,12 +620,16 @@ const bootstrap = async () => {
   try {
     const response = await api.get("/api/v1/notifications/bootstrap");
     const data = response.data?.data || {};
-    state.blocking = data.blocking_alerts || [];
-    state.notifications = data.notifications || [];
+    const normalizePayload = (item) => ({
+      ...item,
+      payload: parsePayload(item?.payload),
+    });
+    state.blocking = (data.blocking_alerts || []).map(normalizePayload);
+    state.notifications = (data.notifications || []).map(normalizePayload);
     state.unread = Number(data.unread_count || 0);
     renderAll();
     if (data.startup_popup && data.startup_popup.priority !== "CRITICAL") {
-      showToast(data.startup_popup);
+      showToast(normalizePayload(data.startup_popup));
     }
   } catch {
     return;
@@ -425,6 +637,7 @@ const bootstrap = async () => {
 };
 
 export const mountBell = () => {
+  ensureContainers();
   const button = document.getElementById("notificationBellBtn");
   if (!button || button.dataset.bound === "1") {
     updateBadge();
@@ -433,6 +646,7 @@ export const mountBell = () => {
   button.dataset.bound = "1";
   button.addEventListener("click", (event) => {
     event.stopPropagation();
+    ensureContainers();
     const dropdown = document.getElementById("hrmNotificationDropdown");
     if (!dropdown) return;
     const rect = button.getBoundingClientRect();
@@ -452,8 +666,7 @@ export const initNotifications = async (user) => {
     return;
   }
 
-  state.source?.close();
-  window.clearTimeout(state.reconnectTimer);
+  stopNotificationStream();
   state.active = true;
   state.userKey = key;
   state.notifications = [];
@@ -467,4 +680,13 @@ export const initNotifications = async (user) => {
   connectStream();
 };
 
-window.addEventListener("hrm:face-updated", () => handleResolved({ type: "FACE_ENROLLMENT_REQUIRED" }));
+window.addEventListener("hrm:face-updated", () =>
+  handleResolved({ type: "FACE_ENROLLMENT_REQUIRED" }),
+);
+window.addEventListener("pagehide", stopNotificationStream);
+window.addEventListener("beforeunload", stopNotificationStream);
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted || state.active || !state.userKey || !getToken()) return;
+  state.active = true;
+  connectStream();
+});

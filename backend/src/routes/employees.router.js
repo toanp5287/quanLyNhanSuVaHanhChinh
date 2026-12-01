@@ -14,7 +14,7 @@ const routerEmployees = express.Router();
 routerEmployees.get(
   "/",
   verifyToken,
-  requirePermission("HR.PROFILE_VIEW"),
+  requirePermission("HR.PROFILE_VIEW", { minScope: "DEPARTMENT" }),
   listEmployees,
 );
 

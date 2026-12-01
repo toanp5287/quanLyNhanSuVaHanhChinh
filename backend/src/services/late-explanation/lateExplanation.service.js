@@ -1,4 +1,5 @@
 import { db } from "../../config/database.js";
+import { resolveOpenPayrollMonth } from "../../utils/monthLock.js";
 import {
   clearLatePenalty,
   ensureAttendancePolicySchema,
@@ -10,6 +11,7 @@ import {
   ensureNotificationSchema,
   notifyEmployee,
   notifyUsers,
+  publishAttendanceChanged,
 } from "../notifications/notification.service.js";
 
 const LEVELS = {
@@ -30,8 +32,23 @@ const DEFAULT_LATE_RULES = {
     escalation_min_count: 3,
     disciplinary_min_count: 5,
     consecutive_days_limit: 3,
-    manager_level_offset: 1,
   },
+};
+
+export const isLateExplanationSubjectRole = (roleId) =>
+  String(roleId || "").trim().toUpperCase() === "EMPLOYEE";
+
+export const resolveEmployeeRoleId = async (connection, employeeId) => {
+  if (!employeeId) return null;
+  const [rows] = await connection.query(
+    `SELECT role_id
+       FROM users
+      WHERE employee_id = ?
+      ORDER BY is_active DESC, id ASC
+      LIMIT 1`,
+    [employeeId],
+  );
+  return rows[0]?.role_id ? String(rows[0].role_id).trim().toUpperCase() : null;
 };
 
 const serviceError = (message, status = 400, code = null) =>
@@ -114,194 +131,9 @@ export const mergeLateRules = (value) => {
   };
 };
 
-let schemaPromise;
+// v1.3: 4 bảng late-explanation đã tồn tại sẵn trong DB — KHÔNG chạy CREATE TABLE hay ALTER TABLE.
 export const ensureLateExplanationSchema = async () => {
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
-      await ensureAttendancePolicySchema();
-
-      const tableExists = async (name) => {
-        const [rows] = await db.query(
-          "SELECT COUNT(*) AS total FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?",
-          [name],
-        );
-        return Number(rows[0]?.total) > 0;
-      };
-      const addColumnIfMissing = async (table, column, definition) => {
-        const [rows] = await db.query(
-          "SELECT COUNT(*) AS total FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?",
-          [table, column],
-        );
-        if (!Number(rows[0]?.total)) {
-          await db.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
-        }
-      };
-
-      if (!(await tableExists("approval_delegations"))) {
-        await db.query(
-          `CREATE TABLE approval_delegations (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          delegator_id INT NOT NULL,
-          delegate_id INT NOT NULL,
-          scope ENUM('LATE_EXPLANATION','ALL_APPROVALS') NOT NULL DEFAULT 'LATE_EXPLANATION',
-          start_at DATETIME NOT NULL,
-          end_at DATETIME NOT NULL,
-          reason VARCHAR(500) NULL,
-          is_active TINYINT(1) NOT NULL DEFAULT 1,
-          created_by INT NULL,
-          revoked_by INT NULL,
-          revoked_at DATETIME NULL,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          KEY idx_delegation_lookup (delegator_id, is_active, scope, start_at, end_at),
-          KEY idx_delegation_delegate (delegate_id, is_active)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-        );
-      }
-      if (!(await tableExists("attendance_grace_usages"))) {
-        await db.query(
-          `CREATE TABLE attendance_grace_usages (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          attendance_id INT NOT NULL,
-          employee_id INT NOT NULL,
-          shift_id INT NULL,
-          work_date DATE NOT NULL,
-          checkin_time DATETIME NULL,
-          late_minutes INT NOT NULL DEFAULT 0,
-          grace_applied_minutes INT NOT NULL DEFAULT 0,
-          cycle_month CHAR(7) NOT NULL,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          UNIQUE KEY uq_grace_attendance (attendance_id),
-          KEY idx_grace_employee_month (employee_id, cycle_month)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-        );
-      }
-      if (!(await tableExists("attendance_late_explanations"))) {
-        await db.query(
-          `CREATE TABLE attendance_late_explanations (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          attendance_id INT NOT NULL,
-          employee_id INT NOT NULL,
-          shift_id INT NULL,
-          work_date DATE NOT NULL,
-          scheduled_start_time TIME NOT NULL DEFAULT '08:00:00',
-          actual_arrival_time TIME NOT NULL DEFAULT '08:00:00',
-          checkin_time DATETIME NULL,
-          late_minutes INT NOT NULL DEFAULT 0,
-          cycle_month CHAR(7) NOT NULL,
-          submission_status ENUM('PENDING_SUBMIT','SUBMITTED','OVERDUE') NOT NULL DEFAULT 'PENDING_SUBMIT',
-          reason_category ENUM('LEGITIMATE','PERSONAL_ROUTINE','UNSUBMITTED_OVERDUE') NULL,
-          reason_detail TEXT NULL,
-          evidence_url VARCHAR(500) NULL,
-          pre_notified TINYINT(1) NOT NULL DEFAULT 0,
-          pre_notified_at DATETIME NULL,
-          submit_deadline_at DATETIME NOT NULL,
-          submitted_at DATETIME NULL,
-          is_on_time TINYINT(1) NOT NULL DEFAULT 1,
-          monthly_late_count_at_submit INT NOT NULL DEFAULT 0,
-          consecutive_late_days_at_submit INT NOT NULL DEFAULT 0,
-          escalation_level ENUM('NONE','LEVEL_1_REMINDER','LEVEL_2_ESCALATED','LEVEL_3_DISCIPLINARY') NOT NULL DEFAULT 'NONE',
-          approver_id INT NULL,
-          delegated_approver_id INT NULL,
-          approval_status ENUM('PENDING','APPROVED','REJECTED','AUTO_SELF_DECLARED','EXPIRED') NOT NULL DEFAULT 'PENDING',
-          approved_by INT NULL,
-          approved_at DATETIME NULL,
-          approver_note TEXT NULL,
-          reminded_24h_at DATETIME NULL,
-          escalated_48h_at DATETIME NULL,
-          hr_status ENUM('PENDING_HR','RECORDED','INVALID_SUBMISSION') NOT NULL DEFAULT 'PENDING_HR',
-          hr_note TEXT NULL,
-          hr_verified_by INT NULL,
-          hr_verified_at DATETIME NULL,
-          discipline_reference_id INT NULL,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-          UNIQUE KEY uq_exp_attendance (attendance_id),
-          KEY idx_exp_employee_month (employee_id, cycle_month),
-          KEY idx_exp_approval_queue (approval_status, submission_status, approver_id),
-          KEY idx_exp_hr_queue (hr_status, approval_status),
-          KEY idx_exp_deadline (submission_status, submit_deadline_at),
-          KEY idx_exp_sla (submission_status, approval_status, submitted_at)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-        );
-      }
-      if (!(await tableExists("attendance_late_escalation_logs"))) {
-        await db.query(
-          `CREATE TABLE attendance_late_escalation_logs (
-          id INT AUTO_INCREMENT PRIMARY KEY,
-          explanation_id INT NULL,
-          attendance_id INT NULL,
-          employee_id INT NOT NULL,
-          trigger_type VARCHAR(50) NOT NULL,
-          escalation_level ENUM('NONE','LEVEL_1_REMINDER','LEVEL_2_ESCALATED','LEVEL_3_DISCIPLINARY') NOT NULL,
-          monthly_late_count INT NOT NULL DEFAULT 0,
-          consecutive_late_days INT NOT NULL DEFAULT 0,
-          notified_to_id INT NULL,
-          note TEXT NULL,
-          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-          KEY idx_late_log_employee (employee_id, created_at),
-          KEY idx_late_log_explanation (explanation_id, trigger_type)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
-        );
-      }
-
-      for (const [table, column, definition] of [
-        ["approval_delegations", "created_by", "INT NULL"],
-        ["approval_delegations", "revoked_by", "INT NULL"],
-        ["approval_delegations", "revoked_at", "DATETIME NULL"],
-        ["attendance_grace_usages", "shift_id", "INT NULL"],
-        ["attendance_grace_usages", "checkin_time", "DATETIME NULL"],
-        ["attendance_late_explanations", "shift_id", "INT NULL"],
-        ["attendance_late_explanations", "scheduled_start_time", "TIME NULL"],
-        ["attendance_late_explanations", "actual_arrival_time", "TIME NULL"],
-        ["attendance_late_explanations", "checkin_time", "DATETIME NULL"],
-        ["attendance_late_explanations", "cycle_month", "CHAR(7) NULL"],
-        ["attendance_late_explanations", "discipline_reference_id", "INT NULL"],
-        ["attendance_late_escalation_logs", "attendance_id", "INT NULL"],
-        ["attendance_late_escalation_logs", "monthly_late_count", "INT NOT NULL DEFAULT 0"],
-        ["attendance_late_escalation_logs", "consecutive_late_days", "INT NOT NULL DEFAULT 0"],
-        ["positions", "level_rank", "INT NULL DEFAULT 0"],
-      ]) {
-        await addColumnIfMissing(table, column, definition);
-      }
-
-      await db.query(
-        "UPDATE attendance_late_explanations SET cycle_month = DATE_FORMAT(work_date, '%Y-%m') WHERE cycle_month IS NULL OR cycle_month = ''",
-      );
-      await db.query(
-        "ALTER TABLE attendance_late_escalation_logs MODIFY COLUMN trigger_type VARCHAR(50) NOT NULL",
-      );
-      await db.query(
-        "ALTER TABLE attendance_late_explanations MODIFY COLUMN approver_note TEXT NULL, MODIFY COLUMN hr_note TEXT NULL",
-      );
-      await db.query(
-        "ALTER TABLE attendance_late_explanations MODIFY COLUMN reason_category ENUM('LEGITIMATE','PERSONAL_ROUTINE','UNSUBMITTED_OVERDUE') NULL DEFAULT NULL",
-      );
-      await db.query(
-        "ALTER TABLE approval_delegations MODIFY COLUMN reason VARCHAR(500) NULL",
-      );
-      await db.query(
-        "ALTER TABLE attendance_late_escalation_logs MODIFY COLUMN note TEXT NULL",
-      );
-
-      const [policies] = await db.query(
-        "SELECT id, rules_json FROM attendance_policies",
-      );
-      for (const policy of policies) {
-        const merged = mergeLateRules(policy.rules_json);
-        if (JSON.stringify(merged) !== JSON.stringify(parseJson(policy.rules_json, {}))) {
-          await db.query("UPDATE attendance_policies SET rules_json = ? WHERE id = ?", [
-            JSON.stringify(merged),
-            policy.id,
-          ]);
-        }
-      }
-    })().catch((error) => {
-      schemaPromise = null;
-      throw error;
-    });
-  }
-  await schemaPromise;
+  await ensureAttendancePolicySchema();
 };
 
 const resolveRules = async (connection = db, shiftId = null, policy = null) => {
@@ -552,7 +384,7 @@ const getViolationRows = async (
     clauses.push("e.submission_status IN ('SUBMITTED','OVERDUE')");
   }
   const [rows] = await connection.query(
-    `SELECT e.id, e.work_date, e.attendance_id, e.shift_id
+    `SELECT e.id, e.work_date, e.cycle_month, e.attendance_id, e.shift_id
        FROM attendance_late_explanations e
       WHERE ${clauses.join(" AND ")} AND ${violationFilter}
       ORDER BY e.work_date DESC`,
@@ -611,12 +443,11 @@ const countConsecutiveDays = async (connection, employeeId, workDate, shiftId, v
   return count;
 };
 
-const evaluateEscalation = (rules, isManager, monthlyCount, consecutiveDays) => {
-  const config = rules.late_escalation || DEFAULT_LATE_RULES.late_escalation;
-  const offset = isManager ? toNumber(config.manager_level_offset, 1) : 0;
-  const warning = Math.max(1, toNumber(config.warning_min_count, 1) - offset);
-  const escalation = Math.max(2, toNumber(config.escalation_min_count, 3) - offset);
-  const disciplinary = Math.max(3, toNumber(config.disciplinary_min_count, 5) - offset);
+export const evaluateEscalation = (rules, monthlyCount, consecutiveDays) => {
+  const config = rules?.late_escalation || DEFAULT_LATE_RULES.late_escalation;
+  const warning = Math.max(1, toNumber(config.warning_min_count, 1));
+  const escalation = Math.max(2, toNumber(config.escalation_min_count, 3));
+  const disciplinary = Math.max(3, toNumber(config.disciplinary_min_count, 5));
   const consecutiveLimit = Math.max(1, toNumber(config.consecutive_days_limit, 3));
   if (monthlyCount >= disciplinary || consecutiveDays >= consecutiveLimit) return LEVELS.LEVEL_3_DISCIPLINARY;
   if (monthlyCount >= escalation) return LEVELS.LEVEL_2_ESCALATED;
@@ -625,7 +456,7 @@ const evaluateEscalation = (rules, isManager, monthlyCount, consecutiveDays) => 
 };
 
 const recalculateExplanationCounters = async (connection, explanation, rules) => {
-  const month = cycleMonth(explanation.work_date);
+  const month = explanation.cycle_month || cycleMonth(explanation.work_date);
   const from = shiftDate(explanation.work_date);
   from.setUTCDate(from.getUTCDate() - 60);
   const violationRows = await getViolationRows(connection, explanation.employee_id, {
@@ -634,7 +465,7 @@ const recalculateExplanationCounters = async (connection, explanation, rules) =>
     includeId: explanation.id,
   });
   const monthlyRows = violationRows.filter(
-    (row) => cycleMonth(row.work_date) === month,
+    (row) => (row.cycle_month || cycleMonth(row.work_date)) === month,
   );
   const monthlyCount = monthlyRows.length;
   const consecutiveDays = await countConsecutiveDays(
@@ -644,17 +475,7 @@ const recalculateExplanationCounters = async (connection, explanation, rules) =>
     explanation.shift_id,
     violationRows,
   );
-  const profile = await getEmployeeProfile(connection, explanation.employee_id);
-  const maxLevel = await getMaxLevelRank(connection);
-  const posCode = String(profile?.pos_code || "").toUpperCase();
-  const isManager = Boolean(
-    profile &&
-      !profile.manager_id &&
-      posCode !== "CEO" &&
-      maxLevel > 0 &&
-      toNumber(profile.level_rank, 0) >= maxLevel - 1,
-  ) || Boolean(profile && (await hasSubordinate(connection, explanation.employee_id)));
-  const level = evaluateEscalation(rules, isManager, monthlyCount, consecutiveDays);
+  const level = evaluateEscalation(rules, monthlyCount, consecutiveDays);
   return { monthlyCount, consecutiveDays, level };
 };
 
@@ -669,15 +490,28 @@ const syncViolationToPayroll = async (connection, explanation, clearLate) => {
     attendanceId: explanation.attendance_id ?? explanation.id,
     employeeId: explanation.employee_id,
     workDate: explanation.work_date,
-    reason: "Miễn phạt: ân hạn đi muộn",
+    reason: "Miễn phạt (Đơn đã duyệt)",
+  });
+  setImmediate(() => {
+    void publishAttendanceChanged([explanation.employee_id], {
+      employee_id: Number(explanation.employee_id),
+      work_date: explanation.work_date,
+    });
   });
   if (lateMinutes > 0) {
+    const month =
+      explanation.cycle_month ||
+      (await resolveOpenPayrollMonth(
+        connection,
+        explanation.employee_id,
+        explanation.work_date,
+      ));
     await connection.query(
       `UPDATE monthly_timesheets
           SET late_count = GREATEST(late_count - 1, 0),
               total_late_minutes = GREATEST(total_late_minutes - ?, 0)
-        WHERE employee_id = ? AND month_year = ?`,
-      [lateMinutes, explanation.employee_id, cycleMonth(explanation.work_date)],
+        WHERE employee_id = ? AND month_year = ? AND status NOT IN ('LOCKED', 'PAID')`,
+      [lateMinutes, explanation.employee_id, month],
     );
   }
 };
@@ -686,10 +520,27 @@ export const handleLateCheckinHook = async (connection, attendanceRecord, policy
   if (!attendanceRecord) return null;
   const lateMinutes = toNumber(attendanceRecord.late_minutes, 0);
   if (lateMinutes <= 0) return null;
+
+  // v1.3: Chỉ áp dụng cho Nhân viên (role === 'EMPLOYEE'); miễn trừ hoàn toàn Cấp Quản lý trở lên
+  const roleId =
+    attendanceRecord.role_id ||
+    (await resolveEmployeeRoleId(connection, attendanceRecord.employee_id));
+  if (!isLateExplanationSubjectRole(roleId)) {
+    return {
+      skipped: true,
+      exempt_role: roleId || "NON_EMPLOYEE",
+      grace_applied: false,
+    };
+  }
+
   await ensureLateExplanationSchema();
   const rules = await resolveRules(connection, attendanceRecord.shift_id, policy);
   const workDate = toDateOnly(attendanceRecord.work_date);
-  const month = cycleMonth(workDate);
+  const month = await resolveOpenPayrollMonth(
+    connection,
+    attendanceRecord.employee_id,
+    workDate,
+  );
   if (!month) return null;
   const rawCheckin = toDateTime(attendanceRecord.check_in);
   const checkinTimeValue = rawCheckin
@@ -1053,14 +904,27 @@ export const approveLateExplanation = async (id, payload, user) => {
     if (row.submission_status !== "SUBMITTED" || row.approval_status !== "PENDING") {
       throw serviceError("Đơn không ở trạng thái chờ duyệt", 409, "EXPLANATION_NOT_PENDING");
     }
+    const targetMonth = await resolveOpenPayrollMonth(
+      connection,
+      row.employee_id,
+      row.work_date,
+    );
     await connection.query(
       `UPDATE attendance_late_explanations
-          SET approval_status = ?, approved_by = ?, approved_at = NOW(), approver_note = ?
+          SET approval_status = ?, approved_by = ?, approved_at = NOW(),
+              approver_note = ?, cycle_month = ?
         WHERE id = ?`,
-      [payload.decision, user.employee_id, payload.approver_note || null, id],
+      [
+        payload.decision,
+        user.employee_id,
+        payload.approver_note || null,
+        targetMonth,
+        id,
+      ],
     );
     const approved = {
       ...row,
+      cycle_month: targetMonth,
       approval_status: payload.decision,
       approved_by: user.employee_id,
       approver_note: payload.approver_note || null,
@@ -1085,7 +949,8 @@ export const approveLateExplanation = async (id, payload, user) => {
         attendanceId: row.attendance_id,
         employeeId: row.employee_id,
         workDate: row.work_date,
-        reason: "Miễn phạt: giải trình đi muộn đã duyệt",
+        payrollMonth: targetMonth,
+        reason: "Miễn phạt (Đơn đã duyệt)",
       });
     }
     await notifyEmployee(connection, row.employee_id, {
@@ -1196,14 +1061,27 @@ export const hrVerifyLateExplanation = async (id, payload, user) => {
     if (row.hr_status !== "PENDING_HR") {
       throw serviceError("Đơn đã được HR xử lý", 409, "EXPLANATION_ALREADY_VERIFIED");
     }
+    const targetMonth = await resolveOpenPayrollMonth(
+      connection,
+      row.employee_id,
+      row.work_date,
+    );
     await connection.query(
       `UPDATE attendance_late_explanations
-          SET hr_status = ?, hr_note = ?, hr_verified_by = ?, hr_verified_at = NOW()
+          SET hr_status = ?, hr_note = ?, hr_verified_by = ?,
+              hr_verified_at = NOW(), cycle_month = ?
         WHERE id = ?`,
-      [payload.hr_status, payload.hr_note || null, user.employee_id, id],
+      [
+        payload.hr_status,
+        payload.hr_note || null,
+        user.employee_id,
+        targetMonth,
+        id,
+      ],
     );
     const verified = {
       ...row,
+      cycle_month: targetMonth,
       hr_status: payload.hr_status,
       hr_note: payload.hr_note || null,
       hr_verified_by: user.employee_id,
@@ -1220,7 +1098,7 @@ export const hrVerifyLateExplanation = async (id, payload, user) => {
       row.reason_category === "LEGITIMATE" &&
       ["APPROVED", "AUTO_SELF_DECLARED"].includes(row.approval_status) &&
       payload.hr_status === "RECORDED";
-    await syncViolationToPayroll(connection, row, legitimate);
+    await syncViolationToPayroll(connection, verified, legitimate);
     await writeEscalationLog(connection, verified, {
       triggerType: "HR_VERIFY",
       level: counters.level,

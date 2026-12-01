@@ -1,5 +1,6 @@
 import api, { USER_KEY } from "../services/api.js";
 import { getUiAccess } from "../utils/uiAccess.js";
+import { setPreviewRole } from "../utils/rbac.js";
 
 const MODULE_LABELS = {
   M00_SYSTEM: "Hệ thống & Tài khoản",
@@ -13,6 +14,7 @@ const MODULE_LABELS = {
   M08_TRAINING: "Đào tạo",
   M09_EVAL: "Đánh giá nhân viên",
   M10_ASSET: "Trang thiết bị & Tài sản",
+  M11_ESS: "Không gian cá nhân (ESS)",
   M12_BI: "Báo cáo quản trị (BI)",
 };
 
@@ -27,45 +29,27 @@ const ACTION_LABELS = {
 };
 
 const ACTION_TONES = {
-  VIEW: "bg-surface-container-highest text-on-surface-variant border-outline-variant",
-  CREATE: "bg-secondary-container text-on-secondary-container border-secondary-fixed-dim",
-  UPDATE: "bg-secondary-container text-on-secondary-container border-secondary-fixed-dim",
-  APPROVE: "bg-[#dcfce7] text-[#166534] border-[#86efac]",
-  MANAGE: "bg-primary-fixed text-on-primary-fixed border-primary-fixed-dim",
-  LOCK: "bg-error-container text-on-error-container border-[#ffb4ab]",
-  EXECUTE: "bg-error-container text-on-error-container border-[#ffb4ab]",
+  VIEW: "bg-slate-500/20 text-slate-200 border-slate-400/30",
+  CREATE: "bg-sky-500/20 text-sky-300 border-sky-400/30",
+  UPDATE: "bg-sky-500/20 text-sky-300 border-sky-400/30",
+  APPROVE: "bg-emerald-500/20 text-emerald-300 border-emerald-400/30",
+  MANAGE: "bg-violet-500/20 text-violet-300 border-violet-400/30",
+  LOCK: "bg-rose-500/20 text-rose-300 border-rose-400/30",
+  EXECUTE: "bg-rose-500/20 text-rose-300 border-rose-400/30",
 };
 
 const SCOPE_LABELS = {
-  ALL: "Tất cả",
-  DEPARTMENT: "Phòng ban",
-  SELF: "Bản thân",
+  ALL: "Toàn công ty (ALL)",
+  DEPARTMENT: "Phòng ban (DEPT)",
+  SELF: "Bản thân (SELF)",
 };
 
-const ACTION_ICONS = {
-  VIEW: "visibility",
-  CREATE: "add",
-  UPDATE: "edit",
-  APPROVE: "fact_check",
-  MANAGE: "admin_panel_settings",
-  LOCK: "lock",
-  EXECUTE: "bolt",
-};
-
-const MODULE_ICONS = {
-  M00_SYSTEM: "settings",
-  M01_HR: "badge",
-  M02_ATTENDANCE: "schedule",
-  M03_LEAVE: "event_available",
-  M04_INSURANCE: "health_and_safety",
-  M05_P3_SALARY: "payments",
-  M06_PAYROLL: "account_balance_wallet",
-  M07_RECRUIT: "person_add",
-  M08_TRAINING: "school",
-  M09_EVAL: "fact_check",
-  M10_ASSET: "devices",
-  M11_ESS: "person",
-  M12_BI: "insights",
+const AUDIT_ACTION_LABELS = {
+  BATCH_UPDATE: { label: "Lưu hàng loạt", tone: "bg-sky-500/20 text-sky-300 border-sky-400/30" },
+  UPDATE_PERMISSIONS: { label: "Sửa quyền", tone: "bg-violet-500/20 text-violet-300 border-violet-400/30" },
+  UPDATE_SCOPE: { label: "Đổi Scope", tone: "bg-amber-500/20 text-amber-300 border-amber-400/30" },
+  CLONE_ROLE: { label: "Nhân bản Role", tone: "bg-emerald-500/20 text-emerald-300 border-emerald-400/30" },
+  DELETE_ROLE: { label: "Xóa Role", tone: "bg-rose-500/20 text-rose-300 border-rose-400/30" },
 };
 
 const icon = (name, className = "text-[18px]") =>
@@ -74,6 +58,7 @@ const icon = (name, className = "text-[18px]") =>
 const state = {
   roles: [],
   modules: [],
+  permissions: [],
   matrix: {},
   originalMatrix: {},
   draftMatrix: {},
@@ -83,9 +68,12 @@ const state = {
   search: "",
   moduleFilter: "ALL",
   actionFilter: "ALL",
+  quickFilter: "ALL", // ALL | ENABLED | CHANGED
   collapsed: new Set(),
-  viewMode: "role",
-  selectedRoleId: null,
+  activeTab: "matrix", // matrix | audit
+  auditLogs: [],
+  auditLoading: false,
+  cloneModalOpen: false,
   loading: false,
 };
 
@@ -115,113 +103,36 @@ const showToast = (message, type = "success") => {
   window.clearTimeout(toastTimer);
   const toast = document.createElement("div");
   toast.id = "rbacToast";
-  toast.className = `fixed bottom-20 right-5 z-[260] max-w-sm rounded-xl border border-white/10 px-4 py-3 font-body-sm text-body-sm shadow-xl ${
+  toast.className = `fixed bottom-20 right-5 z-[290] max-w-sm rounded-xl border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md ${
     type === "error"
-      ? "bg-error-container text-on-error-container"
-      : "bg-inverse-surface text-inverse-on-surface"
+      ? "border-rose-400/40 bg-rose-950/90 text-rose-100"
+      : "border-emerald-400/40 bg-slate-900/95 text-emerald-100"
   }`;
   toast.textContent = message;
   document.body.appendChild(toast);
-  toastTimer = window.setTimeout(() => toast.remove(), 3600);
-};
-
-let tooltipLayer = null;
-let tooltipBound = false;
-
-const getTooltipLayer = () => {
-  if (!tooltipLayer || !document.body.contains(tooltipLayer)) {
-    tooltipLayer = document.createElement("div");
-    tooltipLayer.id = "rbacTooltipLayer";
-    tooltipLayer.className = "pointer-events-none fixed left-0 top-0 z-[400] max-w-[320px] rounded-lg border border-white/10 bg-inverse-surface px-2.5 py-1.5 font-body-sm text-body-sm leading-snug text-inverse-on-surface opacity-0 shadow-xl transition-opacity duration-100";
-    tooltipLayer.style.visibility = "hidden";
-    document.body.appendChild(tooltipLayer);
-  }
-  return tooltipLayer;
-};
-
-const hideTooltip = () => {
-  if (!tooltipLayer) return;
-  tooltipLayer.style.opacity = "0";
-  tooltipLayer.style.visibility = "hidden";
-};
-
-const showTooltip = (target) => {
-  const text = target.dataset.tooltip;
-  if (!text) return hideTooltip();
-
-  const tip = getTooltipLayer();
-  tip.textContent = text;
-  tip.style.visibility = "hidden";
-  tip.style.opacity = "0";
-  tip.style.left = "-9999px";
-  tip.style.top = "-9999px";
-
-  const rect = target.getBoundingClientRect();
-  const tipRect = tip.getBoundingClientRect();
-  let left = rect.left + rect.width / 2 - tipRect.width / 2;
-  let top = rect.top - tipRect.height - 8;
-  if (top < 8) top = rect.bottom + 8;
-  left = Math.max(8, Math.min(left, window.innerWidth - tipRect.width - 8));
-
-  tip.style.left = `${left}px`;
-  tip.style.top = `${top}px`;
-  tip.style.visibility = "visible";
-  tip.style.opacity = "1";
-};
-
-const handleTooltipEvent = (event) => {
-  const root = document.getElementById("rbacApp");
-  if (!root) return hideTooltip();
-
-  const target = event.target instanceof Element ? event.target.closest("[data-tooltip]") : null;
-  if (!target || !root.contains(target)) return hideTooltip();
-
-  if (event.type === "mouseout" || event.type === "focusout") {
-    if (event.relatedTarget && target.contains(event.relatedTarget)) return;
-    hideTooltip();
-    return;
-  }
-
-  showTooltip(target);
-};
-
-const bindTooltipEvents = () => {
-  if (tooltipBound) return;
-  tooltipBound = true;
-  document.addEventListener("mouseover", handleTooltipEvent);
-  document.addEventListener("mouseout", handleTooltipEvent);
-  document.addEventListener("focusin", handleTooltipEvent);
-  document.addEventListener("focusout", handleTooltipEvent);
-  window.addEventListener("scroll", hideTooltip, true);
-  window.addEventListener("resize", hideTooltip);
-  window.addEventListener("hashchange", hideTooltip);
+  toastTimer = window.setTimeout(() => toast.remove(), 3800);
 };
 
 const isLocked = (role) => Boolean(role?.is_locked) || role?.id === "SUPER_ADMIN";
 
 const allPermissions = () => state.modules.flatMap((module) => module.permissions || []);
 
-const visibleModules = () => {
-  const query = normalizeText(state.search.trim());
-  return state.modules
-    .filter((module) => state.moduleFilter === "ALL" || module.module_code === state.moduleFilter)
-    .map((module) => ({
-      ...module,
-      permissions: (module.permissions || []).filter((permission) => {
-        if (state.actionFilter !== "ALL" && permission.action !== state.actionFilter) return false;
-        if (!query) return true;
-        return normalizeText(
-          `${permission.id} ${permission.permission_code} ${permission.name} ${permission.action}`,
-        ).includes(query);
-      }),
-    }))
-    .filter((module) => module.permissions.length > 0);
+const getPermissionById = (id) =>
+  allPermissions().find((permission) => String(permission.id) === String(id)) || null;
+
+const getRoleScopeConflicts = (roleId) => {
+  if (state.draftScopes[roleId] !== "SELF") return [];
+  const grantedIds = state.draftMatrix[roleId] || [];
+  return grantedIds
+    .map((id) => getPermissionById(id))
+    .filter((perm) => perm && !perm.is_ess);
 };
 
 const countChanges = () => {
   let permissions = 0;
-  const permissionRoles = new Set();
+  const changedRoles = new Set();
   const changedCells = new Set();
+  const changedPermissionIds = new Set();
   const permissionIds = new Set(allPermissions().map((permission) => permission.id));
 
   state.roles.forEach((role) => {
@@ -232,13 +143,14 @@ const countChanges = () => {
     permissionIds.forEach((permissionId) => {
       if (original.has(permissionId) !== draft.has(permissionId)) {
         permissions += 1;
-        permissionRoles.add(role.id);
+        changedRoles.add(role.id);
         changedCells.add(`${role.id}:${permissionId}`);
+        changedPermissionIds.add(permissionId);
       }
     });
 
     if (state.originalScopes[role.id] !== state.draftScopes[role.id]) {
-      permissionRoles.add(role.id);
+      changedRoles.add(role.id);
     }
   });
 
@@ -250,25 +162,41 @@ const countChanges = () => {
   return {
     permissions,
     scopes,
-    roles: permissionRoles.size,
+    roles: changedRoles.size,
     total: permissions + scopes,
     changedCells,
+    changedPermissionIds,
   };
 };
 
-const getSelectedRole = () => state.roles.find((role) => role.id === state.selectedRoleId) || null;
+const visibleModules = () => {
+  const query = normalizeText(state.search.trim());
+  const changes = countChanges();
 
-const countRoleChanges = (roleId) => {
-  if (!roleId || isLocked(state.roles.find((role) => role.id === roleId))) return 0;
-  const original = new Set(state.originalMatrix[roleId] || []);
-  const draft = new Set(state.draftMatrix[roleId] || []);
-  const permissionIds = new Set(allPermissions().map((permission) => permission.id));
-  let changed = 0;
-  permissionIds.forEach((permissionId) => {
-    if (original.has(permissionId) !== draft.has(permissionId)) changed += 1;
-  });
-  if (state.originalScopes[roleId] !== state.draftScopes[roleId]) changed += 1;
-  return changed;
+  return state.modules
+    .filter((module) => state.moduleFilter === "ALL" || module.module_code === state.moduleFilter)
+    .map((module) => ({
+      ...module,
+      permissions: (module.permissions || []).filter((permission) => {
+        if (state.actionFilter !== "ALL" && permission.action !== state.actionFilter) {
+          return false;
+        }
+        if (state.quickFilter === "ENABLED") {
+          const enabledAnywhere = state.roles.some(
+            (role) => !isLocked(role) && (state.draftMatrix[role.id] || []).includes(permission.id),
+          );
+          if (!enabledAnywhere) return false;
+        }
+        if (state.quickFilter === "CHANGED") {
+          if (!changes.changedPermissionIds.has(permission.id)) return false;
+        }
+        if (!query) return true;
+        return normalizeText(
+          `${permission.id} ${permission.permission_code} ${permission.name} ${permission.action} ${module.module_code} ${module.module_label}`,
+        ).includes(query);
+      }),
+    }))
+    .filter((module) => module.permissions.length > 0);
 };
 
 const setPermission = (roleId, permissionId, enabled) => {
@@ -291,109 +219,249 @@ const setModulePermissions = (roleId, permissions, enabled) => {
   state.draftMatrix[roleId] = [...draft];
 };
 
+const toggleRoleViewColumn = (roleId) => {
+  const role = state.roles.find((item) => item.id === roleId);
+  if (!role || isLocked(role)) return;
+  const viewPerms = visibleModules()
+    .flatMap((module) => module.permissions)
+    .filter((permission) => permission.action === "VIEW");
+  if (!viewPerms.length) return;
+  const draft = new Set(state.draftMatrix[roleId] || []);
+  const allChecked = viewPerms.every((perm) => draft.has(perm.id));
+  viewPerms.forEach((perm) => {
+    if (allChecked) draft.delete(perm.id);
+    else draft.add(perm.id);
+  });
+  state.draftMatrix[roleId] = [...draft];
+  refreshDraftUi();
+};
+
+const startPreviewRole = (roleId) => {
+  const role = state.roles.find((item) => item.id === roleId);
+  if (!role) return;
+  const grantedIds = new Set(state.draftMatrix[roleId] || role.permission_ids || []);
+  const permCodes = allPermissions()
+    .filter((perm) => grantedIds.has(perm.id))
+    .map((perm) => perm.permission_code);
+  const scope = state.draftScopes[roleId] || role.data_scope || "SELF";
+
+  setPreviewRole(
+    {
+      role_id: role.id,
+      role_name: role.name,
+      data_scope: scope,
+      permissions: permCodes,
+    },
+    { dispatch: false },
+  );
+  showToast(`Đang xem thử giao diện dưới góc nhìn vai trò ${role.name}`);
+  window.location.hash = "#/trang-chu";
+};
+
 const styles = `
   <style>
-    .rbac-shell .rbac-icon-btn { position: relative; width: 2rem; height: 2rem; flex: 0 0 2rem; display: inline-flex; align-items: center; justify-content: center; border-radius: .5rem; border: 1px solid #c2c6d3; background: #f4f3f7; color: #424751; transition: all .15s ease; }
-    .rbac-shell .rbac-icon-btn:hover { background: #e9e7eb; color: #003877; }
-    .rbac-shell .rbac-legend-icon { position: relative; display: inline-flex; width: 1.75rem; height: 1.75rem; align-items: center; justify-content: center; border-radius: .5rem; transition: background .15s ease; }
-    .rbac-shell .rbac-legend-icon:hover { background: #e9e7eb; }
-    .rbac-shell .rbac-role-chip { position: relative; }
-    .rbac-shell .rbac-toggle-icon { position: relative; display: inline-flex; width: 2.25rem; height: 2.25rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: .5rem; transition: transform .15s ease, background .15s ease; }
-    .rbac-shell .rbac-toggle-icon:hover { transform: scale(1.06); }
-    .rbac-shell .rbac-tooltip { position: relative; }
-    .rbac-shell .rbac-filter-pill { border-radius: 9999px; border: 1px solid #c2c6d3; padding: 5px 11px; font-size: 11px; font-weight: 500; color: #424751; background: #ffffff; transition: all .15s ease; }
-    .rbac-shell .rbac-filter-pill:hover { background: #f4f3f7; color: #1a1b1e; }
-    .rbac-shell .rbac-filter-pill.active { border-color: #0b4f9e; background: #0b4f9e; color: #ffffff; }
-    .rbac-shell .rbac-table thead th { position: sticky; top: 0; z-index: 20; background: #f4f3f7; }
-    .rbac-shell .rbac-table thead th:first-child { left: 0; z-index: 30; background: #f4f3f7; }
-    .rbac-shell .rbac-table td:first-child { position: sticky; left: 0; z-index: 10; background: #ffffff; }
-    .rbac-shell .rbac-module-row td:first-child { background: #f4f3f7; }
-    .rbac-shell .rbac-table tbody tr:hover td:first-child { background: #f4f3f7; }
-    .rbac-shell .rbac-check { width: 1rem; height: 1rem; accent-color: #003877; cursor: pointer; }
-    .rbac-shell .rbac-lock { position: relative; display: inline-flex; width: 1.75rem; height: 1.75rem; align-items: center; justify-content: center; border-radius: .5rem; border: 1px solid #f0c000; background: #fff4d6; color: #8a5a00; }
-    .rbac-shell .rbac-scope { width: 88px; border-radius: .25rem; border: 1px solid #c2c6d3; background: #ffffff; padding: 2px 4px; font-size: 10px; color: #424751; }
-    .rbac-shell .rbac-group-check { position: relative; display: inline-flex; }
-    .rbac-shell .rbac-scope-role { min-width: 118px; border-radius: .25rem; border: 1px solid #c2c6d3; background: #ffffff; padding: 6px 8px; font-size: 12px; color: #1a1b1e; }
+    .rbac-dark {
+      background: radial-gradient(circle at top right, rgba(30, 58, 138, 0.25), transparent 45%),
+                  linear-gradient(180deg, #0b1120 0%, #0f172a 100%);
+      color: #e2e8f0;
+    }
+    .rbac-glass {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .rbac-icon-btn {
+      position: relative;
+      width: 2rem;
+      height: 2rem;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 0.5rem;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(30, 41, 59, 0.7);
+      color: #cbd5e1;
+      transition: all 0.15s ease;
+    }
+    .rbac-icon-btn:hover {
+      background: rgba(51, 65, 85, 0.9);
+      color: #ffffff;
+      border-color: rgba(148, 163, 184, 0.4);
+    }
+    .rbac-tip[data-tip] { position: relative; }
+    .rbac-tip[data-tip]::after {
+      content: attr(data-tip);
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 50%;
+      transform: translateX(-50%);
+      background: #020617;
+      color: #f8fafc;
+      border: 1px solid rgba(255,255,255,0.15);
+      font-size: 11px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 6px;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.12s ease;
+      z-index: 60;
+    }
+    .rbac-tip[data-tip]:hover::after { opacity: 1; }
+    .rbac-pill {
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 4px 11px;
+      font-size: 11px;
+      font-weight: 500;
+      color: #cbd5e1;
+      background: rgba(30, 41, 59, 0.6);
+      transition: all 0.15s ease;
+    }
+    .rbac-pill:hover { background: rgba(51, 65, 85, 0.9); color: #fff; }
+    .rbac-pill.active {
+      border-color: #38bdf8;
+      background: rgba(14, 165, 233, 0.22);
+      color: #7dd3fc;
+    }
+    .rbac-matrix-table thead th {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(2, 6, 23, 0.94);
+      backdrop-filter: blur(12px);
+    }
+    .rbac-matrix-table thead th:first-child {
+      left: 0;
+      z-index: 30;
+    }
+    .rbac-matrix-table td:first-child {
+      position: sticky;
+      left: 0;
+      z-index: 10;
+      background: rgba(15, 23, 42, 0.96);
+    }
+    .rbac-matrix-table tr.rbac-module-row td:first-child {
+      background: rgba(30, 41, 59, 0.96);
+    }
+    .rbac-check {
+      width: 1rem;
+      height: 1rem;
+      accent-color: #38bdf8;
+      cursor: pointer;
+    }
+    .rbac-scope-select {
+      width: 100%;
+      border-radius: 0.375rem;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      background: rgba(15, 23, 42, 0.9);
+      color: #e2e8f0;
+      font-size: 11px;
+      padding: 4px 6px;
+    }
   </style>
-`;
-
-const statCard = (iconName, label, valueId, iconClass) => `
-  <div class="flex min-w-0 items-center gap-space-xs">
-    <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${iconClass}">${icon(iconName, "text-[16px]")}</span>
-    <div class="flex min-w-0 items-baseline gap-1">
-      <span id="${valueId}" class="font-headline-sm text-headline-sm font-semibold text-on-surface">0</span>
-      <span class="truncate font-label-sm text-label-sm text-on-surface-variant">${label}</span>
-    </div>
-  </div>
 `;
 
 const renderShell = () => {
   const main = document.querySelector("main");
   if (!main) return;
 
-  bindTooltipEvents();
-  hideTooltip();
   main.innerHTML = `
-    <div id="rbacApp" class="rbac-shell flex flex-col gap-space-md font-body-md text-body-md text-on-surface">
+    <div id="rbacApp" class="rbac-dark -mx-space-lg -my-space-md min-h-[calc(100vh-100px)] p-4 md:p-6 flex flex-col gap-4">
       ${styles}
-      <div class="flex flex-wrap items-start justify-between gap-space-md">
-        <div class="flex items-center gap-space-md">
-          <span class="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-container text-on-primary-container">${icon("shield", "text-[22px]")}</span>
+
+      <!-- Header -->
+      <div class="rbac-glass rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-xl bg-sky-500/20 border border-sky-400/30 text-sky-300 flex items-center justify-center shrink-0">
+            ${icon("admin_panel_settings", "text-[24px]")}
+          </div>
           <div>
-            <h1 class="font-headline-md text-headline-md font-bold text-on-surface">Bảng phân quyền động</h1>
-            <p class="font-body-sm text-body-sm text-on-surface-variant">Chọn vai trò để chỉnh sửa · Di chuột vào icon để xem chú thích.</p>
+            <h1 class="text-lg font-bold text-white">Quản trị Phân quyền Động (RBAC &amp; Scope Matrix)</h1>
+            <p class="text-xs text-slate-400">Tách bạch quyền Cá nhân (ESS) &amp; Quản trị (M01–M10) · Lưu hàng loạt · Đồng bộ realtime SSE.</p>
           </div>
         </div>
-        <div class="flex flex-wrap items-center gap-space-xs">
-          <div class="inline-flex rounded-lg border border-outline-variant/70 bg-surface-container-low p-0.5">
-            <button type="button" data-action="view-mode" data-value="role" class="inline-flex items-center gap-1 rounded-md px-3 py-1.5 font-label-md text-label-md transition-colors ${state.viewMode === "role" ? "bg-primary-container text-on-primary" : "text-on-surface-variant hover:text-primary"}">${icon("person", "text-[16px]")} Theo vai trò</button>
-            <button type="button" data-action="view-mode" data-value="matrix" class="inline-flex items-center gap-1 rounded-md px-3 py-1.5 font-label-md text-label-md transition-colors ${state.viewMode === "matrix" ? "bg-primary-container text-on-primary" : "text-on-surface-variant hover:text-primary"}">${icon("grid_view", "text-[16px]")} Ma trận</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="inline-flex rounded-lg border border-white/10 bg-slate-950/60 p-0.5">
+            <button type="button" data-action="tab" data-value="matrix" class="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${state.activeTab === "matrix" ? "bg-sky-500/25 text-sky-200 border border-sky-400/30" : "text-slate-400 hover:text-white"}">
+              ${icon("grid_view", "text-[16px]")} Ma trận quyền
+            </button>
+            <button type="button" data-action="tab" data-value="audit" class="inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${state.activeTab === "audit" ? "bg-sky-500/25 text-sky-200 border border-sky-400/30" : "text-slate-400 hover:text-white"}">
+              ${icon("history", "text-[16px]")} Lịch sử thay đổi
+            </button>
           </div>
-          <button type="button" data-action="expand-all" data-tooltip="Mở rộng tất cả" class="rbac-icon-btn">${icon("expand_more")}</button>
-          <button type="button" data-action="collapse-all" data-tooltip="Thu gọn tất cả" class="rbac-icon-btn">${icon("expand_less")}</button>
-          <button type="button" data-action="reload" data-tooltip="Tải lại dữ liệu" class="rbac-icon-btn">${icon("refresh")}</button>
+          <button type="button" data-action="open-clone" class="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/25 transition-colors">
+            ${icon("content_copy", "text-[15px]")} Nhân bản vai trò
+          </button>
+          <button type="button" data-action="expand-all" data-tip="Mở rộng tất cả" class="rbac-icon-btn rbac-tip">${icon("unfold_more")}</button>
+          <button type="button" data-action="collapse-all" data-tip="Thu gọn tất cả" class="rbac-icon-btn rbac-tip">${icon("unfold_less")}</button>
+          <button type="button" data-action="reload" data-tip="Tải lại dữ liệu" class="rbac-icon-btn rbac-tip">${icon("refresh")}</button>
         </div>
       </div>
 
-      <div class="flex flex-wrap items-center gap-x-space-xl gap-y-space-sm rounded-xl border border-outline-variant/50 bg-surface-container-lowest/70 px-4 py-2.5">
-        ${statCard("group", "Vai trò", "rbacStatRoles", "bg-primary-fixed text-primary")}
-        ${statCard("key", "Quyền", "rbacStatPermissions", "bg-secondary-fixed text-on-secondary-fixed")}
-        ${statCard("shield", "Lượt gán", "rbacStatAssignments", "bg-tertiary-fixed text-on-tertiary-fixed")}
-        ${statCard("swap_horiz", "Thay đổi", "rbacStatChanges", "bg-[#dcfce7] text-[#166534]")}
+      <!-- KPI Strip -->
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div class="rbac-glass rounded-xl px-4 py-3 flex items-center gap-3">
+          <span class="w-9 h-9 rounded-lg bg-sky-500/15 text-sky-300 flex items-center justify-center">${icon("group")}</span>
+          <div><p class="text-[11px] text-slate-400">Vai trò</p><p id="rbacStatRoles" class="text-lg font-bold text-white tabular-nums">0</p></div>
+        </div>
+        <div class="rbac-glass rounded-xl px-4 py-3 flex items-center gap-3">
+          <span class="w-9 h-9 rounded-lg bg-violet-500/15 text-violet-300 flex items-center justify-center">${icon("key")}</span>
+          <div><p class="text-[11px] text-slate-400">Mã quyền</p><p id="rbacStatPermissions" class="text-lg font-bold text-white tabular-nums">0</p></div>
+        </div>
+        <div class="rbac-glass rounded-xl px-4 py-3 flex items-center gap-3">
+          <span class="w-9 h-9 rounded-lg bg-emerald-500/15 text-emerald-300 flex items-center justify-center">${icon("verified_user")}</span>
+          <div><p class="text-[11px] text-slate-400">Lượt cấp quyền</p><p id="rbacStatAssignments" class="text-lg font-bold text-white tabular-nums">0</p></div>
+        </div>
+        <div class="rbac-glass rounded-xl px-4 py-3 flex items-center gap-3">
+          <span class="w-9 h-9 rounded-lg bg-amber-500/15 text-amber-300 flex items-center justify-center">${icon("edit_note")}</span>
+          <div><p class="text-[11px] text-slate-400">Thay đổi chưa lưu</p><p id="rbacStatChanges" class="text-lg font-bold text-amber-300 tabular-nums">0</p></div>
+        </div>
       </div>
 
-      <div id="rbacRoleChips" class="flex flex-wrap gap-space-xs"></div>
+      <div id="rbacScopeWarningBanner"></div>
 
-      <div class="sticky top-0 z-30 rounded-xl border border-outline-variant/70 bg-surface-container-lowest/95 p-space-md shadow-sm backdrop-blur-md">
-        <div class="flex flex-wrap items-center gap-space-sm">
-          <div class="relative min-w-[220px] flex-1">
-            <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-outline">${icon("search", "text-[18px]")}</span>
-            <input id="rbacSearch" type="text" value="${escapeHtml(state.search)}" placeholder="Tìm mã quyền, tên quyền hoặc phân hệ..." class="w-full h-9 pl-8 pr-3 rounded-lg bg-surface-container-low font-body-md text-body-md text-on-surface placeholder:text-outline focus:outline-none focus:bg-surface-container-lowest focus:ring-1 focus:ring-primary" />
+      <!-- Sticky Toolbar -->
+      <div id="rbacToolbar" class="${state.activeTab === "matrix" ? "" : "hidden"} rbac-glass sticky top-0 z-30 rounded-xl p-3.5 shadow-lg space-y-3">
+        <div class="flex flex-wrap items-center gap-2.5">
+          <div class="relative flex-1 min-w-[220px]">
+            <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">${icon("search", "text-[18px]")}</span>
+            <input id="rbacSearch" type="text" value="${escapeHtml(state.search)}" placeholder="Tìm theo mã quyền (P31, ESS.PAYSLIP_VIEW), tên quyền hoặc phân hệ..." class="w-full h-9 pl-9 pr-3 rounded-lg border border-white/10 bg-slate-950/70 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60" />
           </div>
-          <select id="rbacModuleFilter" class="h-9 rounded-lg border border-outline-variant bg-surface-container-low px-3 font-body-md text-body-md text-on-surface focus:outline-none focus:ring-1 focus:ring-primary">
+          <select id="rbacModuleFilter" class="h-9 rounded-lg border border-white/10 bg-slate-950/70 px-3 text-xs text-slate-200 focus:outline-none focus:border-sky-400/60">
             <option value="ALL">Tất cả phân hệ</option>
             ${state.modules
               .map(
                 (module) =>
-                  `<option value="${escapeHtml(module.module_code)}" ${state.moduleFilter === module.module_code ? "selected" : ""}>${escapeHtml(module.module_label || module.module_code)}</option>`,
+                  `<option value="${escapeHtml(module.module_code)}" ${state.moduleFilter === module.module_code ? "selected" : ""}>${escapeHtml(module.module_code)} · ${escapeHtml(module.module_label || module.module_code)}</option>`,
               )
               .join("")}
           </select>
-          <div id="rbacActionFilters" class="flex flex-wrap items-center gap-space-xs"></div>
-        </div>
-        <div class="mt-space-sm flex flex-wrap items-center justify-between gap-space-sm border-t border-outline-variant/50 pt-space-sm">
-          <div class="flex flex-wrap items-center gap-space-xs">
-            <span class="rbac-legend-icon text-[#166534]" data-tooltip="Được phép: quyền đã được cấp cho vai trò này" aria-label="Được phép">${icon("check_circle", "text-[17px]")}</span>
-            <span class="rbac-legend-icon text-[#8a5a00]" data-tooltip="Chưa lưu: thay đổi của bạn chưa được gửi lên máy chủ" aria-label="Chưa lưu">${icon("edit_note", "text-[17px]")}</span>
-            <span class="rbac-legend-icon text-[#8a5a00]" data-tooltip="Không thể sửa: vai trò toàn quyền hệ thống" aria-label="Không thể sửa">${icon("lock", "text-[17px]")}</span>
-            <span class="rbac-legend-icon text-on-surface-variant" data-tooltip="Phạm vi dữ liệu: Tất cả · Phòng ban · Bản thân" aria-label="Phạm vi dữ liệu">${icon("public", "text-[17px]")}</span>
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-action="quick-filter" data-value="ALL" class="rbac-pill ${state.quickFilter === "ALL" ? "active" : ""}">Tất cả</button>
+            <button type="button" data-action="quick-filter" data-value="ENABLED" class="rbac-pill ${state.quickFilter === "ENABLED" ? "active" : ""}">Đang bật</button>
+            <button type="button" data-action="quick-filter" data-value="CHANGED" class="rbac-pill ${state.quickFilter === "CHANGED" ? "active" : ""}">Vừa thay đổi</button>
           </div>
-          <div id="rbacBulkActions" class="flex flex-wrap items-center gap-space-xs"></div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+          <div id="rbacActionFilters" class="flex flex-wrap items-center gap-1.5"></div>
+          <div class="flex items-center gap-3 text-[11px] text-slate-400">
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-emerald-500/30 border border-emerald-400/50"></span> ESS (Cá nhân)</span>
+            <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm bg-amber-500/30 border border-amber-400/60"></span> Vừa sửa</span>
+            <span class="inline-flex items-center gap-1 text-amber-300">${icon("lock", "text-[14px]")} SUPER_ADMIN khóa</span>
+          </div>
         </div>
       </div>
 
-      <div id="rbacTableArea" class="max-h-[64vh] overflow-auto rounded-xl border border-outline-variant/70 bg-surface-container-lowest shadow-sm"></div>
+      <!-- Content Area -->
+      <div id="rbacMainArea" class="rbac-glass rounded-xl overflow-hidden shadow-xl"></div>
+
+      <!-- Floating Dirty-State Bar -->
       <div id="rbacFloatingBar"></div>
+
+      <!-- Clone Role Modal -->
+      <div id="rbacCloneModalContainer"></div>
     </div>
   `;
 
@@ -402,258 +470,170 @@ const renderShell = () => {
     app.onclick = handleClick;
     app.onchange = handleChange;
     app.oninput = handleInput;
+    app.onsubmit = handleSubmit;
   }
 };
 
-const renderHead = () => `
-  <tr class="font-label-sm text-label-sm text-on-surface-variant">
-    <th class="min-w-[300px] border-b border-outline-variant px-4 py-3 text-left font-semibold">Quyền / Phân hệ</th>
-    ${state.roles
-      .map((role) => {
-        const locked = isLocked(role);
-        return `<th class="min-w-[165px] border-b border-l border-outline-variant px-3 py-3 text-left">
-          <div class="flex items-center justify-between gap-space-xs">
-            <div class="min-w-0">
-              <div class="rbac-tooltip block truncate font-headline-sm text-headline-sm font-semibold text-on-surface" tabindex="0" data-tooltip="${escapeHtml(`${role.name} · ${role.id}`)}" aria-label="${escapeHtml(`${role.name} · ${role.id}`)}">${escapeHtml(role.name)}</div>
-              <div class="rbac-tooltip truncate font-label-sm text-label-sm font-normal text-outline" tabindex="0" data-tooltip="${escapeHtml(`Mã vai trò: ${role.id}`)}" aria-label="${escapeHtml(`Mã vai trò: ${role.id}`)}">${escapeHtml(role.id)}</div>
-            </div>
-            <span class="shrink-0 rounded-full border border-outline-variant bg-surface-container-highest px-1.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant">${Number(role.user_count || 0)} NV</span>
-          </div>
-          <div class="mt-2">
-            ${
-              locked
-                ? `<span class="rbac-lock" data-tooltip="Toàn quyền hệ thống (không thể chỉnh sửa)">${icon("lock", "text-[14px]")}</span>`
-                : `<select data-role-scope="${escapeHtml(role.id)}" class="rbac-scope">
-                    ${Object.entries(SCOPE_LABELS)
-                      .map(
-                        ([value, label]) =>
-                          `<option value="${value}" ${state.draftScopes[role.id] === value ? "selected" : ""}>${label}</option>`,
-                      )
-                      .join("")}
-                  </select>`
-            }
-          </div>
-        </th>`;
-      })
-      .join("")}
-  </tr>
-`;
+const renderScopeWarnings = () => {
+  const box = document.getElementById("rbacScopeWarningBanner");
+  if (!box) return;
+  const warnings = state.roles
+    .filter((role) => !isLocked(role))
+    .map((role) => ({ role, conflicts: getRoleScopeConflicts(role.id) }))
+    .filter((item) => item.conflicts.length > 0);
+
+  if (!warnings.length) {
+    box.innerHTML = "";
+    return;
+  }
+
+  box.innerHTML = `
+    <div class="rounded-xl border border-amber-400/40 bg-amber-500/15 px-4 py-3 text-xs text-amber-100 flex items-start gap-3">
+      <span class="text-amber-300 mt-0.5">${icon("warning", "text-[20px]")}</span>
+      <div class="space-y-1">
+        <p class="font-bold text-amber-200">Cảnh báo xung đột Scope (SELF đang được gán quyền Quản trị)</p>
+        ${warnings
+          .map(
+            ({ role, conflicts }) =>
+              `<p>• Vai trò <strong>${escapeHtml(role.name)} (${escapeHtml(role.id)})</strong> đang có <code>data_scope = SELF</code> nhưng được gán <strong>${conflicts.length}</strong> quyền quản trị (<code>is_ess = false</code>): <span class="text-amber-200/90">${conflicts
+                .slice(0, 4)
+                .map((c) => escapeHtml(c.permission_code))
+                .join(", ")}${conflicts.length > 4 ? ` +${conflicts.length - 4}` : ""}</span>. Hãy nâng Scope lên DEPARTMENT/ALL hoặc gỡ các quyền quản trị.</p>`,
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+};
 
 const renderActionFilters = () => {
   const container = document.getElementById("rbacActionFilters");
   if (!container) return;
-  const actions = ["ALL", ...new Set(allPermissions().map((permission) => permission.action).filter(Boolean))];
+  const actions = [
+    "ALL",
+    ...new Set(allPermissions().map((permission) => permission.action).filter(Boolean)),
+  ];
   container.innerHTML = actions
     .map(
       (action) =>
-        `<button type="button" data-action="filter-action" data-value="${escapeHtml(action)}" class="rbac-filter-pill ${state.actionFilter === action ? "active" : ""}">${action === "ALL" ? "Tất cả" : escapeHtml(ACTION_LABELS[action] || action)}</button>`,
+        `<button type="button" data-action="filter-action" data-value="${escapeHtml(action)}" class="rbac-pill ${state.actionFilter === action ? "active" : ""}">${action === "ALL" ? "Mọi hành động" : escapeHtml(ACTION_LABELS[action] || action)}</button>`,
     )
     .join("");
 };
 
-const renderRoleChips = () => {
-  const container = document.getElementById("rbacRoleChips");
-  if (!container) return;
-  if (!state.roles.length) {
-    container.innerHTML = "";
-    return;
-  }
-
-  const total = allPermissions().length;
-  const permissionIds = new Set(allPermissions().map((permission) => permission.id));
-  container.innerHTML = state.roles
-    .map((role) => {
-      const locked = isLocked(role);
-      const selected = state.selectedRoleId === role.id;
-      const granted = (state.draftMatrix[role.id] || []).filter((id) => permissionIds.has(id)).length;
-      const changes = countRoleChanges(role.id);
-      const roleDetail = `${role.id} · ${granted}/${total} quyền · ${SCOPE_LABELS[state.draftScopes[role.id]] || state.draftScopes[role.id]}`;
-
-      return `<button type="button" data-action="select-role" data-value="${escapeHtml(role.id)}" data-tooltip="${escapeHtml(`${role.name} · ${roleDetail}${changes ? ` · ${changes} thay đổi` : ""}`)}" class="rbac-role-chip flex items-center gap-space-xs rounded-full border px-2.5 py-1.5 text-left transition-colors ${selected ? "border-primary bg-primary-fixed text-primary" : "border-outline-variant/70 bg-surface-container-lowest text-on-surface-variant hover:bg-surface-container-low"}" aria-label="${escapeHtml(roleDetail)}">
-        <span class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${locked ? "bg-[#fff4d6] text-[#8a5a00]" : "bg-secondary-container text-on-secondary-container"}">${icon(locked ? "lock" : "group", "text-[14px]")}</span>
-        <span class="max-w-[130px] truncate font-label-md text-label-md font-semibold">${escapeHtml(role.name)}</span>
-      </button>`;
-    })
-    .join("");
-};
-
-const renderBulkActions = () => {
-  const container = document.getElementById("rbacBulkActions");
-  if (!container) return;
-
-  const role = getSelectedRole();
-  if (state.viewMode === "matrix" || !role || isLocked(role)) {
-    container.innerHTML = "";
-    return;
-  }
-
-  container.innerHTML = `
-    <button type="button" data-action="select-visible" data-tooltip="Chọn tất cả quyền đang hiển thị cho vai trò này" class="rbac-icon-btn" aria-label="Chọn quyền đang hiện">${icon("done_all")}</button>
-    <button type="button" data-action="clear-visible" data-tooltip="Bỏ tất cả quyền đang hiển thị cho vai trò này" class="rbac-icon-btn" aria-label="Bỏ quyền đang hiện">${icon("remove_done")}</button>
-  `;
-};
-
-const renderRolePanel = () => {
-  const area = document.getElementById("rbacTableArea");
+const renderMatrixTable = () => {
+  const area = document.getElementById("rbacMainArea");
   if (!area) return;
 
-  const role = getSelectedRole();
-  if (!role) {
-    area.innerHTML = `<div class="px-4 py-12 text-center font-body-md text-body-md text-outline">Chọn một vai trò ở phía trên để bắt đầu.</div>`;
-    return;
-  }
-
   const modules = visibleModules();
-  const locked = isLocked(role);
-  const permissionIds = new Set(allPermissions().map((permission) => permission.id));
-  const granted = (state.draftMatrix[role.id] || []).filter((id) => permissionIds.has(id)).length;
-  const total = permissionIds.size;
   const changes = countChanges();
 
-  const header = `<div class="border-b border-outline-variant/50 bg-surface-container-lowest px-5 py-4">
-    <div class="flex flex-wrap items-center justify-between gap-space-md">
-      <div class="flex min-w-0 items-center gap-space-md">
-        <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-fixed text-primary">${icon("badge", "text-[20px]")}</span>
-        <div class="min-w-0">
-          <div class="truncate font-headline-md text-headline-md font-bold text-on-surface">${escapeHtml(role.name)}</div>
-          <div class="truncate font-label-sm text-label-sm text-on-surface-variant">${escapeHtml(role.id)} · ${Number(role.user_count || 0)} nhân viên · ${granted}/${total} quyền</div>
-        </div>
-      </div>
-      ${
-        locked
-          ? `<span class="inline-flex items-center gap-1 rounded-lg bg-[#fff4d6] px-3 py-2 font-label-md text-label-md text-[#8a5a00]" data-tooltip="Toàn quyền hệ thống, không thể chỉnh sửa">${icon("lock", "text-[16px]")} Toàn quyền hệ thống</span>`
-          : `<label class="flex items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant">
-              ${icon("public", "text-[16px]")} Phạm vi
-              <select data-role-scope="${escapeHtml(role.id)}" class="rbac-scope-role">
-                ${Object.entries(SCOPE_LABELS)
-                  .map(
-                    ([value, label]) =>
-                      `<option value="${value}" ${state.draftScopes[role.id] === value ? "selected" : ""}>${label}</option>`,
-                  )
-                  .join("")}
-              </select>
-            </label>`
-      }
-    </div>
-  </div>`;
-
-  if (!modules.length) {
-    area.innerHTML = `${header}<div class="px-4 py-12 text-center font-body-md text-body-md text-outline">Không có quyền nào khớp bộ lọc.</div>`;
-    return;
-  }
-
-  const cards = modules
-    .map((module) => {
-      const collapsed = state.collapsed.has(module.module_code);
-      const selectedCount = module.permissions.filter((permission) =>
-        (state.draftMatrix[role.id] || []).includes(permission.id),
-      ).length;
-      const allSelected = selectedCount === module.permissions.length && selectedCount > 0;
-      const moduleIcon = MODULE_ICONS[module.module_code] || "widgets";
-      const moduleLabel = module.module_label || module.module_code;
-
-      const rows = collapsed
-        ? ""
-        : module.permissions
-            .map((permission) => {
-              const enabled = (state.draftMatrix[role.id] || []).includes(permission.id);
-              const dirty = changes.changedCells.has(`${role.id}:${permission.id}`);
-              const actionIcon = ACTION_ICONS[permission.action] || "check_small";
-              const actionLabel = ACTION_LABELS[permission.action] || permission.action || "—";
-              const fullMeta = `${permission.id} · ${permission.permission_code} · ${actionLabel}`;
-              const toggle = locked
-                ? `<span class="rbac-legend-icon text-[#166534]" data-tooltip="Toàn quyền hệ thống">${icon("lock", "text-[18px]")}</span>`
-                : `<button type="button" data-action="toggle-permission" data-role-id="${escapeHtml(role.id)}" data-permission-id="${escapeHtml(permission.id)}" aria-pressed="${enabled}" data-tooltip="${enabled ? "Được phép — nhấn để bỏ quyền" : "Không được phép — nhấn để cấp quyền"}" class="rbac-toggle-icon ${enabled ? "bg-primary-fixed text-primary" : "bg-surface-container-low text-outline"}">${icon(enabled ? "check_circle" : "radio_button_unchecked", "text-[21px]")}</button>`;
-
-              return `<div class="flex items-start justify-between gap-space-md px-5 py-3.5 transition-colors hover:bg-surface-container-low/40">
-                <div class="flex min-w-0 items-start gap-space-md">
-                  <span class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${enabled ? "bg-secondary-fixed text-on-secondary-fixed" : "bg-surface-container-low text-outline"}">${icon(actionIcon, "text-[17px]")}</span>
+  const thead = `
+    <thead>
+      <tr class="text-xs text-slate-300">
+        <th class="min-w-[320px] border-b border-white/10 px-4 py-3 text-left font-semibold">
+          Phân hệ / Quyền hạn
+        </th>
+        ${state.roles
+          .map((role) => {
+            const locked = isLocked(role);
+            const conflicts = getRoleScopeConflicts(role.id);
+            const scopeDirty =
+              !locked && state.originalScopes[role.id] !== state.draftScopes[role.id];
+            return `
+              <th class="min-w-[185px] border-b border-l border-white/10 px-3 py-3 text-left align-top">
+                <div class="flex items-start justify-between gap-1.5">
                   <div class="min-w-0">
-                    <div class="flex items-center gap-space-xs">
-                      <span class="rbac-tooltip truncate font-body-md text-body-md font-medium text-on-surface" tabindex="0" data-tooltip="${escapeHtml(permission.name)}" aria-label="${escapeHtml(permission.name)}">${escapeHtml(permission.name)}</span>
-                      ${dirty ? `<span class="rbac-legend-icon !h-5 !w-5 text-[#8a5a00]" data-tooltip="Thay đổi chưa lưu">${icon("edit_note", "text-[13px]")}</span>` : ""}
-                    </div>
-                    <div class="rbac-tooltip mt-0.5 flex flex-wrap items-center gap-space-xs font-label-sm text-label-sm text-outline" tabindex="0" data-tooltip="${escapeHtml(fullMeta)}" aria-label="${escapeHtml(fullMeta)}">
-                      <span>${escapeHtml(permission.id)}</span><span>·</span><span>${escapeHtml(permission.permission_code)}</span><span>·</span><span>${escapeHtml(actionLabel)}</span>
+                    <div class="truncate text-xs font-bold text-white" title="${escapeHtml(role.name)}">${escapeHtml(role.name)}</div>
+                    <div class="flex items-center gap-1.5 mt-0.5">
+                      <span class="text-[10px] font-mono text-slate-400">${escapeHtml(role.id)}</span>
+                      <span class="rounded-full bg-slate-800 border border-white/10 px-1.5 py-0.5 text-[10px] text-slate-300">${Number(role.user_count || 0)} NV</span>
                     </div>
                   </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" data-action="preview-role" data-role-id="${escapeHtml(role.id)}" data-tip="Xem thử giao diện vai trò này" class="rbac-icon-btn rbac-tip !w-7 !h-7 text-sky-300 hover:text-sky-200">
+                      ${icon("visibility", "text-[15px]")}
+                    </button>
+                    ${
+                      !role.is_system && Number(role.user_count || 0) === 0
+                        ? `<button type="button" data-action="delete-role" data-role-id="${escapeHtml(role.id)}" data-tip="Xóa vai trò tùy chỉnh" class="rbac-icon-btn rbac-tip !w-7 !h-7 text-rose-300 hover:text-rose-200">${icon("delete", "text-[15px]")}</button>`
+                        : ""
+                    }
+                  </div>
                 </div>
-                ${toggle}
-              </div>`;
-            })
-            .join("");
-
-      return `<section class="overflow-hidden rounded-xl border bg-surface-container-lowest transition-colors ${collapsed ? "border-outline-variant/50" : "border-outline-variant shadow-sm ring-1 ring-outline-variant/20"}">
-        <div class="flex items-center justify-between gap-space-md px-5 py-4">
-          <button type="button" data-action="toggle-module" data-module="${escapeHtml(module.module_code)}" class="flex min-w-0 items-center gap-space-md text-left">
-            <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-fixed text-primary">${icon(moduleIcon, "text-[19px]")}</span>
-            <span class="min-w-0">
-              <span class="rbac-tooltip block truncate font-headline-sm text-headline-sm font-semibold text-on-surface" tabindex="0" data-tooltip="${escapeHtml(moduleLabel)}" aria-label="${escapeHtml(moduleLabel)}">${escapeHtml(moduleLabel)}</span>
-              <span class="block truncate font-label-sm text-label-sm text-outline">${escapeHtml(module.module_code)} · ${module.permissions.length} quyền</span>
-            </span>
-            <span class="shrink-0 text-outline">${icon(collapsed ? "chevron_right" : "expand_more", "text-[18px]")}</span>
-          </button>
-          <div class="flex shrink-0 items-center gap-space-xs">
-            <span class="rounded-full bg-surface-container-low px-2 py-1 font-label-sm text-label-sm text-on-surface-variant">${selectedCount}/${module.permissions.length}</span>
-            ${
-              locked
-                ? ""
-                : `<button type="button" data-action="toggle-module-permissions" data-module="${escapeHtml(module.module_code)}" data-role-id="${escapeHtml(role.id)}" data-tooltip="${allSelected ? "Bỏ chọn cả nhóm" : "Chọn cả nhóm"}" class="rbac-icon-btn" aria-label="${allSelected ? "Bỏ chọn cả nhóm" : "Chọn cả nhóm"}">${icon(allSelected ? "remove_done" : "done_all")}</button>`
-            }
-          </div>
-        </div>
-        ${collapsed ? "" : `<div class="border-t border-outline-variant/40">${rows}</div>`}
-      </section>`;
-    })
-    .join("");
-
-  area.innerHTML = `${header}<div class="flex flex-col gap-space-md p-space-md xl:p-space-xl">${cards}</div>`;
-};
-
-const renderTable = () => {
-  const area = document.getElementById("rbacTableArea");
-  if (!area) return;
-
-  area.innerHTML = `<table class="rbac-table w-full border-collapse text-left" style="min-width:${Math.max(1000, 300 + state.roles.length * 165)}px"><thead>${renderHead()}</thead><tbody id="rbacBody"></tbody></table>`;
-  const body = document.getElementById("rbacBody");
-  if (!body) return;
-  const modules = visibleModules();
-  const changes = countChanges();
+                <div class="mt-2 flex items-center gap-1.5">
+                  ${
+                    locked
+                      ? `<span class="inline-flex items-center gap-1 rounded-md border border-amber-400/40 bg-amber-500/15 px-2 py-1 text-[10px] font-semibold text-amber-200">${icon("lock", "text-[13px]")} Toàn quyền (ALL)</span>`
+                      : `<select data-role-scope="${escapeHtml(role.id)}" class="rbac-scope-select ${scopeDirty ? "!border-amber-400 !bg-amber-500/15" : ""} ${conflicts.length ? "!border-rose-400" : ""}">
+                          ${Object.entries(SCOPE_LABELS)
+                            .map(
+                              ([value, label]) =>
+                                `<option value="${value}" ${state.draftScopes[role.id] === value ? "selected" : ""}>${label}</option>`,
+                            )
+                            .join("")}
+                        </select>`
+                  }
+                </div>
+                ${
+                  !locked
+                    ? `<div class="mt-1.5 flex items-center justify-between gap-1">
+                        <button type="button" data-action="toggle-view-col" data-role-id="${escapeHtml(role.id)}" class="text-[10px] font-medium text-sky-300 hover:text-sky-200 hover:underline inline-flex items-center gap-0.5">
+                          ${icon("done_all", "text-[13px]")} Chọn nhanh VIEW
+                        </button>
+                        ${
+                          conflicts.length
+                            ? `<span class="rbac-tip text-amber-300 inline-flex items-center gap-0.5 text-[10px] font-semibold" data-tip="Có ${conflicts.length} quyền quản trị trên scope SELF">${icon("warning", "text-[14px]")} ${conflicts.length}</span>`
+                            : ""
+                        }
+                      </div>`
+                    : ""
+                }
+              </th>
+            `;
+          })
+          .join("")}
+      </tr>
+    </thead>
+  `;
 
   if (!modules.length) {
-    body.innerHTML = `<tr><td colspan="${state.roles.length + 1}" class="px-4 py-12 text-center font-body-md text-body-md text-outline">Không có quyền nào khớp bộ lọc.</td></tr>`;
+    area.innerHTML = `<div class="max-h-[65vh] overflow-auto"><table class="rbac-matrix-table w-full border-collapse">${thead}<tbody><tr><td colspan="${state.roles.length + 1}" class="px-4 py-12 text-center text-sm text-slate-400">Không tìm thấy quyền nào khớp bộ lọc.</td></tr></tbody></table></div>`;
     return;
   }
 
-  body.innerHTML = modules
+  const tbodyRows = modules
     .map((module) => {
       const collapsed = state.collapsed.has(module.module_code);
-      const totalCount = (
-        state.modules.find((item) => item.module_code === module.module_code)?.permissions || []
-      ).length;
+      const isEssMod = Boolean(module.is_ess || module.module_code === "M11_ESS");
       const moduleHeader = `
-        <tr class="rbac-module-row bg-surface-container-low">
-          <td class="border-b border-outline-variant px-4 py-3">
-            <button type="button" data-action="toggle-module" data-module="${escapeHtml(module.module_code)}" class="flex items-center gap-space-xs text-left font-headline-sm text-headline-sm font-semibold text-on-surface hover:text-primary">
-              <span class="text-outline">${icon(collapsed ? "chevron_right" : "expand_more", "text-[16px]")}</span>
-              <span class="rbac-tooltip min-w-0 truncate" tabindex="0" data-tooltip="${escapeHtml(`${module.module_code} · ${module.module_label || module.module_code}`)}" aria-label="${escapeHtml(`${module.module_code} · ${module.module_label || module.module_code}`)}">${escapeHtml(module.module_code)} · ${escapeHtml(module.module_label || module.module_code)}</span>
-              <span class="rounded-full border border-outline-variant bg-surface-container-lowest px-1.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant">${module.permissions.length}/${totalCount} quyền</span>
+        <tr class="rbac-module-row bg-slate-800/80">
+          <td class="border-b border-white/10 px-4 py-2.5">
+            <button type="button" data-action="toggle-module" data-module="${escapeHtml(module.module_code)}" class="flex items-center gap-2 text-left text-xs font-bold text-white hover:text-sky-300">
+              <span class="text-slate-400">${icon(collapsed ? "chevron_right" : "expand_more", "text-[18px]")}</span>
+              <span>${escapeHtml(module.module_code)} · ${escapeHtml(module.module_label || module.module_code)}</span>
+              ${
+                isEssMod
+                  ? '<span class="rounded-full bg-emerald-500/20 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">ESS Cá nhân</span>'
+                  : '<span class="rounded-full bg-slate-700/80 border border-white/10 px-2 py-0.5 text-[10px] font-medium text-slate-300">Quản trị</span>'
+              }
+              <span class="text-[11px] font-normal text-slate-400">(${module.permissions.length} quyền)</span>
             </button>
           </td>
           ${state.roles
             .map((role) => {
               if (isLocked(role)) {
-                return `<td class="border-b border-l border-outline-variant px-3 py-3 text-center"><span class="rbac-lock" data-tooltip="Toàn quyền hệ thống (không thể chỉnh sửa)">${icon("lock", "text-[14px]")}</span></td>`;
+                return `<td class="border-b border-l border-white/10 px-3 py-2.5 text-center"><span class="inline-flex text-amber-300/80">${icon("lock", "text-[16px]")}</span></td>`;
               }
-              const selected = module.permissions.filter((permission) =>
-                (state.draftMatrix[role.id] || []).includes(permission.id),
+              const selectedCount = module.permissions.filter((perm) =>
+                (state.draftMatrix[role.id] || []).includes(perm.id),
               ).length;
-              const checked = selected === module.permissions.length && selected > 0;
-              return `<td class="border-b border-l border-outline-variant px-3 py-3 text-center">
-                <span class="rbac-group-check rbac-tooltip" data-tooltip="Chọn hoặc bỏ tất cả quyền đang hiển thị trong nhóm" aria-label="Chọn hoặc bỏ tất cả quyền đang hiển thị trong nhóm">
-                  <input type="checkbox" class="rbac-check" data-group-module="${escapeHtml(module.module_code)}" data-role-id="${escapeHtml(role.id)}" ${checked ? "checked" : ""} />
-                </span>
-              </td>`;
+              const checked = selectedCount === module.permissions.length && selectedCount > 0;
+              return `
+                <td class="border-b border-l border-white/10 px-3 py-2.5 text-center">
+                  <input type="checkbox" class="rbac-check" data-group-module="${escapeHtml(module.module_code)}" data-role-id="${escapeHtml(role.id)}" ${checked ? "checked" : ""} title="Chọn/bỏ cả phân hệ này" />
+                </td>
+              `;
             })
             .join("")}
         </tr>
@@ -661,109 +641,255 @@ const renderTable = () => {
 
       if (collapsed) return moduleHeader;
 
-      const rows = module.permissions
+      const permRows = module.permissions
         .map((permission) => {
+          const tone = ACTION_TONES[permission.action] || ACTION_TONES.VIEW;
+          const actionLabel = ACTION_LABELS[permission.action] || permission.action || "—";
           const cells = state.roles
             .map((role) => {
               if (isLocked(role)) {
-                return `<td class="border-b border-l border-outline-variant/70 px-3 py-2 text-center"><span class="rbac-lock" data-tooltip="Toàn quyền hệ thống (không thể chỉnh sửa)">${icon("lock", "text-[14px]")}</span></td>`;
+                return `<td class="border-b border-l border-white/5 px-3 py-2 text-center"><span class="inline-flex text-amber-300/70" title="SUPER_ADMIN khóa bảo vệ">${icon("lock", "text-[15px]")}</span></td>`;
               }
               const checked = (state.draftMatrix[role.id] || []).includes(permission.id);
               const dirty = changes.changedCells.has(`${role.id}:${permission.id}`);
-              return `<td class="border-b border-l border-outline-variant/70 px-3 py-2 text-center ${dirty ? "bg-[#fff4d6] ring-1 ring-inset ring-[#e0a800]" : ""}">
-                <input type="checkbox" class="rbac-check" data-permission-id="${escapeHtml(permission.id)}" data-role-id="${escapeHtml(role.id)}" ${checked ? "checked" : ""} />
-              </td>`;
+              const conflict =
+                checked && !permission.is_ess && state.draftScopes[role.id] === "SELF";
+              return `
+                <td class="border-b border-l border-white/5 px-3 py-2 text-center ${
+                  conflict
+                    ? "bg-rose-500/20 ring-1 ring-inset ring-rose-400/60"
+                    : dirty
+                      ? "bg-amber-500/15 ring-1 ring-inset ring-amber-400/60"
+                      : ""
+                }">
+                  <input type="checkbox" class="rbac-check" data-permission-id="${escapeHtml(permission.id)}" data-role-id="${escapeHtml(role.id)}" ${checked ? "checked" : ""} />
+                </td>
+              `;
             })
             .join("");
 
-          const tone = ACTION_TONES[permission.action] || ACTION_TONES.VIEW;
-          const actionLabel = ACTION_LABELS[permission.action] || permission.action || "—";
-          const fullMeta = `${permission.id} · ${permission.permission_code} · ${actionLabel}`;
-          return `<tr class="transition-colors hover:bg-surface-container-low/60">
-            <td class="border-b border-outline-variant/70 px-4 py-2">
-              <div class="rbac-tooltip truncate font-body-md text-body-md font-medium text-on-surface" tabindex="0" data-tooltip="${escapeHtml(permission.name)}" aria-label="${escapeHtml(permission.name)}">${escapeHtml(permission.name)}</div>
-              <div class="rbac-tooltip mt-0.5 flex flex-wrap items-center gap-space-xs font-label-sm text-label-sm text-on-surface-variant" tabindex="0" data-tooltip="${escapeHtml(fullMeta)}" aria-label="${escapeHtml(fullMeta)}">
-                <span>${escapeHtml(permission.id)}</span><span>·</span><span>${escapeHtml(permission.permission_code)}</span>
-                <span class="rounded-full border px-1.5 py-0.5 ${tone}">${escapeHtml(actionLabel)}</span>
-              </div>
-            </td>
-            ${cells}
-          </tr>`;
+          return `
+            <tr class="hover:bg-white/[0.03] transition-colors">
+              <td class="border-b border-white/5 px-4 py-2.5">
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-medium text-slate-100">${escapeHtml(permission.name)}</span>
+                  ${permission.is_ess ? '<span class="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">ESS</span>' : ""}
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                  <span class="font-mono text-slate-300">${escapeHtml(permission.id)}</span>
+                  <span>·</span>
+                  <span class="font-mono">${escapeHtml(permission.permission_code)}</span>
+                  <span class="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${tone}">${escapeHtml(actionLabel)}</span>
+                </div>
+              </td>
+              ${cells}
+            </tr>
+          `;
         })
         .join("");
 
-      return moduleHeader + rows;
+      return moduleHeader + permRows;
     })
     .join("");
 
-  body.querySelectorAll("input[data-group-module]").forEach((input) => {
+  area.innerHTML = `
+    <div class="max-h-[65vh] overflow-auto">
+      <table class="rbac-matrix-table w-full border-collapse" style="min-width:${Math.max(1050, 320 + state.roles.length * 185)}px">
+        ${thead}
+        <tbody>${tbodyRows}</tbody>
+      </table>
+    </div>
+  `;
+
+  area.querySelectorAll("input[data-group-module]").forEach((input) => {
     const moduleCode = input.dataset.groupModule;
     const roleId = input.dataset.roleId;
     const module = modules.find((item) => item.module_code === moduleCode);
     if (!module) return;
-    const selected = module.permissions.filter((permission) =>
-      (state.draftMatrix[roleId] || []).includes(permission.id),
+    const selected = module.permissions.filter((perm) =>
+      (state.draftMatrix[roleId] || []).includes(perm.id),
     ).length;
     input.indeterminate = selected > 0 && selected < module.permissions.length;
   });
 };
 
-const renderMatrix = () => {
-  hideTooltip();
-  renderRoleChips();
-  renderBulkActions();
-  if (state.viewMode === "role") renderRolePanel();
-  else renderTable();
+const renderAuditPanel = () => {
+  const area = document.getElementById("rbacMainArea");
+  if (!area) return;
+
+  if (state.auditLoading) {
+    area.innerHTML = `<div class="p-10 text-center text-sm text-slate-400">Đang tải lịch sử thay đổi phân quyền...</div>`;
+    return;
+  }
+
+  if (!state.auditLogs.length) {
+    area.innerHTML = `<div class="p-10 text-center text-sm text-slate-400">Chưa có lịch sử thay đổi phân quyền nào được ghi nhận.</div>`;
+    return;
+  }
+
+  const formatTime = (value) => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? String(value || "") : date.toLocaleString("vi-VN");
+  };
+
+  area.innerHTML = `
+    <div class="max-h-[65vh] overflow-auto divide-y divide-white/10">
+      ${state.auditLogs
+        .map((log) => {
+          const badge = AUDIT_ACTION_LABELS[log.action] || {
+            label: log.action,
+            tone: "bg-slate-500/20 text-slate-300 border-slate-400/30",
+          };
+          const beforeCount = Array.isArray(log.before?.permission_ids)
+            ? log.before.permission_ids.length
+            : null;
+          const afterCount = Array.isArray(log.after?.permission_ids)
+            ? log.after.permission_ids.length
+            : null;
+          return `
+            <div class="p-4 hover:bg-white/[0.02] transition-colors">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="rounded-full border px-2 py-0.5 text-[10px] font-bold ${badge.tone}">${escapeHtml(badge.label)}</span>
+                  <span class="text-xs font-bold text-white">${escapeHtml(log.target_role_name)}</span>
+                  <span class="text-[11px] font-mono text-slate-400">(${escapeHtml(log.target_role_id)})</span>
+                  <span class="text-xs text-slate-400">bởi <strong class="text-slate-200">${escapeHtml(log.actor_name)}</strong></span>
+                </div>
+                <span class="text-[11px] text-slate-400 tabular-nums">${escapeHtml(formatTime(log.created_at))}</span>
+              </div>
+              <div class="mt-2 grid gap-2 md:grid-cols-2 text-[11px]">
+                <div class="rounded-lg border border-white/10 bg-slate-950/60 p-2.5">
+                  <p class="font-semibold text-slate-400 mb-1">Trước thay đổi ${beforeCount !== null ? `(${beforeCount} quyền)` : ""}</p>
+                  <pre class="overflow-x-auto text-[10px] text-slate-300 whitespace-pre-wrap">${escapeHtml(JSON.stringify(log.before, null, 2))}</pre>
+                </div>
+                <div class="rounded-lg border border-sky-400/20 bg-sky-950/25 p-2.5">
+                  <p class="font-semibold text-sky-300 mb-1">Sau thay đổi ${afterCount !== null ? `(${afterCount} quyền)` : ""}</p>
+                  <pre class="overflow-x-auto text-[10px] text-sky-100 whitespace-pre-wrap">${escapeHtml(JSON.stringify(log.after, null, 2))}</pre>
+                </div>
+              </div>
+            </div>
+          `;
+        })
+        .join("")}
+    </div>
+  `;
+};
+
+const renderCloneModal = () => {
+  const container = document.getElementById("rbacCloneModalContainer");
+  if (!container) return;
+  if (!state.cloneModalOpen) {
+    container.innerHTML = "";
+    return;
+  }
+
+  container.innerHTML = `
+    <div class="fixed inset-0 z-[270] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div class="rbac-glass w-full max-w-md rounded-2xl p-5 shadow-2xl border border-white/15 text-slate-100">
+        <div class="flex items-center justify-between border-b border-white/10 pb-3">
+          <h3 class="text-base font-bold text-white flex items-center gap-2">
+            ${icon("content_copy", "text-emerald-300 text-[20px]")} Nhân bản vai trò mới
+          </h3>
+          <button type="button" data-action="close-clone" class="text-slate-400 hover:text-white">${icon("close")}</button>
+        </div>
+        <form id="rbacCloneForm" class="mt-4 space-y-3 text-xs">
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Sao chép quyền từ vai trò</label>
+            <select name="source_role_id" required class="w-full h-9 rounded-lg border border-white/15 bg-slate-950 px-3 text-slate-100">
+              ${state.roles
+                .map(
+                  (role) =>
+                    `<option value="${escapeHtml(role.id)}">${escapeHtml(role.name)} (${escapeHtml(role.id)} · ${(state.originalMatrix[role.id] || []).length} quyền)</option>`,
+                )
+                .join("")}
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Mã vai trò mới (VD: TEAM_LEAD)</label>
+            <input name="new_role_id" required pattern="[A-Za-z0-9_]{2,30}" placeholder="TEAM_LEAD" class="w-full h-9 rounded-lg border border-white/15 bg-slate-950 px-3 text-slate-100 uppercase font-mono" />
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Tên hiển thị</label>
+            <input name="name" required placeholder="Trưởng nhóm (Team Lead)" class="w-full h-9 rounded-lg border border-white/15 bg-slate-950 px-3 text-slate-100" />
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Phạm vi dữ liệu (data_scope)</label>
+            <select name="data_scope" class="w-full h-9 rounded-lg border border-white/15 bg-slate-950 px-3 text-slate-100">
+              <option value="SELF">Bản thân (SELF)</option>
+              <option value="DEPARTMENT" selected>Phòng ban (DEPARTMENT)</option>
+              <option value="ALL">Toàn công ty (ALL)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-300 mb-1 font-medium">Mô tả</label>
+            <input name="description" placeholder="Mô tả ngắn vai trò..." class="w-full h-9 rounded-lg border border-white/15 bg-slate-950 px-3 text-slate-100" />
+          </div>
+          <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+            <button type="button" data-action="close-clone" class="rounded-lg border border-white/15 px-3 py-2 text-slate-300 hover:bg-white/10">Hủy</button>
+            <button type="submit" class="rounded-lg bg-emerald-500 px-4 py-2 font-bold text-slate-950 hover:bg-emerald-400">Tạo vai trò</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
 };
 
 const renderStats = () => {
   const changes = countChanges();
-  const setValue = (id, value) => {
-    const element = document.getElementById(id);
-    if (element) element.textContent = String(value);
+  const setVal = (id, value) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = String(value);
   };
-  setValue("rbacStatRoles", state.roles.length);
-  setValue("rbacStatPermissions", allPermissions().length);
-  setValue("rbacStatAssignments", Object.values(state.matrix).reduce((sum, ids) => sum + ids.length, 0));
-  setValue("rbacStatChanges", changes.total);
+  setVal("rbacStatRoles", state.roles.length);
+  setVal("rbacStatPermissions", allPermissions().length);
+  setVal(
+    "rbacStatAssignments",
+    Object.values(state.matrix).reduce((sum, ids) => sum + ids.length, 0),
+  );
+  setVal("rbacStatChanges", changes.total);
 };
 
 const renderFloatingBar = () => {
   const bar = document.getElementById("rbacFloatingBar");
   if (!bar) return;
   const changes = countChanges();
-  if (!changes.total) {
+  if (!changes.total || state.activeTab !== "matrix") {
     bar.innerHTML = "";
     return;
   }
-
   const scopeText = changes.scopes ? ` · ${changes.scopes} phạm vi` : "";
   bar.innerHTML = `
-    <div class="fixed bottom-5 left-1/2 z-[250] flex -translate-x-1/2 items-center gap-space-md rounded-xl border border-white/10 bg-inverse-surface px-4 py-3 shadow-xl">
-      <span class="h-2 w-2 rounded-full bg-[#ffb020]"></span>
-      <span class="font-label-md text-label-md text-inverse-on-surface">Đang thay đổi ${changes.permissions} quyền trên ${changes.roles} vai trò${scopeText}</span>
-      <button type="button" data-action="undo" class="inline-flex items-center gap-space-xs rounded-lg border border-white/20 px-3 py-1.5 font-label-md text-label-md text-inverse-on-surface hover:bg-white/10">${icon("undo", "text-[16px]")} Hoàn tác</button>
-      <button type="button" data-action="save" class="inline-flex items-center gap-space-xs rounded-lg bg-primary px-3 py-1.5 font-label-md text-label-md text-on-primary hover:bg-primary-container">${icon("save", "text-[16px]")} ${state.loading ? "Đang lưu..." : "Lưu phân quyền"}</button>
+    <div class="fixed bottom-5 left-1/2 z-[260] flex -translate-x-1/2 flex-wrap items-center gap-3 rounded-2xl border border-amber-400/40 bg-slate-950/95 px-5 py-3 shadow-2xl backdrop-blur-md">
+      <span class="h-2.5 w-2.5 rounded-full bg-amber-400 animate-pulse"></span>
+      <span class="text-xs font-medium text-slate-100">Đang thay đổi <strong class="text-amber-300">${changes.permissions}</strong> quyền trên <strong class="text-amber-300">${changes.roles}</strong> vai trò${scopeText}</span>
+      <button type="button" data-action="undo" class="inline-flex items-center gap-1 rounded-lg border border-white/20 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-white/10">
+        ${icon("undo", "text-[15px]")} Hủy bỏ
+      </button>
+      <button type="button" data-action="save" ${state.loading ? "disabled" : ""} class="inline-flex items-center gap-1 rounded-lg bg-sky-500 px-4 py-1.5 text-xs font-bold text-slate-950 hover:bg-sky-400 disabled:opacity-50">
+        ${icon("save", "text-[15px]")} ${state.loading ? "Đang lưu..." : "Lưu thay đổi"}
+      </button>
     </div>
   `;
 };
 
-const renderAll = () => {
-  renderActionFilters();
-  renderMatrix();
+const refreshDraftUi = () => {
+  renderScopeWarnings();
+  if (state.activeTab === "matrix") renderMatrixTable();
+  else renderAuditPanel();
   renderStats();
   renderFloatingBar();
 };
 
-const refreshDraftUi = () => {
-  renderMatrix();
-  renderStats();
-  renderFloatingBar();
+const renderAll = () => {
+  renderActionFilters();
+  renderCloneModal();
+  refreshDraftUi();
 };
 
 const buildStateFromData = (data) => {
-  state.roles = data.roles ||[];
+  state.roles = data.roles || [];
   state.modules = data.modules || [];
+  state.permissions = data.permissions || [];
   state.matrix = data.matrix || {};
   state.totals = data.totals || state.totals;
 
@@ -779,27 +905,31 @@ const buildStateFromData = (data) => {
     state.originalScopes[role.id] = role.data_scope;
     state.draftScopes[role.id] = role.data_scope;
   });
+};
 
-  if (!state.roles.some((role) => role.id === state.selectedRoleId)) {
-    state.selectedRoleId = state.roles.find((role) => !isLocked(role))?.id || state.roles[0]?.id || null;
-  }
-
-  if (!state.collapsed.size && state.modules.length) {
-    state.modules.forEach((module, index) => {
-      if (index > 0) state.collapsed.add(module.module_code);
-    });
+const loadAuditLogs = async () => {
+  try {
+    state.auditLoading = true;
+    renderAuditPanel();
+    const response = await api.get("/api/v1/rbac/audit-logs", { params: { limit: 60 } });
+    state.auditLogs = unwrap(response) || [];
+  } catch (error) {
+    showToast(getErrorMessage(error), "error");
+  } finally {
+    state.auditLoading = false;
+    renderAuditPanel();
   }
 };
 
 const loadData = async ({ silent = false } = {}) => {
   try {
     state.loading = true;
-    const response = await api.get("/rbac/matrix");
+    const response = await api.get("/api/v1/rbac/matrix");
     const data = unwrap(response);
     buildStateFromData(data);
     renderShell();
     renderAll();
-    if (!silent) showToast("Đã tải ma trận phân quyền");
+    if (!silent) showToast("Đã tải ma trận phân quyền mới nhất");
   } catch (error) {
     showToast(getErrorMessage(error), "error");
   } finally {
@@ -810,14 +940,14 @@ const loadData = async ({ silent = false } = {}) => {
 
 const refreshSession = async () => {
   try {
-    const response = await api.get("/auth/me");
+    const response = await api.get("/api/v1/auth/me");
     const user = response?.data?.user;
     if (user) {
       sessionStorage.setItem(USER_KEY, JSON.stringify(user));
       window.dispatchEvent(new CustomEvent("hrm:user-updated", { detail: user }));
     }
   } catch {
-    showToast("Đã lưu phân quyền nhưng không thể làm mới phiên người dùng", "error");
+    return;
   }
 };
 
@@ -825,38 +955,33 @@ const saveChanges = async () => {
   const changes = countChanges();
   if (!changes.total || state.loading) return;
 
+  const updates = [];
+  state.roles.forEach((role) => {
+    if (isLocked(role)) return;
+    const original = new Set(state.originalMatrix[role.id] || []);
+    const draft = new Set(state.draftMatrix[role.id] || []);
+    const permChanged =
+      original.size !== draft.size || [...original].some((id) => !draft.has(id));
+    const scopeChanged = state.originalScopes[role.id] !== state.draftScopes[role.id];
+
+    if (permChanged || scopeChanged) {
+      const entry = { role_id: role.id };
+      if (permChanged) entry.permission_ids = [...draft];
+      if (scopeChanged) entry.data_scope = state.draftScopes[role.id];
+      updates.push(entry);
+    }
+  });
+
+  if (!updates.length) return;
+
   state.loading = true;
   renderFloatingBar();
 
   try {
-    const tasks = [];
-
-    state.roles.forEach((role) => {
-      if (isLocked(role)) return;
-      const original = new Set(state.originalMatrix[role.id] || []);
-      const draft = new Set(state.draftMatrix[role.id] || []);
-      const permissionChanged = original.size !== draft.size || [...original].some((id) => !draft.has(id));
-      if (permissionChanged) {
-        tasks.push(
-          api.put(`/rbac/roles/${encodeURIComponent(role.id)}/permissions`, {
-            permission_ids: [...draft],
-          }),
-        );
-      }
-
-      if (state.originalScopes[role.id] !== state.draftScopes[role.id]) {
-        tasks.push(
-          api.patch(`/rbac/roles/${encodeURIComponent(role.id)}/scope`, {
-            data_scope: state.draftScopes[role.id],
-          }),
-        );
-      }
-    });
-
-    await Promise.all(tasks);
+    await api.put("/api/v1/rbac/roles/batch", { updates });
     await loadData({ silent: true });
     await refreshSession();
-    showToast("Đã lưu phân quyền và làm mới phiên người dùng");
+    showToast("Đã lưu thay đổi phân quyền và phát đồng bộ realtime SSE");
   } catch (error) {
     showToast(getErrorMessage(error), "error");
   } finally {
@@ -878,93 +1003,89 @@ const handleClick = (event) => {
   if (!button) return;
   const action = button.dataset.action;
 
-  if (action === "view-mode") {
-    const nextMode = button.dataset.value;
-    if (nextMode !== "role" && nextMode !== "matrix") return;
-    state.viewMode = nextMode;
+  if (action === "tab") {
+    state.activeTab = button.dataset.value === "audit" ? "audit" : "matrix";
     renderShell();
     renderAll();
+    if (state.activeTab === "audit") void loadAuditLogs();
     return;
   }
 
-  if (action === "select-role") {
-    state.selectedRoleId = button.dataset.value || state.selectedRoleId;
-    state.viewMode = "role";
+  if (action === "open-clone") {
+    state.cloneModalOpen = true;
+    renderCloneModal();
+    return;
+  }
+
+  if (action === "close-clone") {
+    state.cloneModalOpen = false;
+    renderCloneModal();
+    return;
+  }
+
+  if (action === "preview-role") {
+    startPreviewRole(button.dataset.roleId);
+    return;
+  }
+
+  if (action === "delete-role") {
+    const roleId = button.dataset.roleId;
+    if (!roleId || !window.confirm(`Xác nhận xóa vai trò tùy chỉnh ${roleId}?`)) return;
+    void api
+      .delete(`/api/v1/rbac/roles/${encodeURIComponent(roleId)}`)
+      .then(() => {
+        showToast(`Đã xóa vai trò ${roleId}`);
+        return loadData({ silent: true });
+      })
+      .catch((error) => showToast(getErrorMessage(error), "error"));
+    return;
+  }
+
+  if (action === "toggle-view-col") {
+    toggleRoleViewColumn(button.dataset.roleId);
+    return;
+  }
+
+  if (action === "quick-filter") {
+    state.quickFilter = button.dataset.value || "ALL";
     renderShell();
     renderAll();
-    return;
-  }
-
-  if (action === "toggle-permission") {
-    const roleId = button.dataset.roleId;
-    const permissionId = button.dataset.permissionId;
-    const role = state.roles.find((item) => item.id === roleId);
-    if (!role || isLocked(role)) return;
-    setPermission(roleId, permissionId, !(state.draftMatrix[roleId] || []).includes(permissionId));
-    refreshDraftUi();
-    return;
-  }
-
-  if (action === "toggle-module-permissions") {
-    const roleId = button.dataset.roleId;
-    const moduleCode = button.dataset.module;
-    const role = state.roles.find((item) => item.id === roleId);
-    const module = visibleModules().find((item) => item.module_code === moduleCode);
-    if (!role || isLocked(role) || !module) return;
-    const allSelected = module.permissions.every((permission) =>
-      (state.draftMatrix[roleId] || []).includes(permission.id),
-    );
-    setModulePermissions(roleId, module.permissions, !allSelected);
-    refreshDraftUi();
-    return;
-  }
-
-  if (action === "select-visible" || action === "clear-visible") {
-    const role = getSelectedRole();
-    if (!role || isLocked(role)) return;
-    const permissions = visibleModules().flatMap((module) => module.permissions);
-    setModulePermissions(role.id, permissions, action === "select-visible");
-    refreshDraftUi();
     return;
   }
 
   if (action === "filter-action") {
     state.actionFilter = button.dataset.value || "ALL";
     renderActionFilters();
-    renderMatrix();
+    refreshDraftUi();
     return;
   }
 
   if (action === "toggle-module") {
     const moduleCode = button.dataset.module;
-    if (state.viewMode === "role") {
-      const wasCollapsed = state.collapsed.has(moduleCode);
-      state.collapsed = new Set(state.modules.map((module) => module.module_code));
-      if (wasCollapsed) state.collapsed.delete(moduleCode);
-    } else if (state.collapsed.has(moduleCode)) {
-      state.collapsed.delete(moduleCode);
-    } else {
-      state.collapsed.add(moduleCode);
-    }
-    renderMatrix();
+    if (state.collapsed.has(moduleCode)) state.collapsed.delete(moduleCode);
+    else state.collapsed.add(moduleCode);
+    renderMatrixTable();
     return;
   }
 
   if (action === "expand-all") {
     state.collapsed.clear();
-    renderMatrix();
+    renderMatrixTable();
     return;
   }
 
   if (action === "collapse-all") {
     state.modules.forEach((module) => state.collapsed.add(module.module_code));
-    renderMatrix();
+    renderMatrixTable();
     return;
   }
 
   if (action === "reload") {
-    if (countChanges().total && !window.confirm("Có thay đổi chưa lưu. Tải lại sẽ bỏ các thay đổi này?")) return;
-    loadData();
+    if (countChanges().total && !window.confirm("Có thay đổi chưa lưu. Tải lại sẽ bỏ các thay đổi này?")) {
+      return;
+    }
+    if (state.activeTab === "audit") void loadAuditLogs();
+    else void loadData();
     return;
   }
 
@@ -974,7 +1095,7 @@ const handleClick = (event) => {
   }
 
   if (action === "save") {
-    saveChanges();
+    void saveChanges();
   }
 };
 
@@ -994,11 +1115,8 @@ const handleChange = (event) => {
     const roleId = target.dataset.roleId;
     const moduleCode = target.dataset.groupModule;
     const role = state.roles.find((item) => item.id === roleId);
-    if (!role || isLocked(role)) return;
-
     const module = visibleModules().find((item) => item.module_code === moduleCode);
-    if (!module) return;
-
+    if (!role || isLocked(role) || !module) return;
     setModulePermissions(roleId, module.permissions, target.checked);
     refreshDraftUi();
     return;
@@ -1009,7 +1127,6 @@ const handleChange = (event) => {
     const permissionId = target.dataset.permissionId;
     const role = state.roles.find((item) => item.id === roleId);
     if (!role || isLocked(role)) return;
-
     setPermission(roleId, permissionId, target.checked);
     refreshDraftUi();
   }
@@ -1018,33 +1135,42 @@ const handleChange = (event) => {
 const handleInput = (event) => {
   if (event.target.id === "rbacSearch") {
     state.search = event.target.value || "";
-    renderMatrix();
+    refreshDraftUi();
     return;
   }
-
   if (event.target.id === "rbacModuleFilter") {
     state.moduleFilter = event.target.value || "ALL";
-    renderMatrix();
+    refreshDraftUi();
   }
 };
 
-const setActiveNav = () => {
-  document.querySelectorAll("aside nav a[data-path]").forEach((link) => {
-    const active = link.getAttribute("data-path") === "phan-quyen";
-    link.classList.toggle("bg-secondary-fixed", active);
-    link.classList.toggle("text-on-secondary-fixed", active);
-    link.classList.toggle("font-bold", active);
-    link.classList.toggle("text-on-surface-variant", !active);
-  });
+const handleSubmit = (event) => {
+  if (event.target.id !== "rbacCloneForm") return;
+  event.preventDefault();
+  const formData = new FormData(event.target);
+  const payload = {
+    source_role_id: String(formData.get("source_role_id") || "").trim(),
+    new_role_id: String(formData.get("new_role_id") || "").trim().toUpperCase(),
+    name: String(formData.get("name") || "").trim(),
+    data_scope: String(formData.get("data_scope") || "DEPARTMENT"),
+    description: String(formData.get("description") || "").trim(),
+  };
+
+  void api
+    .post("/api/v1/rbac/roles/clone", payload)
+    .then(() => {
+      state.cloneModalOpen = false;
+      showToast(`Đã nhân bản vai trò ${payload.name} (${payload.new_role_id})`);
+      return loadData({ silent: true });
+    })
+    .catch((error) => showToast(getErrorMessage(error), "error"));
 };
 
 export const initPermissions = (user) => {
   if (!user || !getUiAccess(user).canManageSystem) {
-    window.location.hash = "";
+    window.location.hash = "#/trang-chu";
     return;
   }
-
   renderShell();
-  setActiveNav();
-  loadData({ silent: true });
+  void loadData({ silent: true });
 };

@@ -8,6 +8,15 @@ import {
 import api from "../services/api.js";
 import { requireDevicePermission } from "../services/deviceSecurity.js";
 import { UI_PERMISSIONS, getUiAccess } from "../utils/uiAccess.js";
+import {
+  applyRbacToDOM,
+  getEffectiveUser,
+  hasMinScope,
+  renderPreviewBanner,
+} from "../utils/rbac.js";
+import { renderDynamicSidebar } from "../config/sidebarConfig.js";
+import { fetchMyPayrollHistory } from "./payroll/payrollApi.js";
+import { money, statusLabel } from "./payroll/payrollFormat.js";
 import { Human } from "@vladmandic/human";
 
 const ROLE_LABELS = {
@@ -66,6 +75,7 @@ const CARD_PERMISSIONS = {
   "Báo hỏng & Đền bù": ["ASSET.VIEW_OWN", "ASSET.ALLOCATE_MANAGE"],
   "Cổng thông tin cá nhân": [],
   "Lịch sử chấm công": ["ESS.SELF_PROFILE"],
+  "Lương của tôi": ["PAY.VIEW_OWN_PAYSLIP", "ESS.SELF_PROFILE"],
   "Tạo đơn từ trực tuyến": ["LEAVE.VIEW_REQUEST", "ESS.SELF_PROFILE"],
   "Đề xuất thanh lý hợp đồng": [],
   "Chữ ký của tôi": [],
@@ -321,23 +331,32 @@ const setupHeaderUser = (user) => {
   });
 };
 
-const applyCardPermissions = (user) => {
+const applyCardPermissions = (rawUser) => {
+  const user = getEffectiveUser(rawUser);
+  if (!user) return;
   document.querySelectorAll(".hrm-module-actions").forEach((el) => el.remove());
 
   const cards = document.querySelectorAll(".action-card");
   const access = getUiAccess(user);
+  const isDeptOrAbove = hasMinScope("DEPARTMENT", user);
 
   cards.forEach((card) => {
     const title = card.getAttribute("data-title") || "";
+    const categorySection = card.closest(".category-block");
+    const categoryId = Number(categorySection?.getAttribute("data-category") || 0);
+    const isEssCategory = categoryId === 11;
     const requiredPermissions = CARD_PERMISSIONS[title];
     let allowed = true;
 
-    if (Array.isArray(requiredPermissions) && requiredPermissions.length) {
+    if (!isEssCategory && !isDeptOrAbove) {
+      allowed = false;
+    } else if (Array.isArray(requiredPermissions) && requiredPermissions.length) {
       allowed = hasAnyPermission(requiredPermissions, user);
     }
 
     if (
       title === "Hợp đồng lao động" &&
+      isDeptOrAbove &&
       String(user?.role_id || "").toUpperCase() === "DIRECTOR"
     ) {
       allowed = true;
@@ -345,7 +364,7 @@ const applyCardPermissions = (user) => {
 
     if (
       title === "Trung tâm Phê duyệt" &&
-      !hasAnyPermission(UI_PERMISSIONS.approvals, user)
+      (!isDeptOrAbove || !hasAnyPermission(UI_PERMISSIONS.approvals, user))
     ) {
       allowed = false;
     }
@@ -356,7 +375,8 @@ const applyCardPermissions = (user) => {
 
     if (
       title === "Đề xuất thanh lý hợp đồng" &&
-      !["MANAGER", "HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"].includes(user.role_id)
+      (!isDeptOrAbove ||
+        !["MANAGER", "HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"].includes(user.role_id))
     ) {
       allowed = false;
     }
@@ -378,24 +398,24 @@ const applyCardPermissions = (user) => {
     }
 
     if (
+      ["Bảng tính lương tháng", "Phiếu lương (Payslip)"].includes(title) &&
+      isDeptOrAbove &&
+      (access.canViewOfficialPayroll || access.canViewOwnPayslip)
+    ) {
+      allowed = true;
+    }
+
+    if (title === "Lương của tôi") {
+      allowed = Boolean(access.canViewOwnPayslip);
+    }
+
+    if (
       !access.canViewEmployees &&
       ["Tất cả nhân viên", "Nhân viên đang làm", "Nhân viên đã nghỉ", "Sơ đồ phòng ban"].includes(
         title,
       )
     ) {
       allowed = false;
-    }
-
-    if (
-      !access.canViewEmployees &&
-      title === "Tất cả nhân viên" &&
-      hasPermission("ESS.SELF_PROFILE", user)
-    ) {
-      const heading = card.querySelector("h4");
-      const description = card.querySelector("p");
-      if (heading) heading.textContent = "Hồ sơ cá nhân & JD";
-      if (description) description.textContent = "Thông tin cá nhân và mô tả công việc";
-      card.setAttribute("data-title", "Hồ sơ cá nhân & JD");
     }
 
     if (!allowed) {
@@ -419,55 +439,19 @@ const applyCardPermissions = (user) => {
 
     section.style.display = visibleCards.length ? "block" : "none";
   });
+
+  const launcher = document.getElementById("launcherWorkspace");
+  if (launcher) launcher.style.display = "";
 };
 
-const applyNavPermissions = (user) => {
-  const access = getUiAccess(user);
-
-  document.querySelectorAll("aside nav a[data-path]").forEach((link) => {
-    const path = link.getAttribute("data-path");
-    const requiredPermissions = NAV_PERMISSIONS[path];
-    let allowed = true;
-
-    if (Array.isArray(requiredPermissions) && requiredPermissions.length) {
-      allowed = hasAnyPermission(requiredPermissions, user);
-    }
-
-    if (path === "nhan-su" && !access.canViewEmployees) {
-      allowed = false;
-    }
-
-    if (path === "phan-quyen" && !access.canManageSystem) {
-      allowed = false;
-    }
-
-    if (path === "quan-ly-thiet-bi" && !access.canManageDevices) {
-      allowed = false;
-    }
-
-    link.style.display = allowed ? "" : "none";
-  });
+const applyNavPermissions = (rawUser) => {
+  const user = getEffectiveUser(rawUser);
+  if (!user) return;
+  renderDynamicSidebar(user, window.location.hash);
 };
 
-const ensurePermissionsNav = (user) => {
-  const nav = document.querySelector("aside nav");
-  if (!nav || !getUiAccess(user).canManageSystem) return;
-
-  const adminLinks = [
-    { path: "phan-quyen", title: "Phân quyền", icon: "admin_panel_settings" },
-    { path: "quan-ly-thiet-bi", title: "Thiết bị & Mạng", icon: "router" },
-  ];
-  adminLinks.forEach((link) => {
-    if (nav.querySelector(`[data-path="${link.path}"]`)) return;
-    nav.insertAdjacentHTML(
-      "beforeend",
-      `
-      <a class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all" data-path="${link.path}" href="#" title="${link.title}" data-tooltip="${link.title}" aria-label="${link.title}">
-        <span class="material-symbols-outlined text-[20px]">${link.icon}</span>
-      </a>
-    `,
-    );
-  });
+const ensurePermissionsNav = () => {
+  // Handled dynamically by renderDynamicSidebar in sidebarConfig.js
 };
 
 const showToast = (message, options = {}) => {
@@ -1712,12 +1696,17 @@ export const setupShell = (user = getCurrentUser()) => {
     document.body.appendChild(mountedSignatureModal);
   }
 
-  setupHeaderUser(user);
+  setupHeaderUser(getEffectiveUser(user));
   ensurePermissionsNav(user);
   applyNavPermissions(user);
+  if (document.getElementById("launcherWorkspace")) {
+    applyCardPermissions(user);
+  }
   bindActions();
   bindSignatureModal();
   promptFaceEnrollmentIfMissing(user);
+  renderPreviewBanner();
+  applyRbacToDOM(document, user);
 };
 
 export const applyUiPermissions = (user = getCurrentUser()) => {
@@ -1726,6 +1715,87 @@ export const applyUiPermissions = (user = getCurrentUser()) => {
   ensurePermissionsNav(user);
   applyNavPermissions(user);
   applyCardPermissions(user);
+};
+
+let selfServiceSalaryEventsBound = false;
+let latestSalaryHistoryCache = null;
+
+const applySelfServiceSalaryCardUi = (historyData) => {
+  const card = document.getElementById("selfServiceSalaryCard");
+  if (!card) return;
+  const subtitle = document.getElementById("selfServiceSalarySubtitle");
+  const badge = document.getElementById("selfServiceSalaryBadge");
+  const dot = document.getElementById("selfServiceSalaryDot");
+  const notifState = window.__HRM_PAYROLL_NOTIF_STATE__ || {
+    unreadCount: 0,
+    latest: null,
+  };
+  const hasUnread = Number(notifState.unreadCount || 0) > 0;
+  const latest = historyData?.latest || null;
+  const totalCount = Number(historyData?.total_count || 0);
+
+  if (subtitle) {
+    if (latest) {
+      const st = statusLabel[latest.status] || latest.status;
+      subtitle.textContent = `T${latest.month_year} · ${money(latest.net_salary)}đ · ${st}`;
+      subtitle.title = `Kỳ lương mới nhất ${latest.month_year}: Thực lĩnh ${money(latest.net_salary)}đ (${st}) · Tổng ${totalCount} kỳ lương`;
+    } else if (notifState.latest?.payload?.month_year) {
+      const m = notifState.latest.payload.month_year;
+      subtitle.textContent = `Có thông báo lương tháng ${m}`;
+    } else {
+      subtitle.textContent = "Phiếu lương & lịch sử các tháng";
+    }
+  }
+
+  if (badge) {
+    if (hasUnread) {
+      badge.textContent =
+        notifState.unreadCount > 1 ? `Mới (${notifState.unreadCount})` : "Mới";
+      badge.className =
+        "shrink-0 rounded-full bg-error text-on-error px-1.5 py-0.5 text-[10px] font-bold leading-none";
+    } else if (totalCount > 0) {
+      badge.textContent = `${totalCount} kỳ`;
+      badge.className =
+        "shrink-0 rounded-full bg-emerald-100 text-emerald-800 px-1.5 py-0.5 text-[10px] font-semibold leading-none";
+    } else {
+      badge.textContent = "";
+      badge.className = "hidden";
+    }
+  }
+
+  if (dot) {
+    dot.classList.toggle("hidden", !hasUnread);
+  }
+
+  card.classList.toggle("ring-1", hasUnread);
+  card.classList.toggle("ring-emerald-400", hasUnread);
+};
+
+const hydrateSelfServiceSalaryCard = async (user = getCurrentUser()) => {
+  const card = document.getElementById("selfServiceSalaryCard");
+  if (!card || !user?.employee_id) return;
+
+  if (!selfServiceSalaryEventsBound) {
+    selfServiceSalaryEventsBound = true;
+    window.addEventListener("hrm:payroll-notifications-updated", () => {
+      applySelfServiceSalaryCardUi(latestSalaryHistoryCache);
+    });
+    window.addEventListener("hrm:payroll-notification", () => {
+      void hydrateSelfServiceSalaryCard(getCurrentUser());
+    });
+  }
+
+  if (latestSalaryHistoryCache) {
+    applySelfServiceSalaryCardUi(latestSalaryHistoryCache);
+  }
+
+  try {
+    const data = await fetchMyPayrollHistory();
+    latestSalaryHistoryCache = data;
+    applySelfServiceSalaryCardUi(data);
+  } catch {
+    applySelfServiceSalaryCardUi(latestSalaryHistoryCache);
+  }
 };
 
 export const initHome = (user = getCurrentUser()) => {
@@ -1739,4 +1809,5 @@ export const initHome = (user = getCurrentUser()) => {
 
   setupShell(user);
   applyCardPermissions(user);
+  void hydrateSelfServiceSalaryCard(user);
 };

@@ -1,5 +1,6 @@
 import historyHtml from "../pages/lich-su-cham-cong.html?raw";
 import api from "../services/api.js";
+import { subscribeNotificationEvents } from "./notifications.js";
 
 const escapeHtml = (value) =>
   String(value ?? "")
@@ -119,6 +120,11 @@ export function initLichSuChamCong() {
     loading: false,
     selected: null,
     request: 0,
+    lastUpdated: null,
+    active: true,
+    unsubscribeStream: null,
+    eventTimer: null,
+    pollTimer: null,
   };
 
   const notice = (message, error = false) => {
@@ -127,6 +133,14 @@ export function initLichSuChamCong() {
     node.className = message
       ? `rounded p-3 text-sm ${error ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-800"}`
       : "hidden";
+  };
+
+  const renderRealtimeStatus = () => {
+    const node = el("Realtime");
+    if (!node) return;
+    node.textContent = state.lastUpdated
+      ? `Tự cập nhật · ${state.lastUpdated.toLocaleTimeString("vi-VN", { hour12: false })}`
+      : "Đang theo dõi trực tiếp…";
   };
 
   const renderMonthButtons = () => {
@@ -258,6 +272,7 @@ export function initLichSuChamCong() {
       ? `${employee.employee_code} • ${employee.full_name}${employee.department_name ? ` • ${employee.department_name}` : ""}`
       : "";
     el("Month").value = state.month;
+    renderRealtimeStatus();
     renderMonthButtons();
     renderMetrics();
     renderCalendar();
@@ -273,11 +288,13 @@ export function initLichSuChamCong() {
     markSelected();
   };
 
-  const load = async () => {
+  const load = async ({ silent = false } = {}) => {
     const request = ++state.request;
-    state.loading = true;
-    notice("");
-    render();
+    if (!silent) {
+      state.loading = true;
+      notice("");
+      render();
+    }
     try {
       const response = await api.get("/attendance/my-history", {
         params: { month: state.month },
@@ -285,6 +302,8 @@ export function initLichSuChamCong() {
       if (request !== state.request) return;
       state.data = response.data?.data || null;
       state.loading = false;
+      state.lastUpdated = new Date();
+      notice("");
       render();
     } catch (error) {
       if (request !== state.request) return;
@@ -330,5 +349,57 @@ export function initLichSuChamCong() {
     if (row) selectDay(row.dataset.rowDay);
   });
 
+  const scheduleReload = (delay = 400) => {
+    window.clearTimeout(state.eventTimer);
+    state.eventTimer = window.setTimeout(() => {
+      state.eventTimer = null;
+      if (!state.active || document.hidden) return;
+      void load({ silent: true });
+    }, delay);
+  };
+
+  const connectRealtime = () => {
+    if (!state.active) return () => {};
+    return subscribeNotificationEvents((event) => {
+      if (event?.type !== "attendance:updated") return;
+      const payload = event.data || {};
+      const employeeId = Number(payload.employee_id || 0);
+      const ownId = Number(state.data?.employee?.id || 0);
+      if (employeeId && ownId && employeeId !== ownId) return;
+      scheduleReload();
+    });
+  };
+
+  const startPolling = () => {
+    window.clearInterval(state.pollTimer);
+    state.pollTimer = window.setInterval(() => {
+      if (!state.active || document.hidden) return;
+      void load({ silent: true });
+    }, 15000);
+  };
+
+  const onVisible = () => {
+    if (state.active && !document.hidden) scheduleReload(0);
+  };
+
+  const cleanup = () => {
+    state.active = false;
+    state.unsubscribeStream?.();
+    state.unsubscribeStream = null;
+    window.clearTimeout(state.eventTimer);
+    window.clearInterval(state.pollTimer);
+    window.removeEventListener("hashchange", cleanup);
+    window.removeEventListener("pagehide", cleanup);
+    window.removeEventListener("focus", onVisible);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
+
+  window.addEventListener("hashchange", cleanup);
+  window.addEventListener("pagehide", cleanup);
+  window.addEventListener("focus", onVisible);
+  document.addEventListener("visibilitychange", onVisible);
+
   load();
+  startPolling();
+  state.unsubscribeStream = connectRealtime();
 }

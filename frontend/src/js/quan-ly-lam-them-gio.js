@@ -1,5 +1,6 @@
 import api from "../services/api.js";
 import { getCurrentUser, hasPermission } from "../services/auth.service.js";
+import { hasMinScope } from "../utils/rbac.js";
 
 const escapeHtml = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (char) =>
@@ -56,7 +57,8 @@ export function initQuanLyLamThemGio(user = getCurrentUser()) {
   const main = document.querySelector("main");
   if (!main) return;
 
-  const canManage = hasPermission("ATT.SHIFT_OT_MANAGE", user);
+  const canManage =
+    hasMinScope("DEPARTMENT", user) && hasPermission("ATT.SHIFT_OT_MANAGE", user);
   const canCreate = Boolean(user?.employee_id);
   const wrapper = document.createElement("section");
   wrapper.id = "otWorkspace";

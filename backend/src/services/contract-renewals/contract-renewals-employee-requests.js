@@ -30,12 +30,13 @@ export const getEmployeeRenewalRequests = async (user) => {
          DATE_FORMAT(request_log.created_at, '%Y-%m-%d %H:%i:%s') AS sent_at
        FROM contract_renewals cr
        INNER JOIN contracts c ON c.id = cr.old_contract_id
-       INNER JOIN contract_renewal_logs request_log ON request_log.id = (
-         SELECT MAX(latest.id)
-         FROM contract_renewal_logs latest
-         WHERE latest.renewal_case_id = cr.id
-           AND latest.action_code = ?
-       )
+       INNER JOIN (
+         SELECT renewal_case_id, MAX(id) AS latest_id
+         FROM contract_renewal_logs
+         WHERE action_code = ?
+         GROUP BY renewal_case_id
+       ) latest_req ON latest_req.renewal_case_id = cr.id
+       INNER JOIN contract_renewal_logs request_log ON request_log.id = latest_req.latest_id
        WHERE cr.employee_id = ? AND cr.is_open = 1
        ORDER BY cr.id DESC`,
       [INTENT_REQUEST_ACTION_CODE, employeeId],

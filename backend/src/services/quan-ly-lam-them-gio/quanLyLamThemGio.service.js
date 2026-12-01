@@ -1,5 +1,6 @@
 import { db } from "../../config/database.js";
 import { assertCanApprove, buildEmployeeScope } from "../../utils/helper.js";
+import { resolveOpenPayrollMonth } from "../../utils/monthLock.js";
 import {
   ensureOvertimeSchema,
   recalculateDailyAttendance,
@@ -8,6 +9,7 @@ import {
 import {
   notifyApprovers,
   notifyEmployee,
+  publishAttendanceChanged,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
 
@@ -49,8 +51,6 @@ const timeToMinutes = (value) => {
   return hour * 60 + minute;
 };
 
-const monthOf = (date) => date.slice(0, 7);
-
 export const OT_EXPIRED_REASON = "Hết thời gian duyệt";
 
 export const expirePendingOvertimeRequests = async (connection, filters = {}) => {
@@ -84,13 +84,8 @@ const assertNotExpired = (row) => {
   if (isExpiredOvertime(row)) throw fail("Đơn OT đã hết thời gian duyệt", 409);
 };
 
-const assertMonthOpen = async (connection, employeeId, date) => {
-  const [rows] = await connection.query(
-    "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? FOR UPDATE",
-    [employeeId, monthOf(date)],
-  );
-  if (rows[0]?.status === "LOCKED") throw fail("Bảng công tháng này đã khóa, không thể thay đổi OT", 409);
-};
+const assertMonthOpen = async (connection, employeeId, date) =>
+  resolveOpenPayrollMonth(connection, employeeId, date);
 
 const recalcMonth = async (connection, employeeId, month) => {
   const { recalculateEmployeeMonth } = await import("../tong-hop-chot-cong/tongHopChotCong.service.js");
@@ -121,7 +116,9 @@ export const listOvertimeRequests = async (user, filters = {}) => {
 
   if (filters.month) {
     if (!MONTH_PATTERN.test(String(filters.month))) throw fail("Kỳ OT không hợp lệ (YYYY-MM)");
-    conditions.push("DATE_FORMAT(o.work_date, '%Y-%m') = ?");
+    conditions.push(
+      "COALESCE(a.payroll_month_year, DATE_FORMAT(o.work_date, '%Y-%m')) = ?",
+    );
     params.push(filters.month);
   }
   if (filters.status) {
@@ -143,14 +140,16 @@ export const listOvertimeRequests = async (user, filters = {}) => {
             DATE_FORMAT(o.work_date, '%Y-%m-%d') AS ot_date, o.start_time, o.end_time,
             ROUND(TIME_TO_SEC(TIMEDIFF(o.end_time, o.start_time)) / 3600, 2) AS ot_hours,
             COALESCE(o.requested_hours, ROUND(TIME_TO_SEC(TIMEDIFF(o.end_time, o.start_time)) / 3600, 2)) AS requested_hours,
-            o.actual_ot_hours, o.ot_type, o.ot_rate AS multiplier, o.reason, o.status,
+            o.actual_ot_hours, o.ot_type, o.requested_ot_type,
+            o.ot_rate AS multiplier, o.ot_rate_adjust_reason, o.reason, o.status,
             o.approved_by, o.approved_at, o.reject_reason, o.created_at,
             COALESCE(mt.status, 'OPEN') AS month_status
        FROM overtime_requests o
        INNER JOIN employees e ON e.id = o.employee_id
        LEFT JOIN departments d ON d.id = e.department_id
+       LEFT JOIN attendances a ON a.employee_id = o.employee_id AND a.work_date = o.work_date
        LEFT JOIN monthly_timesheets mt ON mt.employee_id = o.employee_id
-             AND mt.month_year = DATE_FORMAT(o.work_date, '%Y-%m')
+             AND mt.month_year = COALESCE(a.payroll_month_year, DATE_FORMAT(o.work_date, '%Y-%m'))
        WHERE ${conditions.join(" AND ")}
        ORDER BY o.work_date DESC, o.id DESC`,
     params,
@@ -219,9 +218,10 @@ export const createOvertimeRequest = async (user, payload = {}) => {
 
     const [result] = await connection.query(
       `INSERT INTO overtime_requests
-        (employee_id, work_date, start_time, end_time, requested_hours, actual_ot_hours, ot_type, ot_rate, reason, status, created_at)
-       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, 'PENDING', NOW())`,
-      [employeeId, otDate, startTime, endTime, otHours, otType, multiplier, reason],
+        (employee_id, work_date, start_time, end_time, requested_hours, actual_ot_hours,
+         ot_type, requested_ot_type, ot_rate, reason, status, created_at)
+          VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 'PENDING', NOW())`,
+      [employeeId, otDate, startTime, endTime, otHours, otType, otType, multiplier, reason],
     );
     const otCode = `OT${otDate.replace(/-/g, "")}-${employeeId}-${String(result.insertId).padStart(4, "0")}`;
     const notificationRows = await notifyApprovers(connection, employeeId, {
@@ -286,22 +286,41 @@ export const approveOvertimeRequest = async (user, id, payload = {}) => {
       throw fail("Đơn OT đã được xử lý trước đó", 409);
     }
     await assertCanApprove(connection, user, overtime.employee_id);
-    await assertMonthOpen(connection, overtime.employee_id, overtime.ot_date_str);
+    const targetMonth = await assertMonthOpen(
+      connection,
+      overtime.employee_id,
+      overtime.ot_date_str,
+    );
     const suggestion = await resolveOvertimeType(
       connection,
       overtime.employee_id,
       overtime.ot_date_str,
     );
 
+    const requestedType = overtime.requested_ot_type || overtime.ot_type || null;
+    const rateAdjusted =
+      Number(overtime.ot_rate) !== Number(suggestion.ot_rate) ||
+      (overtime.ot_type && overtime.ot_type !== suggestion.ot_type);
+    const rateAdjustReason = rateAdjusted
+      ? String(
+          payload.ot_rate_adjust_reason ||
+            payload.adjust_reason ||
+            payload.reason ||
+            "Duyệt điều chỉnh hệ số OT theo ngày thực tế",
+        ).slice(0, 255)
+      : null;
     await connection.query(
       `UPDATE overtime_requests
           SET status = 'APPROVED', approved_by = ?, approved_at = NOW(),
-              reject_reason = NULL, ot_type = ?, ot_rate = ?
+              reject_reason = NULL, ot_type = ?, ot_rate = ?,
+              requested_ot_type = ?, ot_rate_adjust_reason = ?
         WHERE id = ?`,
       [
         Number(user.employee_id),
         suggestion.ot_type,
         suggestion.ot_rate,
+        requestedType,
+        rateAdjustReason,
         overtime.id,
       ],
     );
@@ -310,7 +329,7 @@ export const approveOvertimeRequest = async (user, id, payload = {}) => {
       overtime.employee_id,
       overtime.ot_date_str,
     );
-    await recalcMonth(connection, overtime.employee_id, monthOf(overtime.ot_date_str));
+    await recalcMonth(connection, overtime.employee_id, targetMonth);
     const notificationRows = await notifyEmployee(connection, overtime.employee_id, {
       type: "OVERTIME_APPROVED",
       title: "Đơn OT đã được duyệt",
@@ -323,6 +342,11 @@ export const approveOvertimeRequest = async (user, id, payload = {}) => {
     });
     await connection.commit();
     notificationRows.forEach(publishNotificationRow);
+    await publishAttendanceChanged([overtime.employee_id], {
+      employee_id: Number(overtime.employee_id),
+      work_date: overtime.ot_date_str,
+      month: targetMonth,
+    });
     return { id: overtime.id, status: "APPROVED" };
   } catch (error) {
     await connection.rollback();
@@ -346,7 +370,11 @@ export const rejectOvertimeRequest = async (user, id, payload = {}) => {
       throw fail("Đơn OT đã được xử lý trước đó", 409);
     }
     await assertCanApprove(connection, user, overtime.employee_id);
-    await assertMonthOpen(connection, overtime.employee_id, overtime.ot_date_str);
+    const targetMonth = await assertMonthOpen(
+      connection,
+      overtime.employee_id,
+      overtime.ot_date_str,
+    );
 
     await connection.query(
       `UPDATE overtime_requests
@@ -360,7 +388,7 @@ export const rejectOvertimeRequest = async (user, id, payload = {}) => {
       overtime.employee_id,
       overtime.ot_date_str,
     );
-    await recalcMonth(connection, overtime.employee_id, monthOf(overtime.ot_date_str));
+    await recalcMonth(connection, overtime.employee_id, targetMonth);
     const notificationRows = await notifyEmployee(connection, overtime.employee_id, {
       type: "OVERTIME_REJECTED",
       title: "Đơn OT bị từ chối",
@@ -373,6 +401,11 @@ export const rejectOvertimeRequest = async (user, id, payload = {}) => {
     });
     await connection.commit();
     notificationRows.forEach(publishNotificationRow);
+    await publishAttendanceChanged([overtime.employee_id], {
+      employee_id: Number(overtime.employee_id),
+      work_date: overtime.ot_date_str,
+      month: targetMonth,
+    });
     return { id: overtime.id, status: "REJECTED", reject_reason: rejectReason };
   } catch (error) {
     await connection.rollback();

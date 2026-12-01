@@ -1,7 +1,18 @@
+import myProfileHtml from "../pages/my-profile.html?raw";
+import api from "../services/api.js";
 import {
   getCurrentUser,
+  hasAnyPermission,
   hasPermission,
+  updateCurrentUser,
 } from "../services/auth.service.js";
+import { hasMinScope } from "../utils/rbac.js";
+import {
+  initContractRenewalEmployeeSection,
+  renderContractRenewalEmployeeSection,
+} from "./contract-renewals/employee.js";
+import { renderManagerEvaluationSection } from "./contract-renewals/evaluation-templates.js";
+import { initManagerEvaluationSection } from "./contract-renewals/evaluations.js";
 import { bindFaceEnrollModal, openFaceEnrollModal, setupShell } from "./home.js";
 
 const PROFILE_PERMISSION = "ESS.SELF_PROFILE";
@@ -1031,9 +1042,9 @@ export const initMyProfile = (providedUser) => {
 
   renderRoleBadge(user);
 
-  if (!hasPermission(PROFILE_PERMISSION, user)) {
+  if (!hasAnyPermission([PROFILE_PERMISSION, "ESS.PROFILE_VIEW"], user)) {
     document.getElementById("profileActions")?.classList.add("hidden");
-    showNotice("Bạn không có quyền ESS.SELF_PROFILE để truy cập trang này.");
+    showNotice("Bạn không có quyền xem hồ sơ cá nhân để truy cập trang này.");
     return;
   }
 
@@ -1041,13 +1052,14 @@ export const initMyProfile = (providedUser) => {
   bindMyContracts();
   const renewalMount = document.getElementById("contractRenewalEmployeeMount");
   if (renewalMount) {
+    const canEvaluate =
+      hasMinScope("DEPARTMENT", user) &&
+      hasPermission("contract_renewal.evaluate", user);
     renewalMount.innerHTML =
       renderContractRenewalEmployeeSection() +
-      (hasPermission("contract_renewal.evaluate", user)
-        ? renderManagerEvaluationSection()
-        : "");
+      (canEvaluate ? renderManagerEvaluationSection() : "");
     initContractRenewalEmployeeSection();
-    if (hasPermission("contract_renewal.evaluate", user)) {
+    if (canEvaluate) {
       initManagerEvaluationSection();
     }
   }

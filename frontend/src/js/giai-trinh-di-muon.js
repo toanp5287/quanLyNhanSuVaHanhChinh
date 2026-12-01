@@ -5,21 +5,6 @@ import { buildLateExplainAccess } from "../utils/lateExplainAccess.js";
 const BASE = "/attendance-late-explanations";
 const DELEGATION_BASE = "/approval-delegations";
 
-const ICONS = {
-  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
-  send: '<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>',
-  check: '<path d="M20 6 9 17l-5-5"/>',
-  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
-  "user-cog":
-    '<path d="M15 14a5 5 0 0 0-10 0"/><circle cx="10" cy="8" r="4"/><path d="M18 8v3M18 14v3M15.5 11.5h5M15.5 17.5h5"/>',
-  sliders:
-    '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/>',
-  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
-  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/>',
-  link: '<path d="M10 13a5 5 0 0 0 7.1 0l2-2a5 5 0 0 0-7.1-7.1L11 5"/><path d="M14 11a5 5 0 0 0-7.1 0l-2 2a5 5 0 0 0 7.1 7.1L13 19"/>',
-};
-
 const DEFAULT_RULES = {
   grace_late_minutes: 5,
   grace_late_monthly_quota: 3,
@@ -31,23 +16,95 @@ const DEFAULT_RULES = {
     escalation_min_count: 3,
     disciplinary_min_count: 5,
     consecutive_days_limit: 3,
-    manager_level_offset: 1,
   },
+};
+
+const SUBMISSION_BADGE = {
+  PENDING_SUBMIT: {
+    label: "Chờ nộp",
+    cls: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  SUBMITTED: {
+    label: "Đã nộp",
+    cls: "bg-primary/10 text-primary border-primary/20",
+  },
+  OVERDUE: {
+    label: "Quá hạn nộp",
+    cls: "bg-error-container text-on-error-container border-error/20",
+  },
+};
+
+const APPROVAL_BADGE = {
+  PENDING: {
+    label: "Chờ duyệt",
+    cls: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  APPROVED: {
+    label: "Đã duyệt",
+    cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  REJECTED: {
+    label: "Từ chối",
+    cls: "bg-error-container text-on-error-container border-error/20",
+  },
+  AUTO_SELF_DECLARED: {
+    label: "Tự khai báo",
+    cls: "bg-sky-50 text-sky-700 border-sky-200",
+  },
+  EXPIRED: {
+    label: "Hết hạn",
+    cls: "bg-surface-container text-on-surface-variant border-outline-variant",
+  },
+};
+
+const HR_BADGE = {
+  PENDING_HR: {
+    label: "Chờ HR",
+    cls: "bg-surface-container-low text-on-surface-variant border-outline-variant",
+  },
+  RECORDED: {
+    label: "HR đã ghi nhận",
+    cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  },
+  INVALID_SUBMISSION: {
+    label: "Không hợp lệ",
+    cls: "bg-error-container text-on-error-container border-error/20",
+  },
+};
+
+const ESCALATION_BADGE = {
+  NONE: { label: "Bình thường", cls: "bg-surface-container-low text-on-surface-variant border-outline-variant" },
+  LEVEL_1_REMINDER: { label: "Cấp 1 · Nhắc nhở", cls: "bg-amber-50 text-amber-800 border-amber-200" },
+  LEVEL_2_ESCALATED: { label: "Cấp 2 · Leo thang", cls: "bg-orange-50 text-orange-800 border-orange-200" },
+  LEVEL_3_DISCIPLINARY: { label: "Cấp 3 · Kỷ luật", cls: "bg-error-container text-on-error-container border-error/20" },
+};
+
+const REASON_LABELS = {
+  LEGITIMATE: "Lý do chính đáng (bất khả kháng / công vụ)",
+  PERSONAL_ROUTINE: "Lý do cá nhân thường nhật",
+  UNSUBMITTED_OVERDUE: "Không nộp giải trình đúng hạn",
+};
+
+const currentMonth = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
 };
 
 const state = {
   root: null,
   user: null,
   access: null,
+  month: currentMonth(),
   tab: "my",
+  hrFilter: "ALL",
   rules: DEFAULT_RULES,
-  grace: {},
+  grace: { grace_late_minutes: 5, quota: 3, used: 0, remaining: 3 },
   delegations: { created: [], received: [] },
   my: [],
   approval: [],
   hr: [],
-  hrFilter: "ALL",
   counts: { approve: 0, hr: 0 },
+  loading: false,
   tick: null,
 };
 
@@ -59,8 +116,8 @@ const escapeHtml = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&#039;");
 
-const icon = (name, className = "w-4 h-4") =>
-  `<svg class="${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ICONS.file}</svg>`;
+const icon = (name, cls = "text-[18px]") =>
+  `<span class="material-symbols-outlined ${cls}" aria-hidden="true">${name}</span>`;
 
 const unwrap = (response) => response?.data?.data ?? response?.data;
 
@@ -68,949 +125,1043 @@ const errorMessage = (error) => {
   if (error?.response?.data?.message) return error.response.data.message;
   if (error?.response?.status === 401) return "Phiên đăng nhập đã hết hạn.";
   if (error?.response?.status === 403) return "Bạn không có quyền thực hiện thao tác này.";
-  if (error?.response?.status === 404) return "Không tìm thấy API giải trình đi muộn (404).";
-  if (error?.response?.status >= 500) return "Máy chủ gặp lỗi khi xử lý giải trình đi muộn.";
-  if (error?.code === "ECONNABORTED") return "Máy chủ phản hồi quá chậm.";
-  return "Không thể kết nối máy chủ. Kiểm tra backend đang chạy ở cổng 8080.";
+  if (error?.response?.status === 404) return "Không tìm thấy dữ liệu giải trình.";
+  return error?.message || "Không thể kết nối máy chủ.";
 };
 
-const apiGet = async (path, base = BASE) => {
-  try {
-    return unwrap(await api.get(`${base}${path}`));
-  } catch (error) {
-    throw new Error(errorMessage(error));
-  }
-};
-
-const apiMutation = async (method, path, payload, base = BASE) => {
-  try {
-    const response = await api.request({
-      method,
-      url: `${base}${path}`,
-      ...(payload !== undefined ? { data: payload } : {}),
-    });
-    return unwrap(response);
-  } catch (error) {
-    throw new Error(errorMessage(error));
-  }
-};
-
-const parseDate = (value) => {
-  if (!value) return null;
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
-};
-
-const pad = (value) => String(value).padStart(2, "0");
-
-const toDateTimeLocal = (date = new Date()) =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-
-const toIsoLocal = (value) => {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
-};
-
-const formatDateVi = (value) => {
-  const date = parseDate(value);
-  if (!date) return "—";
-  return new Intl.DateTimeFormat("vi-VN", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(date);
+const formatDate = (value) => {
+  const raw = String(value || "").slice(0, 10);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : raw || "—";
 };
 
 const formatTime = (value) => {
-  const date = parseDate(value);
-  if (!date) return "—";
-  return new Intl.DateTimeFormat("vi-VN", {
+  if (!value) return "—";
+  const str = String(value);
+  return str.length >= 16 ? str.slice(11, 16) : str.slice(0, 5);
+};
+
+const formatDateTime = (value) => {
+  if (!value) return "—";
+  const date = new Date(String(value).replace(" ", "T"));
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString("vi-VN", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(date);
-};
-
-const formatDateTimeVi = (value) => {
-  const date = parseDate(value);
-  if (!date) return "—";
-  return `${formatDateVi(date)} ${formatTime(date)}`;
-};
-
-const countdownText = (target) => {
-  const date = parseDate(target);
-  if (!date) return "—";
-  const diff = date.getTime() - Date.now();
-  if (diff <= 0) return "Đã quá hạn";
-  const hours = Math.floor(diff / 3600000);
-  const minutes = Math.floor((diff % 3600000) / 60000);
-  const seconds = Math.floor((diff % 60000) / 1000);
-  if (hours >= 24) return `${Math.floor(hours / 24)}n ${hours % 24}g`;
-  if (hours > 0) return `${hours}g ${pad(minutes)}p`;
-  return `${minutes}p ${pad(seconds)}s`;
-};
-
-const countdownTone = (target) => {
-  const date = parseDate(target);
-  if (!date) return "text-slate-400";
-  const diff = date.getTime() - Date.now();
-  if (diff <= 0) return "text-rose-300";
-  if (diff <= 2 * 3600000) return "text-amber-300";
-  return "text-sky-300";
-};
-
-const categoryLabel = (category) =>
-  ({
-    LEGITIMATE: "Lý do chính đáng",
-    PERSONAL_ROUTINE: "Việc cá nhân",
-    UNSUBMITTED_OVERDUE: "Không nộp / quá hạn",
-  })[category] || "Chưa phân loại";
-
-const categoryTone = (category) =>
-  ({
-    LEGITIMATE: "bg-emerald-500/15 text-emerald-300 border-emerald-500/25",
-    PERSONAL_ROUTINE: "bg-sky-500/15 text-sky-300 border-sky-500/25",
-    UNSUBMITTED_OVERDUE: "bg-rose-500/15 text-rose-300 border-rose-500/25",
-  })[category] || "bg-white/5 text-slate-300 border-white/10";
-
-const pill = (label, tone = "bg-white/5 text-slate-300 border-white/10") =>
-  `<span class="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${tone}">${escapeHtml(label)}</span>`;
-
-const approvalBadge = (status) => {
-  const map = {
-    PENDING: ["Chờ duyệt", "bg-amber-500/15 text-amber-300 border-amber-500/25"],
-    APPROVED: ["Đã duyệt", "bg-emerald-500/15 text-emerald-300 border-emerald-500/25"],
-    REJECTED: ["Từ chối", "bg-rose-500/15 text-rose-300 border-rose-500/25"],
-    AUTO_SELF_DECLARED: ["Tự khai báo", "bg-sky-500/15 text-sky-300 border-sky-500/25"],
-    EXPIRED: ["Quá hạn nộp", "bg-slate-500/15 text-slate-300 border-slate-500/25"],
-  };
-  const entry = map[status] || ["—", "bg-white/5 text-slate-300 border-white/10"];
-  return pill(entry[0], entry[1]);
-};
-
-const hrBadge = (status) => {
-  const map = {
-    PENDING_HR: ["Chờ HR", "bg-amber-500/15 text-amber-300 border-amber-500/25"],
-    RECORDED: ["Đã ghi nhận", "bg-teal-500/15 text-teal-300 border-teal-500/25"],
-    INVALID_SUBMISSION: ["Không hợp lệ", "bg-rose-500/15 text-rose-300 border-rose-500/25"],
-  };
-  const entry = map[status] || ["—", "bg-white/5 text-slate-300 border-white/10"];
-  return pill(entry[0], entry[1]);
-};
-
-const warningBadges = (row) => {
-  const badges = [];
-  if (row.escalated_48h_at) badges.push(pill("Quá 48h", "bg-rose-500/15 text-rose-300 border-rose-500/25"));
-  if (row.escalation_level === "LEVEL_2_ESCALATED")
-    badges.push(pill("Level 2", "bg-amber-500/15 text-amber-300 border-amber-500/25"));
-  if (row.escalation_level === "LEVEL_3_DISCIPLINARY")
-    badges.push(pill("Level 3 - Kỷ luật", "bg-rose-500/15 text-rose-300 border-rose-500/25"));
-  return badges.length ? badges.join(" ") : '<span class="text-slate-500">—</span>';
-};
-
-const slaInfo = (row) => {
-  if (["APPROVED", "REJECTED", "AUTO_SELF_DECLARED", "EXPIRED"].includes(row.approval_status))
-    return { text: "Đã xử lý", tone: "text-emerald-300" };
-  const submitted = parseDate(row.submitted_at);
-  if (!submitted) return { text: "—", tone: "text-slate-400" };
-  const hours = Number(state.rules?.late_approval_escalate_hours ?? 48);
-  const deadline = new Date(submitted.getTime() + hours * 3600000).toISOString();
-  return { text: countdownText(deadline), tone: countdownTone(deadline) };
-};
-
-const evidenceLink = (row) => {
-  if (!row.evidence_url) return '<span class="text-slate-500">—</span>';
-  const url = String(row.evidence_url);
-  const href = /^https?:\/\//.test(url) ? url : url.startsWith("/") ? url : `/api/${url}`;
-  return `<a href="${escapeHtml(href)}" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200">${icon("link", "w-3.5 h-3.5")} Minh chứng</a>`;
-};
-
-const actionButton = (action, iconName, tooltip, tone, id) =>
-  `<button type="button" data-action="${action}" data-id="${escapeHtml(id)}" data-tooltip="${escapeHtml(tooltip)}" class="icon-btn ${tone}">${icon(iconName)}</button>`;
-
-const content = () => state.root?.querySelector("#lateContent");
-const modalRoot = () => document.getElementById("lateModalRoot");
-
-const hasTab = (id) => Boolean(state.access?.tabs?.some((tab) => tab.id === id));
-
-const activeReceivedDelegation = () =>
-  (state.delegations.received || []).some((item) => {
-    if (Number(item.is_active) !== 1) return false;
-    const end = parseDate(item.end_at);
-    return !end || end.getTime() >= Date.now();
   });
+};
 
-const loadDelegations = async () => {
-  try {
-    state.delegations = (await apiGet("/my", DELEGATION_BASE)) || { created: [], received: [] };
-  } catch {
-    state.delegations = { created: [], received: [] };
-  }
+const toIsoLocal = (value) => {
+  if (!value) return null;
+  const raw = String(value).trim();
+  if (!raw) return null;
+  return raw.length === 16 ? `${raw.replace("T", " ")}:00` : raw.replace("T", " ");
+};
+
+const badge = (map, key, fallback) => {
+  const item = map[key] || {
+    label: fallback || key || "—",
+    cls: "bg-surface-container text-on-surface-variant border-outline-variant",
+  };
+  return `<span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium whitespace-nowrap ${item.cls}">${escapeHtml(item.label)}</span>`;
+};
+
+const countdownInfo = (deadline) => {
+  if (!deadline) return { text: "—", cls: "text-on-surface-variant" };
+  const target = new Date(String(deadline).replace(" ", "T")).getTime();
+  if (Number.isNaN(target)) return { text: String(deadline), cls: "text-on-surface-variant" };
+  const diff = target - Date.now();
+  if (diff <= 0) return { text: "Đã quá hạn", cls: "text-error font-semibold" };
+  const hours = Math.floor(diff / 3600000);
+  const mins = Math.floor((diff % 3600000) / 60000);
+  if (hours < 4) return { text: `Còn ${hours}g ${mins}p`, cls: "text-amber-700 font-semibold" };
+  return { text: `Còn ${hours}g ${mins}p`, cls: "text-primary font-medium" };
+};
+
+let toastTimer = null;
+const showToast = (message, type = "info") => {
+  document.getElementById("lateExplainToast")?.remove();
+  window.clearTimeout(toastTimer);
+  const el = document.createElement("div");
+  el.id = "lateExplainToast";
+  const tone =
+    type === "error"
+      ? "border-error/30 bg-error-container text-on-error-container"
+      : type === "success"
+        ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+        : "border-outline-variant bg-inverse-surface text-inverse-on-surface";
+  el.className = `fixed bottom-5 right-5 z-[280] max-w-sm rounded-xl border px-4 py-3 text-sm font-medium shadow-xl flex items-center gap-2 ${tone}`;
+  el.innerHTML = `${icon(type === "error" ? "error" : type === "success" ? "check_circle" : "info", "text-[18px] shrink-0")}<span>${escapeHtml(message)}</span>`;
+  document.body.appendChild(el);
+  toastTimer = window.setTimeout(() => el.remove(), 3600);
+};
+
+const activeReceivedDelegation = () => {
+  const now = Date.now();
+  return (state.delegations.received || []).some((item) => {
+    if (!Number(item.is_active)) return false;
+    const start = new Date(String(item.start_at).replace(" ", "T")).getTime();
+    const end = new Date(String(item.end_at).replace(" ", "T")).getTime();
+    return Number.isFinite(start) && Number.isFinite(end) && start <= now && now <= end;
+  });
+};
+
+const findRow = (id) => {
+  const target = Number(id);
+  return (
+    state.my.find((r) => Number(r.id) === target) ||
+    state.approval.find((r) => Number(r.id) === target) ||
+    state.hr.find((r) => Number(r.id) === target) ||
+    null
+  );
 };
 
 const loadRules = async () => {
   try {
-    const rules = await apiGet("/rules");
-    state.rules = { ...DEFAULT_RULES, ...(rules || {}) };
+    const data = unwrap(await api.get(`${BASE}/rules`));
+    if (data && typeof data === "object") {
+      state.rules = {
+        ...DEFAULT_RULES,
+        ...data,
+        late_escalation: {
+          ...DEFAULT_RULES.late_escalation,
+          ...(data.late_escalation || {}),
+        },
+      };
+    }
   } catch {
     state.rules = DEFAULT_RULES;
   }
 };
 
+const loadDelegations = async () => {
+  try {
+    const data = unwrap(await api.get(`${DELEGATION_BASE}/my`));
+    state.delegations = {
+      created: Array.isArray(data?.created) ? data.created : [],
+      received: Array.isArray(data?.received) ? data.received : [],
+    };
+  } catch {
+    state.delegations = { created: [], received: [] };
+  }
+};
+
 const loadCounts = async () => {
   const tasks = [];
-  if (hasTab("approve"))
+  if (state.access?.canApprove) {
     tasks.push(
-      apiGet("/pending-approval")
-        .then((rows) => {
+      api
+        .get(`${BASE}/pending-approval`)
+        .then((res) => {
+          const rows = unwrap(res);
           state.counts.approve = Array.isArray(rows) ? rows.length : 0;
         })
         .catch(() => {
           state.counts.approve = 0;
         }),
     );
-  if (hasTab("hr"))
+  }
+  if (state.access?.canHrVerify) {
     tasks.push(
-      apiGet("/hr-queue")
-        .then((rows) => {
-          state.counts.hr = Array.isArray(rows) ? rows.length : 0;
+      api
+        .get(`${BASE}/hr-queue`, { params: { month: state.month } })
+        .then((res) => {
+          const rows = unwrap(res);
+          state.counts.hr = Array.isArray(rows)
+            ? rows.filter((r) => r.hr_status === "PENDING_HR").length
+            : 0;
         })
         .catch(() => {
           state.counts.hr = 0;
         }),
     );
+  }
   await Promise.all(tasks);
 };
 
-const refreshHeaderCounts = () => {
-  const approve = content()?.ownerDocument?.querySelector('[data-count-tab="approve"]');
-  const hr = content()?.ownerDocument?.querySelector('[data-count-tab="hr"]');
-  if (approve) approve.textContent = String(state.counts.approve);
-  if (hr) hr.textContent = String(state.counts.hr);
-};
-
-const showToast = (message, tone = "info") => {
-  const colors =
-    tone === "error"
-      ? "border-rose-500/30 bg-rose-500/10 text-rose-200"
-      : tone === "success"
-        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-        : "border-sky-500/30 bg-sky-500/10 text-sky-200";
-  const toast = document.createElement("div");
-  toast.className = `fixed bottom-5 right-5 z-[240] max-w-sm rounded-xl border px-4 py-3 text-sm shadow-2xl backdrop-blur-xl ${colors}`;
-  toast.textContent = String(message);
-  document.body.appendChild(toast);
-  window.setTimeout(() => toast.remove(), 4000);
-};
-
-const shellStyles = `
-  <style>
-    .late-shell .late-tab { border-radius: 9999px; padding: 6px 14px; font-size: 12px; font-weight: 600; color: #94a3b8; border: 1px solid transparent; transition: all .15s ease; }
-    .late-shell .late-tab:hover { color: #e2e8f0; background: rgba(255,255,255,.05); }
-    .late-shell .late-tab.active { color: #e0f2fe; background: rgba(14,165,233,.15); border-color: rgba(56,189,248,.35); box-shadow: 0 0 0 1px rgba(56,189,248,.08) inset; }
-    .late-shell .icon-btn { position: relative; width: 2rem; height: 2rem; flex: 0 0 2rem; display: inline-flex; align-items: center; justify-content: center; border-radius: .5rem; border: 1px solid rgba(255,255,255,.1); transition: all .15s ease; }
-    .late-shell .icon-btn[data-tooltip]::after { content: attr(data-tooltip); position: absolute; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%); z-index: 50; pointer-events: none; white-space: nowrap; border-radius: .375rem; border: 1px solid rgba(255,255,255,.12); background: #020617; padding: 4px 8px; font-size: 11px; font-weight: 500; color: #e2e8f0; opacity: 0; visibility: hidden; transition: opacity .12s ease; box-shadow: 0 10px 25px rgba(0,0,0,.35); }
-    .late-shell .icon-btn[data-tooltip]:hover::after, .late-shell .icon-btn[data-tooltip]:focus-visible::after { opacity: 1; visibility: visible; }
-    .late-shell .tone-neutral { background: rgba(255,255,255,.05); color: #cbd5e1; }
-    .late-shell .tone-neutral:hover { background: rgba(255,255,255,.1); }
-    .late-shell .tone-info { background: rgba(14,165,233,.15); color: #7dd3fc; border-color: rgba(56,189,248,.3); }
-    .late-shell .tone-info:hover { background: rgba(14,165,233,.25); }
-    .late-shell .tone-success { background: rgba(16,185,129,.15); color: #6ee7b7; border-color: rgba(52,211,153,.3); }
-    .late-shell .tone-success:hover { background: rgba(16,185,129,.25); }
-    .late-shell .tone-danger { background: rgba(244,63,94,.15); color: #fda4af; border-color: rgba(251,113,133,.3); }
-    .late-shell .tone-danger:hover { background: rgba(244,63,94,.25); }
-    .late-shell .filter-pill { border-radius: 9999px; border: 1px solid rgba(255,255,255,.1); padding: 5px 11px; font-size: 11px; font-weight: 600; color: #94a3b8; background: rgba(255,255,255,.03); transition: all .15s ease; }
-    .late-shell .filter-pill:hover { color: #e2e8f0; }
-    .late-shell .filter-pill.active { color: #e0f2fe; border-color: rgba(56,189,248,.35); background: rgba(14,165,233,.15); }
-    .late-shell fieldset legend { padding: 0 .25rem; }
-  </style>
-`;
-
-const headerTools = () => {
-  if (state.tab === "my") {
-    const quota = Number(state.grace?.quota ?? state.rules?.grace_late_monthly_quota ?? 0);
-    const used = Number(state.grace?.used ?? 0);
-    const remaining = Number(state.grace?.remaining ?? Math.max(0, quota - used));
-    return `<div class="inline-flex items-center gap-2 rounded-full border border-sky-500/25 bg-sky-500/10 px-3 py-1.5 text-xs font-semibold text-sky-200"><span class="h-1.5 w-1.5 rounded-full bg-sky-400"></span>Ân hạn ${escapeHtml(state.rules?.grace_late_minutes ?? 5)}p: còn ${remaining}/${quota} lần</div>`;
-  }
-
-  if (state.tab === "approve") {
-    if (!state.access.canDelegate) return "";
-    return `<button type="button" data-action="open-delegation" data-tooltip="Ủy quyền duyệt thay" class="icon-btn tone-info">${icon("user-cog")}</button>`;
-  }
-
-  if (state.tab === "hr") {
-    const filters = [
-      ["ALL", "Tất cả"],
-      ["PENDING_HR", "Chờ ghi nhận"],
-      ["OVERDUE_48H", "Quá 48h"],
-      ["LEVEL_2", "Level 2"],
-      ["LEVEL_3", "Level 3"],
-    ];
-    return `<div class="flex flex-wrap items-center justify-end gap-1.5">
-      ${filters
-        .map(
-          ([value, label]) =>
-            `<button type="button" data-action="hr-filter" data-queue="${value}" class="filter-pill ${state.hrFilter === value ? "active" : ""}">${label}</button>`,
-        )
-        .join("")}
-      ${
-        state.access.canConfigPolicy
-          ? `<button type="button" data-action="open-policy" data-tooltip="Cấu hình quy chế" class="icon-btn tone-neutral">${icon("sliders")}</button>`
-          : ""
-      }
-    </div>`;
-  }
-
-  return "";
-};
-
-const tabBar = () => {
-  if (!state.access.showTabBar) return "";
-  return `<div class="mt-3 inline-flex items-center gap-1 rounded-full border border-white/10 bg-slate-950/60 p-1 backdrop-blur-md">
-    ${state.access.tabs
-      .map((tab) => {
-        const hasCount = tab.id === "approve" || tab.id === "hr";
-        const count =
-          tab.id === "approve" ? state.counts.approve : tab.id === "hr" ? state.counts.hr : 0;
-        return `<button type="button" data-action="tab" data-tab="${tab.id}" class="late-tab ${state.tab === tab.id ? "active" : ""}">${escapeHtml(tab.label)}${hasCount ? `<span data-count-tab="${tab.id}" class="ml-1.5 rounded-full bg-white/10 px-1.5 py-0.5 text-[10px] text-slate-200">${count}</span>` : ""}</button>`;
-      })
-      .join("")}
-  </div>`;
-};
-
-const renderShell = () => {
-  if (!state.root) return;
-  state.root.innerHTML = `
-    ${shellStyles}
-    <section class="late-shell flex flex-col gap-4">
-      <header class="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="flex h-9 w-9 items-center justify-center rounded-xl border border-sky-500/25 bg-sky-500/10 text-sky-300">${icon("clock", "w-5 h-5")}</span>
-            <div>
-              <h1 class="text-lg font-semibold tracking-tight text-slate-100">Giải trình đi muộn</h1>
-              <p class="text-xs text-slate-400">Nộp giải trình, duyệt theo thẩm quyền và ghi nhận công đúng quy chế.</p>
-            </div>
-          </div>
-          ${tabBar()}
-        </div>
-        <div class="flex flex-wrap items-center gap-2">${headerTools()}</div>
-      </header>
-      <div id="lateContent"></div>
-    </section>
-    <div id="lateModalRoot"></div>
-  `;
-  bindModal();
-};
-
-const emptyRow = (colspan, message) => `
-  <tr><td colspan="${colspan}" class="px-4 py-10 text-center text-sm text-slate-500">${escapeHtml(message)}</td></tr>
-`;
-
-const tableWrap = (thead, body) => `
-  <div class="overflow-hidden rounded-xl border border-white/10 bg-slate-900/60 shadow-lg backdrop-blur-md">
-    <div class="overflow-x-auto">
-      <table class="w-full min-w-[900px] text-left text-sm">
-        <thead class="bg-white/[0.03] text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-          <tr>${thead}</tr>
-        </thead>
-        <tbody class="divide-y divide-white/5">${body}</tbody>
-      </table>
-    </div>
-  </div>
-`;
-
-const th = (label) => `<th class="whitespace-nowrap px-4 py-3 font-semibold">${label}</th>`;
-const td = (children, className = "") => `<td class="px-4 py-3 align-middle ${className}">${children}</td>`;
-
-const renderMy = () => {
-  const rows = state.my || [];
-  const body = rows.length
-    ? rows
-        .map((row) => {
-          const canSubmit = state.access.canSubmitRow(row);
-          const deadlineCell =
-            row.submission_status === "PENDING_SUBMIT" && row.submit_deadline_at
-              ? `<span data-deadline="${escapeHtml(row.submit_deadline_at)}" class="font-semibold ${countdownTone(row.submit_deadline_at)}">${countdownText(row.submit_deadline_at)}</span>`
-              : '<span class="text-slate-500">—</span>';
-          return `<tr class="transition-colors hover:bg-white/[0.03]">
-            ${td(`<div class="font-medium text-slate-100">${formatDateVi(row.work_date)}</div><div class="text-[11px] text-slate-500">${escapeHtml(row.shift_name || row.shift_code || "—")}</div>`)}
-            ${td(`<div class="text-slate-100">${formatTime(row.checkin_time || row.check_in)}</div><div class="text-[11px] text-rose-300">+${Number(row.late_minutes || 0)} phút</div>`)}
-            ${td(`<span class="inline-flex rounded-full border px-2 py-0.5 text-[11px] font-semibold ${categoryTone(row.reason_category)}">${categoryLabel(row.reason_category)}</span>`)}
-            ${td(`<div class="flex items-center gap-1.5 ${countdownTone(row.submit_deadline_at)}">${icon("clock", "w-3.5 h-3.5")}${deadlineCell}</div>`)}
-            ${
-              state.access.isDirector
-                ? ""
-                : td(`<div>${approvalBadge(row.approval_status)}</div><div class="mt-1 text-[11px] text-slate-500">${row.approver_id ? `Người duyệt #${row.approver_id}` : "Chưa phân duyệt"}</div>`)
-            }
-            ${td(`<div>${hrBadge(row.hr_status)}</div>`)}
-            ${td(`<div class="flex items-center gap-1.5">
-              ${canSubmit ? actionButton("submit-form", "send", "Nộp giải trình", "tone-info", row.id) : ""}
-              ${actionButton("detail", "eye", "Xem chi tiết", "tone-neutral", row.id)}
-            </div>`)}
-          </tr>`;
-        })
-        .join("")
-    : emptyRow(state.access.isDirector ? 6 : 7, "Không có đơn đi muộn trong tháng này.");
-
-  const headers = [
-    th("Ngày làm việc"),
-    th("Giờ vào / Muộn"),
-    th("Phân loại lý do"),
-    th("Hạn nộp (24h)"),
-  ];
-  if (!state.access.isDirector) headers.push(th("Quản lý"));
-  headers.push(th("HR"), th("Thao tác"));
-
-  content().innerHTML = tableWrap(headers.join(""), body);
-};
-
-const renderApprove = () => {
-  const rows = state.approval || [];
-  const body = rows.length
-    ? rows
-        .map((row) => {
-          const lateCount = Number(row.monthly_late_count_at_submit ?? row.monthly_late_count ?? 0);
-          const sla = slaInfo(row);
-          return `<tr class="transition-colors hover:bg-white/[0.03]">
-            ${td(`<div class="font-medium text-slate-100">${escapeHtml(row.full_name || `NV${row.employee_id}`)} ${row.is_delegated || row.delegated_approver_id ? pill("Ủy quyền", "bg-violet-500/15 text-violet-300 border-violet-500/25") : ""}</div><div class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">${escapeHtml(row.employee_code || "")}${pill(`Muộn ${lateCount} lần/tháng`, "bg-white/5 text-slate-300 border-white/10")}</div>`)}
-            ${td(`<div class="text-slate-100">${formatDateVi(row.work_date)}</div><div class="text-[11px] text-rose-300">+${Number(row.late_minutes || 0)} phút · ${formatTime(row.checkin_time || row.check_in)}</div>`)}
-            ${td(`<div class="line-clamp-2 max-w-[280px] text-slate-200">${escapeHtml(row.reason_detail || categoryLabel(row.reason_category))}</div><div class="mt-1">${evidenceLink(row)}</div>`)}
-            ${td(row.pre_notified ? `<span class="text-emerald-300">Báo trước</span><div class="text-[11px] text-slate-500">${formatDateTimeVi(row.pre_notified_at)}</div>` : '<span class="text-slate-500">Không</span>')}
-            ${td(`<div class="flex items-center gap-1.5 ${sla.tone}">${icon("clock", "w-3.5 h-3.5")}<span class="font-semibold">${escapeHtml(sla.text)}</span></div>`)}
-            ${td(`<div class="flex items-center gap-1.5">
-              ${
-                state.access.canApproveRow(row)
-                  ? `${actionButton("approve", "check", "Duyệt", "tone-success", row.id)}${actionButton("reject", "x", "Từ chối", "tone-danger", row.id)}`
-                  : ""
-              }
-              ${actionButton("detail", "eye", "Xem chi tiết", "tone-neutral", row.id)}
-            </div>`)}
-          </tr>`;
-        })
-        .join("")
-    : emptyRow(6, "Không có đơn nào chờ duyệt.");
-
-  content().innerHTML = tableWrap(
-    [
-      th("Nhân sự"),
-      th("Ngày / Muộn"),
-      th("Lý do & Minh chứng"),
-      th("Báo trước"),
-      th("SLA duyệt"),
-      th("Thao tác"),
-    ].join(""),
-    body,
-  );
-};
-
-const renderHr = () => {
-  const rows = state.hr || [];
-  const body = rows.length
-    ? rows
-        .map(
-          (row) => `<tr class="transition-colors hover:bg-white/[0.03]">
-            ${td(`<div class="font-medium text-slate-100">${escapeHtml(row.full_name || `NV${row.employee_id}`)}</div><div class="text-[11px] text-slate-500">${escapeHtml(row.department_name || "—")} · ${escapeHtml(row.employee_code || "")}</div>`)}
-            ${td(`<div class="text-slate-100">${formatDateVi(row.work_date)}</div><div class="text-[11px] text-rose-300">+${Number(row.late_minutes || 0)} phút · ${formatTime(row.checkin_time || row.check_in)}</div>`)}
-            ${td(`<div>${approvalBadge(row.approval_status)}</div><div class="mt-1 line-clamp-2 max-w-[220px] text-[11px] text-slate-500">${escapeHtml(row.approver_note || "Không có ghi chú")}</div>`)}
-            ${td(`<div>${hrBadge(row.hr_status)}</div><div class="mt-1 line-clamp-2 max-w-[220px] text-[11px] text-slate-500">${escapeHtml(row.hr_note || "Chưa có ghi chú HR")}</div>`)}
-            ${td(`<div class="flex flex-wrap gap-1">${warningBadges(row)}</div>`)}
-            ${td(`<div class="flex items-center gap-1.5">
-              ${
-                state.access.canHrVerifyRow(row)
-                  ? `${actionButton("hr-record", "check", "Ghi nhận công", "tone-success", row.id)}${actionButton("hr-invalid", "ban", "Hồ sơ không hợp lệ", "tone-danger", row.id)}`
-                  : ""
-              }
-              ${actionButton("detail", "eye", "Xem chi tiết", "tone-neutral", row.id)}
-            </div>`)}
-          </tr>`,
-        )
-        .join("")
-    : emptyRow(6, "Không có hồ sơ nào theo bộ lọc này.");
-
-  content().innerHTML = tableWrap(
-    [
-      th("Nhân sự / Phòng ban"),
-      th("Ngày / Muộn"),
-      th("Tầng 1 (Quản lý)"),
-      th("Tầng 2 (HR)"),
-      th("Cảnh báo / Ngưỡng"),
-      th("Thao tác"),
-    ].join(""),
-    body,
-  );
-};
-
-const renderTab = () => {
-  if (!content()) return;
-  if (state.tab === "approve") renderApprove();
-  else if (state.tab === "hr") renderHr();
-  else renderMy();
-  refreshHeaderCounts();
-};
-
-const loadTab = async () => {
-  if (!content()) return;
+const loadActiveTabData = async () => {
+  state.loading = true;
+  renderContent();
   try {
-    if (state.tab === "approve") {
-      state.approval = (await apiGet("/pending-approval")) || [];
-    } else if (state.tab === "hr") {
-      const query = state.hrFilter === "ALL" ? "" : `?queue=${state.hrFilter}`;
-      state.hr = (await apiGet(`/hr-queue${query}`)) || [];
-    } else {
-      const result = (await apiGet("/my")) || {};
-      state.my = result.items || [];
-      state.grace = result.grace || {};
+    if (state.tab === "my" && state.access?.canSelf) {
+      const data = unwrap(await api.get(`${BASE}/my`, { params: { month: state.month } }));
+      state.my = Array.isArray(data?.items) ? data.items : [];
+      if (data?.grace) state.grace = data.grace;
+    } else if (state.tab === "approve" && state.access?.canApprove) {
+      const data = unwrap(await api.get(`${BASE}/pending-approval`));
+      state.approval = Array.isArray(data) ? data : [];
+      state.counts.approve = state.approval.length;
+    } else if (state.tab === "hr" && state.access?.canHrVerify) {
+      const data = unwrap(await api.get(`${BASE}/hr-queue`, { params: { month: state.month } }));
+      state.hr = Array.isArray(data) ? data : [];
+      state.counts.hr = state.hr.filter((r) => r.hr_status === "PENDING_HR").length;
     }
-    renderTab();
   } catch (error) {
-    content().innerHTML = `<div class="rounded-xl border border-rose-500/25 bg-rose-500/10 p-5 text-sm text-rose-200">${escapeHtml(error.message)}</div>`;
+    showToast(errorMessage(error), "error");
+  } finally {
+    state.loading = false;
+    renderHeaderStats();
+    renderTabBar();
+    renderContent();
   }
 };
 
-const findRow = (id) => {
-  const numericId = Number(id);
-  return (
-    state.my.find((row) => Number(row.id) === numericId) ||
-    state.approval.find((row) => Number(row.id) === numericId) ||
-    state.hr.find((row) => Number(row.id) === numericId) ||
-    null
-  );
+const renderHeaderStats = () => {
+  const box = document.getElementById("leKpiGrid");
+  if (!box) return;
+  const access = state.access;
+  if (!access) return;
+
+  const kpiCard = (label, value, sub, iconName, tone) => `
+    <div class="rounded-2xl border border-outline-variant/70 bg-white p-4 shadow-sm flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <p class="text-xs font-medium text-on-surface-variant">${escapeHtml(label)}</p>
+        <p class="mt-1.5 text-xl font-bold tabular-nums text-on-surface">${escapeHtml(value)}</p>
+        <p class="mt-1 text-[11px] text-outline truncate">${escapeHtml(sub)}</p>
+      </div>
+      <span class="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${tone}">${icon(iconName, "text-[22px]")}</span>
+    </div>
+  `;
+
+  if (access.isEmployeeRole) {
+    const pendingSubmit = state.my.filter((r) => r.submission_status === "PENDING_SUBMIT").length;
+    const pendingApprove = state.my.filter(
+      (r) => r.submission_status === "SUBMITTED" && r.approval_status === "PENDING",
+    ).length;
+    const approved = state.my.filter((r) => r.approval_status === "APPROVED").length;
+    const g = state.grace || {};
+    box.innerHTML = [
+      kpiCard(
+        "Ân hạn đi muộn tháng này",
+        `${g.remaining ?? 0} / ${g.quota ?? state.rules.grace_late_monthly_quota}`,
+        `Miễn phạt khi muộn ≤ ${g.grace_late_minutes ?? state.rules.grace_late_minutes} phút`,
+        "verified",
+        "bg-emerald-50 text-emerald-700",
+      ),
+      kpiCard(
+        "Cần nộp giải trình",
+        String(pendingSubmit),
+        `Hạn nộp trong ${state.rules.late_explain_deadline_hours} giờ`,
+        "edit_calendar",
+        "bg-amber-50 text-amber-700",
+      ),
+      kpiCard(
+        "Đang chờ duyệt",
+        String(pendingApprove),
+        "Chờ quản lý trực tiếp xem xét",
+        "hourglass_top",
+        "bg-primary-fixed text-primary",
+      ),
+      kpiCard(
+        "Đã duyệt / Miễn phạt",
+        String(approved),
+        `Tổng ${state.my.length} bản ghi tháng ${state.month}`,
+        "task_alt",
+        "bg-teal-50 text-teal-700",
+      ),
+    ].join("");
+    return;
+  }
+
+  const activeDelegations = (state.delegations.created || []).filter((d) => Number(d.is_active)).length;
+  box.innerHTML = [
+    kpiCard(
+      "Chính sách cá nhân (v1.3)",
+      "Miễn trừ",
+      "Chỉ áp dụng giải trình cá nhân cho Nhân viên",
+      "shield",
+      "bg-emerald-50 text-emerald-700",
+    ),
+    kpiCard(
+      "Đơn chờ bạn duyệt",
+      String(state.counts.approve),
+      `Nhắc duyệt ${state.rules.late_approval_reminder_hours}h · Leo thang ${state.rules.late_approval_escalate_hours}h`,
+      "fact_check",
+      "bg-amber-50 text-amber-700",
+    ),
+    kpiCard(
+      "Chờ HR ghi nhận",
+      String(state.counts.hr),
+      `Kỳ tháng ${state.month}`,
+      "inventory",
+      "bg-primary-fixed text-primary",
+    ),
+    kpiCard(
+      "Ủy quyền đang bật",
+      String(activeDelegations),
+      state.access.hasActiveDelegation ? "Bạn đang nhận ủy quyền duyệt thay" : "Quản lý ủy quyền duyệt thay",
+      "supervisor_account",
+      "bg-indigo-50 text-indigo-700",
+    ),
+  ].join("");
+};
+
+const renderTabBar = () => {
+  const container = document.getElementById("leTabs");
+  if (!container) return;
+  const tabs = state.access?.tabs || [];
+  if (tabs.length <= 1) {
+    container.innerHTML = "";
+    container.classList.add("hidden");
+    return;
+  }
+  container.classList.remove("hidden");
+  container.innerHTML = tabs
+    .map((tab) => {
+      const active = state.tab === tab.id;
+      const count =
+        tab.id === "approve"
+          ? state.counts.approve
+          : tab.id === "hr"
+            ? state.counts.hr
+            : 0;
+      const pill =
+        count > 0
+          ? `<span class="ml-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${active ? "bg-white/20 text-white" : "bg-amber-100 text-amber-800"}">${count}</span>`
+          : "";
+      return `
+        <button type="button" data-le-action="tab" data-tab="${tab.id}"
+          class="inline-flex items-center rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
+            active
+              ? "bg-primary text-on-primary shadow-sm"
+              : "bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+          }">
+          ${escapeHtml(tab.label)}${pill}
+        </button>
+      `;
+    })
+    .join("");
+};
+
+const renderRowActions = (row) => {
+  const buttons = [
+    `<button type="button" data-le-action="detail" data-id="${row.id}" title="Xem chi tiết" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-outline-variant/80 bg-white text-on-surface-variant hover:bg-surface-container hover:text-primary transition-colors">${icon("visibility", "text-[17px]")}</button>`,
+  ];
+
+  if (state.tab === "my" && state.access.canSubmitRow(row)) {
+    buttons.push(
+      `<button type="button" data-le-action="open-submit" data-id="${row.id}" class="inline-flex h-8 items-center gap-1 rounded-lg bg-primary px-3 text-xs font-semibold text-on-primary hover:bg-primary-container transition-colors">${icon("send", "text-[15px]")} Nộp giải trình</button>`,
+    );
+  }
+
+  if (state.tab === "approve" && state.access.canApproveRow(row)) {
+    buttons.push(
+      `<button type="button" data-le-action="open-approve" data-decision="APPROVED" data-id="${row.id}" title="Duyệt đơn" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors">${icon("check_circle", "text-[17px]")}</button>`,
+      `<button type="button" data-le-action="open-approve" data-decision="REJECTED" data-id="${row.id}" title="Từ chối đơn" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-error/25 bg-error-container text-on-error-container hover:opacity-90 transition-colors">${icon("cancel", "text-[17px]")}</button>`,
+    );
+  }
+
+  if (state.tab === "hr" && state.access.canHrVerifyRow(row)) {
+    buttons.push(
+      `<button type="button" data-le-action="open-hr" data-decision="RECORDED" data-id="${row.id}" title="HR Ghi nhận công" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors">${icon("fact_check", "text-[17px]")}</button>`,
+      `<button type="button" data-le-action="open-hr" data-decision="INVALID_SUBMISSION" data-id="${row.id}" title="Đánh dấu không hợp lệ" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-error/25 bg-error-container text-on-error-container hover:opacity-90 transition-colors">${icon("report_problem", "text-[17px]")}</button>`,
+    );
+  }
+
+  return `<div class="inline-flex items-center justify-end gap-1.5">${buttons.join("")}</div>`;
+};
+
+const getVisibleRows = () => {
+  if (state.tab === "my") return state.my;
+  if (state.tab === "approve") return state.approval;
+  if (state.tab === "hr") {
+    if (state.hrFilter === "PENDING_HR") return state.hr.filter((r) => r.hr_status === "PENDING_HR");
+    if (state.hrFilter === "RECORDED") return state.hr.filter((r) => r.hr_status === "RECORDED");
+    if (state.hrFilter === "INVALID_SUBMISSION") return state.hr.filter((r) => r.hr_status === "INVALID_SUBMISSION");
+    if (state.hrFilter === "ESCALATED") {
+      return state.hr.filter((r) =>
+        ["LEVEL_2_ESCALATED", "LEVEL_3_DISCIPLINARY"].includes(r.escalation_level),
+      );
+    }
+    return state.hr;
+  }
+  return [];
+};
+
+const renderContent = () => {
+  const box = document.getElementById("leTableArea");
+  if (!box) return;
+
+  if (!state.access?.tabs?.length) {
+    box.innerHTML = `
+      <div class="rounded-2xl border border-outline-variant/70 bg-white p-8 text-center shadow-sm">
+        <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700">${icon("verified_user", "text-[26px]")}</span>
+        <h3 class="mt-3 text-base font-bold text-on-surface">Miễn trừ giải trình đi muộn cá nhân</h3>
+        <p class="mt-1 text-sm text-on-surface-variant">Theo quy chế v1.3, giải trình đi muộn chỉ áp dụng cho Nhân viên (EMPLOYEE). Cấp quản lý trở lên không cần nộp giải trình cá nhân.</p>
+      </div>`;
+    return;
+  }
+
+  const hrFilterBar =
+    state.tab === "hr"
+      ? `<div class="flex flex-wrap items-center gap-1.5 border-b border-outline-variant/60 px-5 py-3 bg-surface-container-low/50">
+          ${[
+            ["ALL", "Tất cả"],
+            ["PENDING_HR", "Chờ HR ghi nhận"],
+            ["RECORDED", "Đã ghi nhận"],
+            ["INVALID_SUBMISSION", "Không hợp lệ"],
+            ["ESCALATED", "Leo thang Cấp 2-3"],
+          ]
+            .map(
+              ([val, label]) =>
+                `<button type="button" data-le-action="hr-filter" data-value="${val}" class="rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                  state.hrFilter === val
+                    ? "border-primary bg-primary text-on-primary"
+                    : "border-outline-variant bg-white text-on-surface-variant hover:bg-surface-container"
+                }">${label}</button>`,
+            )
+            .join("")}
+        </div>`
+      : "";
+
+  if (state.loading) {
+    box.innerHTML = `
+      <div class="rounded-2xl border border-outline-variant/70 bg-white p-10 text-center text-sm text-on-surface-variant shadow-sm">
+        Đang tải dữ liệu giải trình đi muộn...
+      </div>`;
+    return;
+  }
+
+  const rows = getVisibleRows();
+  const showEmployeeCol = state.tab !== "my";
+
+  if (!rows.length) {
+    const emptyText =
+      state.tab === "my"
+        ? `Không có bản ghi đi muộn nào cần giải trình trong tháng ${state.month}.`
+        : state.tab === "approve"
+          ? "Hiện không có đơn giải trình nào đang chờ bạn duyệt."
+          : "Không có đơn giải trình nào khớp bộ lọc trong tháng này.";
+    box.innerHTML = `
+      <div class="rounded-2xl border border-outline-variant/70 bg-white shadow-sm overflow-hidden">
+        ${hrFilterBar}
+        <div class="p-10 text-center">
+          <span class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-container text-outline">${icon("event_available", "text-[26px]")}</span>
+          <p class="mt-3 text-sm font-medium text-on-surface">${escapeHtml(emptyText)}</p>
+        </div>
+      </div>`;
+    return;
+  }
+
+  box.innerHTML = `
+    <div class="rounded-2xl border border-outline-variant/70 bg-white shadow-sm overflow-hidden">
+      ${hrFilterBar}
+      <div class="overflow-x-auto">
+        <table class="w-full min-w-[820px] border-collapse text-left text-sm">
+          <thead>
+            <tr class="border-b border-outline-variant/70 bg-surface-container-low/70 text-xs uppercase tracking-wider text-on-surface-variant">
+              ${showEmployeeCol ? '<th class="px-4 py-3 font-semibold">Nhân viên</th>' : ""}
+              <th class="px-4 py-3 font-semibold">Ngày &amp; Giờ vào</th>
+              <th class="px-3 py-3 text-right font-semibold">Đi muộn</th>
+              <th class="px-3 py-3 font-semibold">Trạng thái nộp</th>
+              <th class="px-3 py-3 font-semibold">Duyệt &amp; HR</th>
+              <th class="px-3 py-3 font-semibold">Leo thang</th>
+              <th class="px-4 py-3 text-right font-semibold">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-outline-variant/50">
+            ${rows
+              .map((row) => {
+                const isDelegated =
+                  state.tab === "approve" &&
+                  row.delegated_approver_id &&
+                  Number(row.delegated_approver_id) === Number(state.user?.employee_id);
+                const deadline =
+                  row.submission_status === "PENDING_SUBMIT"
+                    ? countdownInfo(row.submit_deadline_at)
+                    : null;
+                return `
+                  <tr class="hover:bg-surface-container-low/60 transition-colors">
+                    ${
+                      showEmployeeCol
+                        ? `<td class="px-4 py-3">
+                            <div class="font-semibold text-on-surface">${escapeHtml(row.full_name || `NV #${row.employee_id}`)}</div>
+                            <div class="text-xs text-on-surface-variant flex items-center gap-1.5">
+                              <span>${escapeHtml(row.employee_code || `#${row.employee_id}`)}</span>
+                              ${row.department_name ? `<span>· ${escapeHtml(row.department_name)}</span>` : ""}
+                              ${isDelegated ? '<span class="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">Ủy quyền</span>' : ""}
+                            </div>
+                          </td>`
+                        : ""
+                    }
+                    <td class="px-4 py-3">
+                      <div class="font-semibold text-on-surface tabular-nums">${escapeHtml(formatDate(row.work_date))}</div>
+                      <div class="text-xs text-on-surface-variant tabular-nums">
+                        Vào ${escapeHtml(formatTime(row.actual_arrival_time || row.check_in))} (Ca ${escapeHtml(formatTime(row.scheduled_start_time))})
+                      </div>
+                    </td>
+                    <td class="px-3 py-3 text-right">
+                      <span class="inline-flex rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-xs font-bold tabular-nums text-amber-800">${Number(row.late_minutes || 0)} phút</span>
+                    </td>
+                    <td class="px-3 py-3">
+                      <div class="flex flex-col gap-1 items-start">
+                        ${badge(SUBMISSION_BADGE, row.submission_status)}
+                        ${
+                          deadline
+                            ? `<span class="text-[11px] tabular-nums ${deadline.cls}" data-le-deadline="${escapeHtml(row.submit_deadline_at)}">${escapeHtml(deadline.text)}</span>`
+                            : row.submitted_at
+                              ? `<span class="text-[11px] text-outline tabular-nums">${escapeHtml(formatDateTime(row.submitted_at))}</span>`
+                              : ""
+                        }
+                      </div>
+                    </td>
+                    <td class="px-3 py-3">
+                      <div class="flex flex-wrap gap-1">
+                        ${badge(APPROVAL_BADGE, row.approval_status)}
+                        ${badge(HR_BADGE, row.hr_status)}
+                      </div>
+                    </td>
+                    <td class="px-3 py-3">
+                      ${badge(ESCALATION_BADGE, row.escalation_level || "NONE")}
+                    </td>
+                    <td class="px-4 py-3 text-right whitespace-nowrap">
+                      ${renderRowActions(row)}
+                    </td>
+                  </tr>
+                `;
+              })
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
 };
 
 const closeModal = () => {
-  if (modalRoot()) modalRoot().innerHTML = "";
+  const overlay = document.getElementById("leModalOverlay");
+  if (overlay) {
+    overlay.innerHTML = "";
+    overlay.classList.add("hidden");
+    overlay.classList.remove("flex");
+  }
 };
 
-const modalHtml = (title, subtitle, body) => `
-  <div data-modal-overlay class="fixed inset-0 z-[230] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-sm">
-    <div class="w-full max-w-2xl overflow-hidden rounded-2xl border border-white/15 bg-slate-950/85 shadow-2xl backdrop-blur-xl">
-      <div class="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
+const openModal = (title, bodyHtml, subtitle = "") => {
+  const overlay = document.getElementById("leModalOverlay");
+  if (!overlay) return;
+  overlay.innerHTML = `
+    <div class="w-full max-w-xl rounded-2xl border border-outline-variant bg-white shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+      <div class="flex items-start justify-between gap-3 border-b border-outline-variant/60 px-5 py-4 bg-surface-container-low/50">
         <div>
-          <h2 class="text-base font-semibold text-slate-100">${escapeHtml(title)}</h2>
-          ${subtitle ? `<p class="mt-0.5 text-xs text-slate-400">${escapeHtml(subtitle)}</p>` : ""}
+          <h3 class="text-base font-bold text-on-surface">${escapeHtml(title)}</h3>
+          ${subtitle ? `<p class="mt-0.5 text-xs text-on-surface-variant">${escapeHtml(subtitle)}</p>` : ""}
         </div>
-        <button type="button" data-action="close-modal" data-tooltip="Đóng" class="icon-btn tone-neutral">${icon("x")}</button>
+        <button type="button" data-le-action="close-modal" class="h-8 w-8 rounded-lg text-on-surface-variant hover:bg-surface-container-high flex items-center justify-center">
+          ${icon("close", "text-[20px]")}
+        </button>
       </div>
-      <div class="max-h-[75vh] overflow-y-auto px-5 py-4">${body}</div>
+      <div class="p-5 overflow-y-auto text-sm text-on-surface">${bodyHtml}</div>
     </div>
-  </div>
-`;
-
-const detailLine = (label, value) => `
-  <div class="flex items-start justify-between gap-4 border-b border-white/5 py-2 last:border-0">
-    <span class="text-xs text-slate-400">${escapeHtml(label)}</span>
-    <span class="text-right text-xs font-medium text-slate-200">${escapeHtml(value || "—")}</span>
-  </div>
-`;
+  `;
+  overlay.classList.remove("hidden");
+  overlay.classList.add("flex");
+};
 
 const openDetailModal = (row) => {
-  const approver = row.approver_id ? `NV${row.approver_id}` : "—";
-  const body = `
-    <div class="grid gap-4 sm:grid-cols-2">
-      <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-        <div class="text-xs font-semibold text-slate-300">Thông tin đi muộn</div>
-        ${detailLine("Ngày làm việc", formatDateVi(row.work_date))}
-        ${detailLine("Giờ check-in", formatTime(row.checkin_time || row.check_in))}
-        ${detailLine("Số phút muộn", `${Number(row.late_minutes || 0)} phút`)}
-        ${detailLine("Ca làm", row.shift_name || row.shift_code || "—")}
-        ${detailLine("Đã báo trước", row.pre_notified ? formatDateTimeVi(row.pre_notified_at) : "Không")}
+  const infoRow = (label, val) => `
+    <div class="flex justify-between gap-4 py-1.5 border-b border-outline-variant/40 text-xs">
+      <span class="text-on-surface-variant">${escapeHtml(label)}</span>
+      <span class="font-medium text-on-surface text-right">${val}</span>
+    </div>`;
+  openModal(
+    `Chi tiết giải trình #${row.id}`,
+    `
+      <div class="space-y-4">
+        <div>
+          ${infoRow("Nhân viên", escapeHtml(row.full_name || `#${row.employee_id}`))}
+          ${infoRow("Ngày làm việc", escapeHtml(formatDate(row.work_date)))}
+          ${infoRow("Giờ ca / Giờ vào thực tế", `${escapeHtml(formatTime(row.scheduled_start_time))} / ${escapeHtml(formatTime(row.actual_arrival_time || row.check_in))}`)}
+          ${infoRow("Số phút đi muộn", `<strong class="text-amber-700">${Number(row.late_minutes || 0)} phút</strong>`)}
+          ${infoRow("Trạng thái nộp", badge(SUBMISSION_BADGE, row.submission_status))}
+          ${infoRow("Trạng thái duyệt", badge(APPROVAL_BADGE, row.approval_status))}
+          ${infoRow("HR ghi nhận", badge(HR_BADGE, row.hr_status))}
+          ${infoRow("Mức leo thang", badge(ESCALATION_BADGE, row.escalation_level || "NONE"))}
+          ${infoRow("Loại lý do", escapeHtml(REASON_LABELS[row.reason_category] || "Chưa nộp"))}
+          ${infoRow("Báo trước", row.pre_notified ? `Có (${escapeHtml(formatDateTime(row.pre_notified_at))})` : "Không")}
+        </div>
+        ${
+          row.reason_detail
+            ? `<div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 text-xs">
+                <p class="font-semibold text-on-surface-variant mb-1">Nội dung giải trình</p>
+                <p class="text-on-surface whitespace-pre-wrap">${escapeHtml(row.reason_detail)}</p>
+              </div>`
+            : ""
+        }
+        ${
+          row.evidence_url
+            ? `<div class="text-xs"><a href="${escapeHtml(row.evidence_url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline">${icon("attachment", "text-[16px]")} Xem ảnh minh chứng đính kèm</a></div>`
+            : ""
+        }
+        ${
+          row.approver_note
+            ? `<div class="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs"><p class="font-semibold text-primary mb-1">Ghi chú người duyệt</p><p>${escapeHtml(row.approver_note)}</p></div>`
+            : ""
+        }
+        ${
+          row.hr_note
+            ? `<div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 text-xs"><p class="font-semibold text-on-surface-variant mb-1">Ghi chú HR</p><p>${escapeHtml(row.hr_note)}</p></div>`
+            : ""
+        }
+        <div class="flex justify-end pt-2">
+          <button type="button" data-le-action="close-modal" class="rounded-xl border border-outline-variant px-4 py-2 text-xs font-semibold hover:bg-surface-container">Đóng</button>
+        </div>
       </div>
-      <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-        <div class="text-xs font-semibold text-slate-300">Giải trình & duyệt</div>
-        ${detailLine("Phân loại", categoryLabel(row.reason_category))}
-        ${detailLine("Lý do", row.reason_detail || "—")}
-        ${detailLine("Minh chứng", row.evidence_url ? "Có" : "Không")}
-        ${detailLine("Hạn nộp", formatDateTimeVi(row.submit_deadline_at))}
-        ${detailLine("Người duyệt", approver)}
-        ${detailLine("Ghi chú duyệt", row.approver_note || "—")}
-      </div>
-    </div>
-    <div class="mt-4 rounded-xl border border-white/10 bg-white/[0.02] p-3">
-      <div class="mb-1 text-xs font-semibold text-slate-300">Lịch sử leo thang & ghi nhận</div>
-      ${detailLine("Nộp đơn", formatDateTimeVi(row.submitted_at))}
-      ${detailLine("Nhắc duyệt 24h", formatDateTimeVi(row.reminded_24h_at))}
-      ${detailLine("Leo thang 48h", formatDateTimeVi(row.escalated_48h_at))}
-      ${detailLine("Cấp leo thang", row.escalation_level || "NONE")}
-      ${detailLine("HR ghi nhận", formatDateTimeVi(row.hr_verified_at))}
-      ${detailLine("Ghi chú HR", row.hr_note || "—")}
-    </div>
-  `;
-  modalRoot().innerHTML = modalHtml("Chi tiết giải trình", `Đơn #${row.id}`, body);
+    `,
+    `Ngày ${formatDate(row.work_date)} · Đi muộn ${Number(row.late_minutes || 0)} phút`,
+  );
 };
-
-const fieldClass =
-  "w-full rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-sky-500/50 focus:ring-2 focus:ring-sky-500/20";
-const labelClass = "mb-1.5 block text-xs font-semibold text-slate-300";
 
 const openSubmitModal = (row) => {
-  const now = toDateTimeLocal();
-  const body = `
-    <form data-form="submit-form" data-id="${row.id}" class="grid gap-4">
-      <div>
-        <label class="${labelClass}" for="lateReasonCategory">Phân loại lý do</label>
-        <select id="lateReasonCategory" name="reason_category" class="${fieldClass}" required>
-          <option value="LEGITIMATE">Lý do chính đáng</option>
-          <option value="PERSONAL_ROUTINE">Việc cá nhân</option>
-        </select>
-      </div>
-      <div>
-        <label class="${labelClass}" for="lateReasonDetail">Diễn giải cụ thể (tối thiểu 10 ký tự)</label>
-        <textarea id="lateReasonDetail" name="reason_detail" rows="4" minlength="10" maxlength="1000" class="${fieldClass}" placeholder="Ví dụ: xe gặp tai nạn trên đường đến công ty..." required></textarea>
-      </div>
-      <div>
-        <label class="${labelClass}" for="lateEvidence">Minh chứng (ảnh/PDF, không bắt buộc)</label>
-        <input id="lateEvidence" name="evidence" type="file" accept="image/*,application/pdf" class="${fieldClass}" />
-      </div>
-      <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-        <label class="flex items-start gap-2 text-xs text-slate-300">
-          <input type="checkbox" name="pre_notified" class="mt-0.5 h-4 w-4 rounded border-white/20 bg-slate-900" ${row.pre_notified ? "checked" : ""} />
-          <span>Đã báo trước cho quản lý</span>
-        </label>
-        <input type="datetime-local" name="pre_notified_at" value="${row.pre_notified ? escapeHtml(toDateTimeLocal(parseDate(row.pre_notified_at) || new Date())) : now}" class="${fieldClass} mt-2" />
-      </div>
-      <div class="flex justify-end gap-2 border-t border-white/10 pt-4">
-        <button type="button" data-action="close-modal" class="rounded-lg border border-white/10 px-4 py-2 text-sm text-slate-300 hover:bg-white/5">Hủy</button>
-        <button type="submit" class="rounded-lg border border-sky-500/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 hover:bg-sky-500/30">Nộp giải trình</button>
-      </div>
-    </form>
-  `;
-  modalRoot().innerHTML = modalHtml("Nộp giải trình", `Đơn #${row.id} · hạn ${formatDateTimeVi(row.submit_deadline_at)}`, body);
+  openModal(
+    "Nộp giải trình đi muộn",
+    `
+      <form data-le-form="submit" data-id="${row.id}" class="space-y-3.5 text-xs">
+        <div class="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-amber-900">
+          Ngày <strong>${escapeHtml(formatDate(row.work_date))}</strong> · Đi muộn <strong>${Number(row.late_minutes || 0)} phút</strong> · Hạn nộp: <strong>${escapeHtml(formatDateTime(row.submit_deadline_at))}</strong>
+        </div>
+        <div>
+          <label class="block font-semibold text-on-surface mb-1">Phân loại lý do</label>
+          <select name="reason_category" required class="w-full h-10 rounded-xl border border-outline-variant bg-white px-3 text-sm text-on-surface">
+            <option value="LEGITIMATE">Lý do chính đáng (bất khả kháng / công vụ / kẹt xe nghiêm trọng)</option>
+            <option value="PERSONAL_ROUTINE">Lý do cá nhân thường nhật</option>
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-on-surface mb-1">Diễn giải chi tiết (tối thiểu 10 ký tự)</label>
+          <textarea name="reason_detail" rows="3" required minlength="10" placeholder="Trình bày cụ thể nguyên nhân đi muộn..." class="w-full rounded-xl border border-outline-variant bg-white p-3 text-sm text-on-surface"></textarea>
+        </div>
+        <div class="flex flex-wrap items-center gap-4">
+          <label class="inline-flex items-center gap-2 font-medium text-on-surface cursor-pointer">
+            <input type="checkbox" name="pre_notified" class="h-4 w-4 accent-primary" />
+            Đã chủ động báo trước cho quản lý
+          </label>
+          <input type="datetime-local" name="pre_notified_at" class="h-9 rounded-xl border border-outline-variant bg-white px-2.5 text-xs text-on-surface" />
+        </div>
+        <div>
+          <label class="block font-semibold text-on-surface mb-1">Ảnh minh chứng (tùy chọn, tối đa 5MB)</label>
+          <input type="file" name="evidence" accept="image/*" class="block w-full text-xs text-on-surface-variant file:mr-3 file:rounded-lg file:border file:border-outline-variant file:bg-surface-container-low file:px-3 file:py-1.5 file:text-xs file:font-semibold hover:file:bg-surface-container" />
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/60">
+          <button type="button" data-le-action="close-modal" class="rounded-xl border border-outline-variant px-4 py-2 text-xs font-semibold hover:bg-surface-container">Hủy</button>
+          <button type="submit" class="rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-on-primary hover:bg-primary-container">Gửi giải trình</button>
+        </div>
+      </form>
+    `,
+    `Đơn #${row.id}`,
+  );
 };
 
-const openDecisionModal = (row, decision) => {
+const openApproveModal = (row, decision) => {
   const isReject = decision === "REJECTED";
-  const body = `
-    <form data-form="decision-form" data-id="${row.id}" data-decision="${decision}" class="grid gap-4">
-      <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-sm text-slate-300">
-        ${escapeHtml(row.full_name || `NV${row.employee_id}`)} · ${formatDateVi(row.work_date)} · +${Number(row.late_minutes || 0)} phút
-      </div>
-      <div>
-        <label class="${labelClass}" for="lateApproverNote">Ghi chú ${isReject ? "(bắt buộc, tối thiểu 5 ký tự)" : "(không bắt buộc)"}</label>
-        <textarea id="lateApproverNote" name="approver_note" rows="4" minlength="${isReject ? 5 : 0}" maxlength="1000" class="${fieldClass}" placeholder="${isReject ? "Nêu rõ lý do từ chối..." : "Ghi chú cho nhân viên..."}"></textarea>
-      </div>
-      <div class="flex justify-end gap-2 border-t border-white/10 pt-4">
-        <button type="button" data-action="close-modal" class="rounded-lg border border-white/10 px-4 py-2 text-sm text-slate-300 hover:bg-white/5">Hủy</button>
-        <button type="submit" class="rounded-lg border px-4 py-2 text-sm font-semibold ${isReject ? "border-rose-500/30 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30" : "border-emerald-500/30 bg-emerald-500/20 text-emerald-100 hover:bg-emerald-500/30"}">${isReject ? "Xác nhận từ chối" : "Xác nhận duyệt"}</button>
-      </div>
-    </form>
-  `;
-  modalRoot().innerHTML = modalHtml(isReject ? "Từ chối giải trình" : "Duyệt giải trình", `Đơn #${row.id}`, body);
+  openModal(
+    isReject ? "Từ chối giải trình đi muộn" : "Duyệt giải trình đi muộn",
+    `
+      <form data-le-form="approve" data-id="${row.id}" data-decision="${decision}" class="space-y-3.5 text-xs">
+        <div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 space-y-1">
+          <p><strong>${escapeHtml(row.full_name || `#${row.employee_id}`)}</strong> · Ngày ${escapeHtml(formatDate(row.work_date))} · Muộn ${Number(row.late_minutes || 0)} phút</p>
+          <p class="text-on-surface-variant">Lý do: ${escapeHtml(row.reason_detail || "—")}</p>
+        </div>
+        <div>
+          <label class="block font-semibold text-on-surface mb-1">${isReject ? "Lý do từ chối (bắt buộc ≥ 5 ký tự)" : "Ghi chú duyệt (tùy chọn)"}</label>
+          <textarea name="approver_note" rows="3" ${isReject ? "required minlength=\"5\"" : ""} placeholder="${isReject ? "Nhập lý do từ chối..." : "Nhập ghi chú nếu có..."}" class="w-full rounded-xl border border-outline-variant bg-white p-3 text-sm text-on-surface"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/60">
+          <button type="button" data-le-action="close-modal" class="rounded-xl border border-outline-variant px-4 py-2 text-xs font-semibold hover:bg-surface-container">Hủy</button>
+          <button type="submit" class="rounded-xl px-4 py-2 text-xs font-semibold text-white ${isReject ? "bg-error hover:opacity-90" : "bg-emerald-600 hover:bg-emerald-700"}">${isReject ? "Xác nhận từ chối" : "Xác nhận duyệt"}</button>
+        </div>
+      </form>
+    `,
+    `Đơn #${row.id}`,
+  );
 };
 
 const openHrModal = (row, decision) => {
   const isInvalid = decision === "INVALID_SUBMISSION";
-  const body = `
-    <form data-form="hr-form" data-id="${row.id}" data-decision="${decision}" class="grid gap-4">
-      <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3 text-sm text-slate-300">
-        ${escapeHtml(row.full_name || `NV${row.employee_id}`)} · ${formatDateVi(row.work_date)} · ${approvalBadge(row.approval_status)}
-      </div>
-      <div>
-        <label class="${labelClass}" for="lateHrNote">Ghi chú HR</label>
-        <textarea id="lateHrNote" name="hr_note" rows="4" maxlength="1000" class="${fieldClass}" placeholder="${isInvalid ? "Nêu rõ lý do hồ sơ không hợp lệ..." : "Ghi chú ghi nhận công..."}"></textarea>
-      </div>
-      <div class="flex justify-end gap-2 border-t border-white/10 pt-4">
-        <button type="button" data-action="close-modal" class="rounded-lg border border-white/10 px-4 py-2 text-sm text-slate-300 hover:bg-white/5">Hủy</button>
-        <button type="submit" class="rounded-lg border px-4 py-2 text-sm font-semibold ${isInvalid ? "border-rose-500/30 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30" : "border-teal-500/30 bg-teal-500/20 text-teal-100 hover:bg-teal-500/30"}">${isInvalid ? "Xác nhận không hợp lệ" : "Ghi nhận công"}</button>
-      </div>
-    </form>
-  `;
-  modalRoot().innerHTML = modalHtml(isInvalid ? "Hồ sơ không hợp lệ" : "Ghi nhận công", `Đơn #${row.id}`, body);
+  openModal(
+    isInvalid ? "HR đánh dấu hồ sơ không hợp lệ" : "HR xác nhận & ghi nhận công",
+    `
+      <form data-le-form="hr" data-id="${row.id}" data-decision="${decision}" class="space-y-3.5 text-xs">
+        <div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 space-y-1">
+          <p><strong>${escapeHtml(row.full_name || `#${row.employee_id}`)}</strong> · Ngày ${escapeHtml(formatDate(row.work_date))} · Muộn ${Number(row.late_minutes || 0)} phút</p>
+          <p class="text-on-surface-variant">Kết quả quản lý: ${escapeHtml(APPROVAL_BADGE[row.approval_status]?.label || row.approval_status)}</p>
+        </div>
+        <div>
+          <label class="block font-semibold text-on-surface mb-1">Ghi chú HR</label>
+          <textarea name="hr_note" rows="3" placeholder="Nhập ghi chú ghi nhận công / lý do không hợp lệ..." class="w-full rounded-xl border border-outline-variant bg-white p-3 text-sm text-on-surface"></textarea>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/60">
+          <button type="button" data-le-action="close-modal" class="rounded-xl border border-outline-variant px-4 py-2 text-xs font-semibold hover:bg-surface-container">Hủy</button>
+          <button type="submit" class="rounded-xl px-4 py-2 text-xs font-semibold text-white ${isInvalid ? "bg-error hover:opacity-90" : "bg-primary hover:bg-primary-container"}">${isInvalid ? "Đánh dấu không hợp lệ" : "Ghi nhận công"}</button>
+        </div>
+      </form>
+    `,
+    `Đơn #${row.id}`,
+  );
 };
 
 const openPolicyModal = () => {
-  const rules = state.rules || DEFAULT_RULES;
-  const escalation = rules.late_escalation || DEFAULT_RULES.late_escalation;
-  const item = (label, value) => detailLine(label, String(value));
-  const body = `
-    <div class="grid gap-4 sm:grid-cols-2">
-      <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-        <div class="mb-1 text-xs font-semibold text-slate-300">Ân hạn & nộp đơn</div>
-        ${item("Ân hạn đi muộn", `${rules.grace_late_minutes ?? 5} phút`)}
-        ${item("Hạn ngạch ân hạn/tháng", `${rules.grace_late_monthly_quota ?? 3} lần`)}
-        ${item("Hạn nộp giải trình", `${rules.late_explain_deadline_hours ?? 24} giờ`)}
+  const r = state.rules || DEFAULT_RULES;
+  const esc = r.late_escalation || DEFAULT_RULES.late_escalation;
+  const row = (k, v) => `<div class="flex justify-between py-2 border-b border-outline-variant/40 text-xs"><span class="text-on-surface-variant">${k}</span><strong class="text-on-surface tabular-nums">${v}</strong></div>`;
+  openModal(
+    "Quy chế Giải trình đi muộn (v1.3)",
+    `
+      <div class="space-y-3">
+        <div class="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs text-primary">
+          Áp dụng riêng cho <strong>Nhân viên (EMPLOYEE)</strong>. Cấp Quản lý trở lên được miễn trừ hoàn toàn hook ân hạn, đơn giải trình và tiền phạt đi muộn.
+        </div>
+        <div>
+          ${row("Ngưỡng ân hạn mỗi lần đi muộn", `≤ ${r.grace_late_minutes} phút`)}
+          ${row("Hạn mức lượt ân hạn / tháng", `${r.grace_late_monthly_quota} lần`)}
+          ${row("Hạn nộp giải trình sau khi check-in", `${r.late_explain_deadline_hours} giờ`)}
+          ${row("SLA nhắc duyệt (Quản lý)", `${r.late_approval_reminder_hours} giờ`)}
+          ${row("SLA leo thang duyệt cấp trên", `${r.late_approval_escalate_hours} giờ`)}
+          ${row("Ngưỡng Cấp 1 (Nhắc nhở)", `${esc.warning_min_count} lần vi phạm/tháng`)}
+          ${row("Ngưỡng Cấp 2 (Leo thang)", `${esc.escalation_min_count} lần vi phạm/tháng`)}
+          ${row("Ngưỡng Cấp 3 (Kỷ luật)", `${esc.disciplinary_min_count} lần/tháng hoặc ${esc.consecutive_days_limit} ngày liên tiếp`)}
+        </div>
+        <div class="flex justify-end pt-2">
+          <button type="button" data-le-action="close-modal" class="rounded-xl border border-outline-variant px-4 py-2 text-xs font-semibold hover:bg-surface-container">Đóng</button>
+        </div>
       </div>
-      <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-        <div class="mb-1 text-xs font-semibold text-slate-300">SLA duyệt & leo thang</div>
-        ${item("Nhắc duyệt", `${rules.late_approval_reminder_hours ?? 24} giờ`)}
-        ${item("Leo thang duyệt", `${rules.late_approval_escalate_hours ?? 48} giờ`)}
-        ${item("Cảnh báo / Level 2 / Kỷ luật", `${escalation.warning_min_count ?? 1} / ${escalation.escalation_min_count ?? 3} / ${escalation.disciplinary_min_count ?? 5} lần`)}
-        ${item("Giới hạn ngày liên tiếp", `${escalation.consecutive_days_limit ?? 3} ngày`)}
-      </div>
-    </div>
-    <p class="mt-4 text-xs text-slate-500">Quy chế được đọc từ API hiện có của hệ thống.</p>
-  `;
-  modalRoot().innerHTML = modalHtml("Cấu hình quy chế", "Ân hạn, SLA 24h/48h và ngưỡng kỷ luật", body);
+    `,
+    "Tham số đọc trực tiếp từ attendance_policies.rules_json",
+  );
 };
 
 const openDelegationModal = async () => {
+  let candidates = [];
   try {
-    const candidates = (await apiGet("/candidates", DELEGATION_BASE)) || [];
-    const active = (state.delegations.created || []).filter(
-      (item) => Number(item.is_active) === 1,
-    );
-    const options = candidates
-      .filter((candidate) => Number(candidate.id) !== Number(state.user?.employee_id))
-      .map(
-        (candidate) =>
-          `<option value="${candidate.id}">${escapeHtml(candidate.full_name)} · ${escapeHtml(candidate.employee_code || "")}</option>`,
-      )
-      .join("");
-    const body = `
-      <form data-form="delegation-form" class="grid gap-4">
-        <div class="grid gap-4 sm:grid-cols-2">
+    const data = unwrap(await api.get(`${DELEGATION_BASE}/candidates`));
+    candidates = Array.isArray(data) ? data : [];
+  } catch {
+    candidates = [];
+  }
+  await loadDelegations();
+
+  const createdList = (state.delegations.created || []).length
+    ? state.delegations.created
+        .map(
+          (d) => `
+          <div class="flex items-center justify-between gap-2 rounded-xl border border-outline-variant/60 bg-surface-container-low p-2.5 text-xs">
+            <div>
+              <p class="font-semibold text-on-surface">${escapeHtml(d.delegate_name || `NV #${d.delegate_id}`)}</p>
+              <p class="text-[11px] text-on-surface-variant">${escapeHtml(formatDateTime(d.start_at))} → ${escapeHtml(formatDateTime(d.end_at))}</p>
+            </div>
+            ${
+              Number(d.is_active)
+                ? `<button type="button" data-le-action="revoke-delegation" data-id="${d.id}" class="rounded-lg border border-error/30 bg-error-container px-2.5 py-1 text-[11px] font-semibold text-on-error-container hover:opacity-90">Thu hồi</button>`
+                : '<span class="text-[11px] text-outline">Đã thu hồi</span>'
+            }
+          </div>`,
+        )
+        .join("")
+    : '<p class="text-xs text-outline">Chưa có ủy quyền nào được tạo.</p>';
+
+  openModal(
+    "Ủy quyền duyệt thay",
+    `
+      <div class="space-y-4 text-xs">
+        <form data-le-form="delegation" class="space-y-3 rounded-xl border border-outline-variant/60 bg-surface-container-low/50 p-3.5">
+          <p class="font-bold text-on-surface">Tạo ủy quyền mới</p>
           <div>
-            <label class="${labelClass}" for="lateDelegateId">Người được ủy quyền</label>
-            <select id="lateDelegateId" name="delegate_id" class="${fieldClass}" required>${options || '<option value="">Không có nhân viên phù hợp</option>'}</select>
-          </div>
-          <div>
-            <label class="${labelClass}" for="lateDelegationScope">Phạm vi</label>
-            <select id="lateDelegationScope" name="scope" class="${fieldClass}">
-              <option value="LATE_EXPLANATION">Giải trình đi muộn</option>
-              <option value="ALL_APPROVALS">Tất cả phê duyệt</option>
+            <label class="block font-medium text-on-surface-variant mb-1">Người được ủy quyền</label>
+            <select name="delegate_id" required class="w-full h-9 rounded-xl border border-outline-variant bg-white px-3 text-xs text-on-surface">
+              <option value="">— Chọn nhân sự —</option>
+              ${candidates.map((c) => `<option value="${c.id}">${escapeHtml(c.full_name)} (${escapeHtml(c.employee_code || `#${c.id}`)})</option>`).join("")}
             </select>
           </div>
-          <div>
-            <label class="${labelClass}" for="lateDelegationStart">Từ</label>
-            <input id="lateDelegationStart" name="start_at" type="datetime-local" value="${toDateTimeLocal()}" class="${fieldClass}" required />
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div>
+              <label class="block font-medium text-on-surface-variant mb-1">Từ thời điểm</label>
+              <input type="datetime-local" name="start_at" required class="w-full h-9 rounded-xl border border-outline-variant bg-white px-2.5 text-xs" />
+            </div>
+            <div>
+              <label class="block font-medium text-on-surface-variant mb-1">Đến thời điểm</label>
+              <input type="datetime-local" name="end_at" required class="w-full h-9 rounded-xl border border-outline-variant bg-white px-2.5 text-xs" />
+            </div>
           </div>
+          <input type="hidden" name="scope" value="LATE_EXPLANATION" />
           <div>
-            <label class="${labelClass}" for="lateDelegationEnd">Đến</label>
-            <input id="lateDelegationEnd" name="end_at" type="datetime-local" value="${toDateTimeLocal(new Date(Date.now() + 3 * 86400000))}" class="${fieldClass}" required />
+            <label class="block font-medium text-on-surface-variant mb-1">Lý do ủy quyền</label>
+            <input type="text" name="reason" placeholder="VD: Đi công tác / nghỉ phép" class="w-full h-9 rounded-xl border border-outline-variant bg-white px-3 text-xs" />
           </div>
+          <div class="flex justify-end">
+            <button type="submit" class="rounded-xl bg-primary px-4 py-2 font-semibold text-on-primary hover:bg-primary-container">Lưu ủy quyền</button>
+          </div>
+        </form>
+
+        <div class="space-y-2">
+          <p class="font-bold text-on-surface">Ủy quyền bạn đã tạo</p>
+          ${createdList}
         </div>
-        <div>
-          <label class="${labelClass}" for="lateDelegationReason">Lý do ủy quyền</label>
-          <textarea id="lateDelegationReason" name="reason" rows="2" maxlength="500" class="${fieldClass}" placeholder="Ví dụ: đi công tác..." required></textarea>
-        </div>
-        <div class="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-          <div class="mb-2 text-xs font-semibold text-slate-300">Ủy quyền đang hiệu lực</div>
-          ${
-            active.length
-              ? active
-                  .map(
-                    (item) => `<div class="flex items-center justify-between gap-3 border-b border-white/5 py-2 last:border-0">
-                      <div class="text-xs text-slate-200">${escapeHtml(item.delegate_name || `NV${item.delegate_id}`)} · ${formatDateTimeVi(item.start_at)} → ${formatDateTimeVi(item.end_at)}</div>
-                      ${actionButton("revoke-delegation", "ban", "Thu hồi ủy quyền", "tone-danger", item.id)}
-                    </div>`,
-                  )
-                  .join("")
-              : '<div class="text-xs text-slate-500">Chưa có ủy quyền nào đang hiệu lực.</div>'
-          }
-        </div>
-        <div class="flex justify-end gap-2 border-t border-white/10 pt-4">
-          <button type="button" data-action="close-modal" class="rounded-lg border border-white/10 px-4 py-2 text-sm text-slate-300 hover:bg-white/5">Hủy</button>
-          <button type="submit" class="rounded-lg border border-sky-500/30 bg-sky-500/20 px-4 py-2 text-sm font-semibold text-sky-100 hover:bg-sky-500/30">Tạo ủy quyền</button>
-        </div>
-      </form>
-    `;
-    modalRoot().innerHTML = modalHtml("Ủy quyền duyệt thay", "Chỉ áp dụng cho đơn giải trình đi muộn hoặc toàn bộ phê duyệt", body);
-  } catch (error) {
-    showToast(error.message, "error");
-  }
+      </div>
+    `,
+    "Ủy quyền duyệt đơn giải trình đi muộn trong khoảng thời gian xác định",
+  );
 };
 
-const reloadAfterMutation = async () => {
-  closeModal();
-  await loadDelegations();
+const renderShell = () => {
+  const access = state.access;
+  state.root.innerHTML = `
+    <section id="lateExplainWorkspace" class="flex flex-col gap-4 bg-surface text-on-surface pb-8">
+      <!-- Page Header -->
+      <div class="rounded-2xl border border-outline-variant/70 bg-white p-5 shadow-sm">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <a href="#/trang-chu" class="text-xs text-primary hover:underline">Trang chủ / Giải trình đi muộn</a>
+            <div class="mt-1 flex flex-wrap items-center gap-2">
+              <h1 class="text-xl font-bold text-on-surface">Giải trình đi muộn &amp; Ân hạn</h1>
+              <span class="rounded-full bg-primary-fixed px-2.5 py-0.5 text-[11px] font-semibold text-on-primary-fixed">Quy chế v1.3</span>
+            </div>
+            <p class="mt-1 text-xs text-on-surface-variant">
+              ${
+                access.isEmployeeRole
+                  ? "Theo dõi lượt ân hạn đi muộn, nộp giải trình đúng hạn trong 24 giờ và xem trạng thái phê duyệt."
+                  : "Duyệt giải trình đi muộn của nhân viên, theo dõi SLA 24h/48h và ghi nhận công theo quy chế."
+              }
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            ${
+              access.canDelegate
+                ? `<button type="button" data-le-action="open-delegation" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("supervisor_account", "text-[17px]")} Ủy quyền</button>`
+                : ""
+            }
+            ${
+              access.canConfigPolicy
+                ? `<button type="button" data-le-action="open-policy" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("tune", "text-[17px]")} Quy chế</button>`
+                : ""
+            }
+            <a href="#/lich-su-cham-cong" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("calendar_month", "text-[17px]")} Lịch sử công</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div id="leKpiGrid" class="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"></div>
+
+      <!-- Filter & Tabs Bar -->
+      <div class="rounded-2xl border border-outline-variant/70 bg-white p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+        <div id="leTabs" class="flex flex-wrap items-center gap-2"></div>
+        <div class="flex flex-wrap items-center gap-2 ml-auto">
+          <label class="inline-flex items-center gap-2 text-xs text-on-surface-variant">
+            <span>Kỳ tháng</span>
+            <input id="leMonth" type="month" value="${escapeHtml(state.month)}" class="h-9 rounded-xl border border-outline-variant bg-white px-3 text-sm text-on-surface tabular-nums" />
+          </label>
+          <button type="button" data-le-action="refresh" class="inline-flex h-9 items-center gap-1 rounded-xl bg-surface-container px-3 text-xs font-semibold text-on-surface hover:bg-surface-container-high transition-colors">
+            ${icon("refresh", "text-[16px]")} Tải lại
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Table -->
+      <div id="leTableArea"></div>
+
+      <!-- Modal Overlay -->
+      <div id="leModalOverlay" class="hidden fixed inset-0 z-[240] items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"></div>
+    </section>
+  `;
+};
+
+const reloadAll = async () => {
+  await Promise.all([loadRules(), loadDelegations()]);
   state.access = buildLateExplainAccess(state.user, {
     hasActiveDelegation: activeReceivedDelegation(),
   });
-  if (!hasTab(state.tab)) state.tab = state.access.defaultTab;
-  renderShell();
-  await Promise.all([loadCounts(), loadTab()]);
+  if (!state.access.tabs.some((t) => t.id === state.tab)) {
+    state.tab = state.access.defaultTab;
+  }
+  await loadCounts();
+  await loadActiveTabData();
 };
 
-const handleAction = async (event) => {
-  const button = event.target.closest("[data-action]");
-  if (!button) return;
-  const action = button.dataset.action;
-  const row = findRow(button.dataset.id);
+const handleClick = (event) => {
+  const overlay = document.getElementById("leModalOverlay");
+  if (overlay && event.target === overlay) {
+    closeModal();
+    return;
+  }
+
+  const btn = event.target.closest("[data-le-action]");
+  if (!btn) return;
+  const action = btn.dataset.leAction;
 
   if (action === "close-modal") {
     closeModal();
     return;
   }
-
   if (action === "tab") {
-    state.tab = button.dataset.tab;
-    renderShell();
-    await loadTab();
+    const next = btn.dataset.tab;
+    if (next && next !== state.tab) {
+      state.tab = next;
+      renderTabBar();
+      void loadActiveTabData();
+    }
     return;
   }
-
   if (action === "hr-filter") {
-    state.hrFilter = button.dataset.queue || "ALL";
-    renderShell();
-    await loadTab();
+    state.hrFilter = btn.dataset.value || "ALL";
+    renderContent();
     return;
   }
-
+  if (action === "refresh") {
+    void reloadAll();
+    return;
+  }
   if (action === "open-policy") {
-    if (!state.access.canConfigPolicy) return;
     openPolicyModal();
     return;
   }
-
   if (action === "open-delegation") {
-    if (!state.access.canDelegate) return;
-    await openDelegationModal();
+    void openDelegationModal();
+    return;
+  }
+  if (action === "revoke-delegation") {
+    const id = btn.dataset.id;
+    if (!id) return;
+    void api
+      .patch(`${DELEGATION_BASE}/${id}/revoke`)
+      .then(() => {
+        showToast("Đã thu hồi ủy quyền", "success");
+        return openDelegationModal();
+      })
+      .catch((error) => showToast(errorMessage(error), "error"));
     return;
   }
 
+  const row = findRow(btn.dataset.id);
   if (!row) return;
+  if (action === "detail") openDetailModal(row);
+  if (action === "open-submit") openSubmitModal(row);
+  if (action === "open-approve") openApproveModal(row, btn.dataset.decision);
+  if (action === "open-hr") openHrModal(row, btn.dataset.decision);
+};
 
-  if (action === "detail") {
-    openDetailModal(row);
-    return;
-  }
-
-  if (action === "submit-form") {
-    if (!state.access.canSubmitRow(row)) return;
-    openSubmitModal(row);
-    return;
-  }
-
-  if (action === "approve" || action === "reject") {
-    if (!state.access.canApproveRow(row)) return;
-    openDecisionModal(row, action === "approve" ? "APPROVED" : "REJECTED");
-    return;
-  }
-
-  if (action === "hr-record" || action === "hr-invalid") {
-    if (!state.access.canHrVerifyRow(row)) return;
-    openHrModal(row, action === "hr-record" ? "RECORDED" : "INVALID_SUBMISSION");
+const handleChange = (event) => {
+  if (event.target.id === "leMonth") {
+    state.month = event.target.value || currentMonth();
+    void reloadAll();
   }
 };
 
-const handleModalAction = async (event) => {
-  if (event.target.matches("[data-modal-overlay]")) {
-    closeModal();
-    return;
-  }
-  const button = event.target.closest("[data-action]");
-  if (!button) return;
-
-  if (button.dataset.action === "close-modal") {
-    closeModal();
-    return;
-  }
-
-  if (button.dataset.action === "revoke-delegation") {
-    if (!state.access.canDelegate) return;
-    try {
-      await apiMutation("PATCH", `/${button.dataset.id}/revoke`, {}, DELEGATION_BASE);
-      showToast("Đã hủy ủy quyền", "success");
-      await reloadAfterMutation();
-      await openDelegationModal();
-    } catch (error) {
-      showToast(error.message, "error");
-    }
-  }
-};
-
-const handleModalSubmit = async (event) => {
-  const form = event.target.closest("form[data-form]");
+const handleSubmit = async (event) => {
+  const form = event.target.closest("[data-le-form]");
   if (!form) return;
   event.preventDefault();
-
+  const kind = form.dataset.leForm;
   const formData = new FormData(form);
-  const formName = form.dataset.form;
+  const submitBtn = form.querySelector('button[type="submit"]');
+  if (submitBtn) submitBtn.disabled = true;
 
   try {
-    if (formName === "submit-form") {
+    if (kind === "submit") {
       const row = findRow(form.dataset.id);
       if (!row || !state.access.canSubmitRow(row)) return;
       const reasonDetail = String(formData.get("reason_detail") || "").trim();
-      if (reasonDetail.length < 10) throw new Error("Diễn giải lý do phải tối thiểu 10 ký tự.");
+      if (reasonDetail.length < 10) {
+        throw new Error("Diễn giải lý do phải tối thiểu 10 ký tự.");
+      }
       let evidenceUrl = row.evidence_url || null;
       const file = formData.get("evidence");
       if (file && typeof file === "object" && file.size > 0) {
         const upload = new FormData();
         upload.append("evidence", file);
-        const uploaded = await apiMutation("POST", "/evidence", upload);
+        const uploaded = unwrap(await api.post(`${BASE}/evidence`, upload));
         evidenceUrl = uploaded?.evidence_url || null;
       }
-      await apiMutation("PATCH", `/${row.id}/submit`, {
+      await api.post(`${BASE}/${row.id}/submit`, {
         reason_category: formData.get("reason_category"),
         reason_detail: reasonDetail,
         evidence_url: evidenceUrl,
         pre_notified: formData.get("pre_notified") === "on",
-        pre_notified_at: formData.get("pre_notified_at") ? toIsoLocal(formData.get("pre_notified_at")) : null,
+        pre_notified_at: formData.get("pre_notified_at")
+          ? toIsoLocal(formData.get("pre_notified_at"))
+          : null,
       });
-      showToast("Đã nộp giải trình", "success");
-      await reloadAfterMutation();
+      closeModal();
+      showToast("Đã nộp giải trình đi muộn thành công", "success");
+      await reloadAll();
       return;
     }
 
-    if (formName === "decision-form") {
+    if (kind === "approve") {
       const row = findRow(form.dataset.id);
       const decision = form.dataset.decision;
       if (!row || !state.access.canApproveRow(row)) return;
       const note = String(formData.get("approver_note") || "").trim();
-      if (decision === "REJECTED" && note.length < 5) throw new Error("Ghi chú từ chối phải tối thiểu 5 ký tự.");
-      await apiMutation("PATCH", `/${row.id}/approve`, {
+      if (decision === "REJECTED" && note.length < 5) {
+        throw new Error("Lý do từ chối phải tối thiểu 5 ký tự.");
+      }
+      await api.patch(`${BASE}/${row.id}/approve`, {
         decision,
         approver_note: note || null,
       });
-      showToast(decision === "REJECTED" ? "Đã từ chối giải trình" : "Đã duyệt giải trình", "success");
-      await reloadAfterMutation();
+      closeModal();
+      showToast(
+        decision === "REJECTED" ? "Đã từ chối giải trình" : "Đã duyệt giải trình",
+        "success",
+      );
+      await reloadAll();
       return;
     }
 
-    if (formName === "hr-form") {
+    if (kind === "hr") {
       const row = findRow(form.dataset.id);
       const decision = form.dataset.decision;
       if (!row || !state.access.canHrVerifyRow(row)) return;
-      await apiMutation("PATCH", `/${row.id}/hr-verify`, {
+      await api.patch(`${BASE}/${row.id}/hr-verify`, {
         hr_status: decision,
         hr_note: String(formData.get("hr_note") || "").trim() || null,
       });
-      showToast(decision === "RECORDED" ? "Đã ghi nhận công" : "Đã đánh dấu hồ sơ không hợp lệ", "success");
-      await reloadAfterMutation();
+      closeModal();
+      showToast(
+        decision === "RECORDED" ? "HR đã ghi nhận công" : "Đã đánh dấu hồ sơ không hợp lệ",
+        "success",
+      );
+      await reloadAll();
       return;
     }
 
-    if (formName === "delegation-form") {
-      if (!state.access.canDelegate) return;
+    if (kind === "delegation") {
       const startAt = toIsoLocal(formData.get("start_at"));
       const endAt = toIsoLocal(formData.get("end_at"));
-      if (!startAt || !endAt) throw new Error("Vui lòng nhập đúng thời gian ủy quyền.");
-      if (new Date(endAt).getTime() <= new Date(startAt).getTime())
+      if (!startAt || !endAt || new Date(endAt) <= new Date(startAt)) {
         throw new Error("Thời gian kết thúc phải sau thời gian bắt đầu.");
-      await apiMutation(
-        "POST",
-        "/",
-        {
-          delegate_id: Number(formData.get("delegate_id")),
-          scope: formData.get("scope"),
-          start_at: startAt,
-          end_at: endAt,
-          reason: String(formData.get("reason") || "").trim(),
-        },
-        DELEGATION_BASE,
-      );
+      }
+      await api.post(`${DELEGATION_BASE}`, {
+        delegate_id: Number(formData.get("delegate_id")),
+        scope: formData.get("scope") || "LATE_EXPLANATION",
+        start_at: startAt,
+        end_at: endAt,
+        reason: String(formData.get("reason") || "").trim(),
+      });
       showToast("Đã tạo ủy quyền duyệt thay", "success");
-      await reloadAfterMutation();
       await openDelegationModal();
     }
   } catch (error) {
-    showToast(error.message, "error");
+    showToast(errorMessage(error), "error");
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
   }
 };
 
-const bindModal = () => {
-  const root = modalRoot();
-  if (!root) return;
-  root.onclick = handleModalAction;
-  root.onsubmit = handleModalSubmit;
-};
-
 const tickDeadlines = () => {
-  document.querySelectorAll("[data-deadline]").forEach((node) => {
-    const target = node.dataset.deadline;
-    node.textContent = countdownText(target);
-    node.className = `font-semibold ${countdownTone(target)}`;
+  if (!document.getElementById("lateExplainWorkspace")) {
+    if (state.tick) {
+      window.clearInterval(state.tick);
+      state.tick = null;
+    }
+    return;
+  }
+  document.querySelectorAll("[data-le-deadline]").forEach((node) => {
+    const info = countdownInfo(node.dataset.leDeadline);
+    node.textContent = info.text;
+    node.className = `text-[11px] tabular-nums ${info.cls}`;
   });
 };
 
@@ -1018,21 +1169,17 @@ export async function initGiaiTrinhDiMuon(user) {
   if (state.tick) window.clearInterval(state.tick);
   state.tick = null;
 
-  const root = document.getElementById("homeMain");
+  const root = document.getElementById("homeMain") || document.querySelector("main");
   if (!root) return;
 
   state.root = root;
   state.user = user || getCurrentUser();
-  state.tab = "my";
+  state.month = currentMonth();
   state.hrFilter = "ALL";
   state.my = [];
   state.approval = [];
   state.hr = [];
   state.counts = { approve: 0, hr: 0 };
-  state.grace = {};
-  state.access = buildLateExplainAccess(state.user, { hasActiveDelegation: false });
-
-  root.onclick = handleAction;
 
   await Promise.all([loadRules(), loadDelegations()]);
   state.access = buildLateExplainAccess(state.user, {
@@ -1041,7 +1188,15 @@ export async function initGiaiTrinhDiMuon(user) {
   state.tab = state.access.defaultTab;
 
   renderShell();
-  await Promise.all([loadCounts(), loadTab()]);
+  renderHeaderStats();
+  renderTabBar();
 
-  state.tick = window.setInterval(tickDeadlines, 1000);
+  root.onclick = handleClick;
+  root.onchange = handleChange;
+  root.onsubmit = (e) => void handleSubmit(e);
+
+  await loadCounts();
+  await loadActiveTabData();
+
+  state.tick = window.setInterval(tickDeadlines, 30000);
 }

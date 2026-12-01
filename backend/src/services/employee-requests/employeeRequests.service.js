@@ -11,6 +11,7 @@ import {
   buildEmployeeScope,
   hasPermission,
 } from "../../utils/helper.js";
+import { resolveOpenPayrollMonth } from "../../utils/monthLock.js";
 import {
   clearLatePenalty,
   ensureAttendancePolicySchema,
@@ -31,12 +32,7 @@ const ACTIVE_STATUSES = [
   "WAITING_EMPLOYEE_UPDATE",
   "PENDING_DIRECTOR",
 ];
-const VIEW_STATUSES = [
-  ...ACTIVE_STATUSES,
-  "APPROVED",
-  "REJECTED",
-  "CANCELLED",
-];
+const VIEW_STATUSES = [...ACTIVE_STATUSES, "APPROVED", "REJECTED", "CANCELLED"];
 const REQUEST_TYPE_LABELS = {
   RESIGNATION: "đơn xin nghỉ việc",
   TEMPORARY_LEAVE: "đơn xin tạm nghỉ",
@@ -44,7 +40,8 @@ const REQUEST_TYPE_LABELS = {
 const HR_ROLES = ["HR_ADMIN", "SUPER_ADMIN"];
 const TEMPORARY_LEAVE_DIRECTOR_AFTER_DAYS = Math.max(
   1,
-  Number.parseInt(process.env.TEMPORARY_LEAVE_DIRECTOR_AFTER_DAYS || "3", 10) || 3,
+  Number.parseInt(process.env.TEMPORARY_LEAVE_DIRECTOR_AFTER_DAYS || "3", 10) ||
+    3,
 );
 const REQUEST_ATTACHMENT_MAX_FILES = 5;
 const REQUEST_ATTACHMENT_MAX_SIZE = 10 * 1024 * 1024;
@@ -81,7 +78,10 @@ const temporaryLeaveNeedsDirector = (request) => {
 };
 
 const assertHrRole = (user, message) => {
-  if (!isHrRole(user) || !hasPermission(user?.permissions, "HR.PROFILE_MANAGE")) {
+  if (
+    !isHrRole(user) ||
+    !hasPermission(user?.permissions, "HR.PROFILE_MANAGE")
+  ) {
     throw fail(message, 403);
   }
 };
@@ -181,7 +181,9 @@ const appendSignaturesToDocument = (html, signatures = []) => {
         signature.role_id ||
         "Người duyệt";
       const time = signature.signed_at
-        ? new Date(String(signature.signed_at).replace(" ", "T")).toLocaleString("vi-VN")
+        ? new Date(
+            String(signature.signed_at).replace(" ", "T"),
+          ).toLocaleString("vi-VN")
         : "";
       const signatureCell = validSource
         ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}" style="max-width:180px;max-height:70px;object-fit:contain;">`
@@ -248,7 +250,8 @@ const parseDate = (value, field) => {
 const parseText = (value, field, { required = false, max = 255 } = {}) => {
   const text = String(value ?? "").trim();
   if (required && !text) throw fail(`Vui lòng nhập ${field}`);
-  if (text.length > max) throw fail(`${field} không được vượt quá ${max} ký tự`);
+  if (text.length > max)
+    throw fail(`${field} không được vượt quá ${max} ký tự`);
   return text;
 };
 
@@ -295,11 +298,16 @@ const buildListFilters = (filters = {}) => {
     result.status = filters.status;
   }
   result.employee_id = parsePositiveInt(filters.employee_id, "Mã nhân viên");
-  result.department_id = parsePositiveInt(filters.department_id, "Mã phòng ban");
+  result.department_id = parsePositiveInt(
+    filters.department_id,
+    "Mã phòng ban",
+  );
   result.from_date = filters.from_date
     ? parseDate(filters.from_date, "Từ ngày")
     : null;
-  result.to_date = filters.to_date ? parseDate(filters.to_date, "Đến ngày") : null;
+  result.to_date = filters.to_date
+    ? parseDate(filters.to_date, "Đến ngày")
+    : null;
   if (result.from_date && result.to_date && result.to_date < result.from_date) {
     throw fail("Đến ngày không được trước từ ngày");
   }
@@ -339,16 +347,17 @@ export const createEmployeeRequest = async (
   if (!Number.isSafeInteger(actorId) || actorId <= 0) {
     throw fail("Thông tin người dùng không hợp lệ", 403);
   }
-  if (
-    payload.employee_id &&
-    Number(payload.employee_id) !== employeeId
-  ) {
+  if (payload.employee_id && Number(payload.employee_id) !== employeeId) {
     throw fail("Chỉ được tạo đơn cho chính mình", 403);
   }
 
-  const title = parseText(payload.title || DEFAULT_TITLES[requestType], "tiêu đề", {
-    required: true,
-  });
+  const title = parseText(
+    payload.title || DEFAULT_TITLES[requestType],
+    "tiêu đề",
+    {
+      required: true,
+    },
+  );
   const reason = parseText(payload.reason, "lý do", {
     required: true,
     max: 5000,
@@ -358,7 +367,9 @@ export const createEmployeeRequest = async (
     ? parseText(payload.document_title, "tiêu đề văn bản", { max: 255 })
     : null;
   const documentTemplateCode = payload.document_template_code
-    ? parseText(payload.document_template_code, "mẫu văn bản", { max: 50 }).toLowerCase()
+    ? parseText(payload.document_template_code, "mẫu văn bản", {
+        max: 50,
+      }).toLowerCase()
     : null;
   let documentContentJson = null;
   let documentContentHtml = null;
@@ -370,9 +381,13 @@ export const createEmployeeRequest = async (
     parseText(documentContentJson, "nội dung văn bản", { max: 2000000 });
   }
   if (payload.document_content_html) {
-    documentContentHtml = parseText(payload.document_content_html, "nội dung văn bản", {
-      max: 2000000,
-    });
+    documentContentHtml = parseText(
+      payload.document_content_html,
+      "nội dung văn bản",
+      {
+        max: 2000000,
+      },
+    );
   }
 
   let startDate;
@@ -424,7 +439,8 @@ export const createEmployeeRequest = async (
         ? [...statusParams, endDate, startDate]
         : statusParams,
     );
-    if (existing.length) throw fail("Đã tồn tại đơn đang xử lý trùng nội dung", 409);
+    if (existing.length)
+      throw fail("Đã tồn tại đơn đang xử lý trùng nội dung", 409);
 
     const initialStatus = isHrRole(user)
       ? "PENDING_DIRECTOR"
@@ -576,7 +592,11 @@ export const listEmployeeRequests = async (user, filters = {}) => {
     rejected: rows.filter((row) => row.status === "REJECTED").length,
   };
 
-  return { total: rows.length, summary, requests: rows.map(normalizeRequestRow) };
+  return {
+    total: rows.length,
+    summary,
+    requests: rows.map(normalizeRequestRow),
+  };
 };
 
 const selectWorkflowHistory = async (executor, requestId) => {
@@ -704,7 +724,9 @@ const resolveNextStatus = (request, action) => {
   if (request.status === "PENDING_DEPARTMENT") return "PENDING_HR";
   if (request.status === "PENDING_HR") {
     if (request.request_type === "RESIGNATION") return "PENDING_DIRECTOR";
-    return temporaryLeaveNeedsDirector(request) ? "PENDING_DIRECTOR" : "APPROVED";
+    return temporaryLeaveNeedsDirector(request)
+      ? "PENDING_DIRECTOR"
+      : "APPROVED";
   }
   if (request.status === "PENDING_DIRECTOR") return "APPROVED";
   throw fail("Đơn ở trạng thái hiện tại không thể duyệt", 409);
@@ -714,7 +736,12 @@ const eachDateInRange = (startDate, endDate) => {
   const dates = [];
   const cursor = new Date(`${startDate}T00:00:00Z`);
   const last = new Date(`${endDate}T00:00:00Z`);
-  if (!Number.isFinite(cursor.getTime()) || !Number.isFinite(last.getTime()) || cursor > last) return dates;
+  if (
+    !Number.isFinite(cursor.getTime()) ||
+    !Number.isFinite(last.getTime()) ||
+    cursor > last
+  )
+    return dates;
   for (let index = 0; index < 400 && cursor <= last; index += 1) {
     dates.push(cursor.toISOString().slice(0, 10));
     cursor.setUTCDate(cursor.getUTCDate() + 1);
@@ -728,7 +755,8 @@ export const processEmployeeRequest = async (
   action,
   payload = {},
 ) => {
-  if (!["approve", "reject"].includes(action)) throw fail("Hành động không hợp lệ");
+  if (!["approve", "reject"].includes(action))
+    throw fail("Hành động không hợp lệ");
   const requestId = parsePositiveInt(id, "Mã đơn");
   if (!requestId) throw fail("Mã đơn không hợp lệ");
   const actorId = Number(user?.user_id ?? user?.employee_id);
@@ -762,15 +790,16 @@ export const processEmployeeRequest = async (
       throw fail("Đơn ở trạng thái hiện tại không thể xử lý", 409);
     }
 
-    if (action === "approve" && request.status === "PENDING_DIRECTOR") {
-      const [directorSignature] = await connection.query(
-        "SELECT 1 FROM user_signatures WHERE user_id = ? LIMIT 1",
-        [actorId],
-      );
-      if (!directorSignature.length) {
-        throw fail("Vui lòng thêm chữ ký trong cổng thông tin trước khi duyệt", 400);
-      }
-    }
+    await resolveOpenPayrollMonth(
+      connection,
+      request.employee_id,
+      request.start_date,
+    );
+    const endDate = String(
+      request.end_date || request.last_working_date || request.start_date,
+    ).slice(0, 10);
+    if (endDate.slice(0, 7) !== String(request.start_date).slice(0, 7))
+      await resolveOpenPayrollMonth(connection, request.employee_id, endDate);
 
     const comment =
       action === "reject"
@@ -784,15 +813,24 @@ export const processEmployeeRequest = async (
       "UPDATE employee_requests SET status = ? WHERE id = ?",
       [nextStatus, requestId],
     );
-    if (nextStatus === "APPROVED" && request.request_type === "TEMPORARY_LEAVE") {
+    if (
+      nextStatus === "APPROVED" &&
+      request.request_type === "TEMPORARY_LEAVE"
+    ) {
       await ensureAttendancePolicySchema();
       const start = String(request.start_date || "").slice(0, 10);
-      const end = String(request.end_date || request.last_working_date || start).slice(0, 10);
+      const end = endDate;
       for (const workDate of eachDateInRange(start, end)) {
+        const payrollMonth = await resolveOpenPayrollMonth(
+          connection,
+          request.employee_id,
+          workDate,
+        );
         await clearLatePenalty(connection, {
           employeeId: request.employee_id,
           workDate,
-          reason: "Miễn phạt: đơn xin phép đã duyệt",
+          payrollMonth,
+          reason: "Miễn phạt (Đơn đã duyệt)",
         });
       }
     }
@@ -810,7 +848,11 @@ export const processEmployeeRequest = async (
       ],
     );
 
-    await resolveRequestStageNotifications(connection, requestId, request.status);
+    await resolveRequestStageNotifications(
+      connection,
+      requestId,
+      request.status,
+    );
 
     if (action === "approve") {
       await captureApprovalSignature(connection, {
@@ -853,7 +895,10 @@ export const processEmployeeRequest = async (
           action_label: "Xem đơn chờ HR",
           require_action: true,
           dedupe_key: `EMPLOYEE_REQUEST_HR:${requestId}`,
-          payload: { request_id: requestId, request_type: request.request_type },
+          payload: {
+            request_id: requestId,
+            request_type: request.request_type,
+          },
         })),
       );
     }
@@ -869,7 +914,10 @@ export const processEmployeeRequest = async (
           action_label: "Xem đơn chờ GĐ",
           require_action: true,
           dedupe_key: `EMPLOYEE_REQUEST_DIRECTOR:${requestId}`,
-          payload: { request_id: requestId, request_type: request.request_type },
+          payload: {
+            request_id: requestId,
+            request_type: request.request_type,
+          },
         })),
       );
     }
@@ -878,7 +926,10 @@ export const processEmployeeRequest = async (
       processNotifications.push(
         ...(await notifyEmployee(connection, request.employee_id, {
           type: "EMPLOYEE_REQUEST_RESULT",
-          title: nextStatus === "APPROVED" ? "Đơn từ đã được duyệt" : "Đơn từ bị từ chối",
+          title:
+            nextStatus === "APPROVED"
+              ? "Đơn từ đã được duyệt"
+              : "Đơn từ bị từ chối",
           message: `${typeLabel} #${requestId} đã ${nextStatus === "APPROVED" ? "được phê duyệt" : "bị từ chối"}.`,
           priority: "MEDIUM",
           action_url: `#/don-tu/${requestId}`,
@@ -918,7 +969,10 @@ export const requestEmployeeUpdate = async (user, id, payload = {}) => {
       throw fail("Không thể yêu cầu bổ sung đơn của chính mình", 403);
     }
     if (rows[0].status !== "PENDING_HR") {
-      throw fail("Chỉ có thể yêu cầu bổ sung khi đơn đang chờ HR kiểm tra", 409);
+      throw fail(
+        "Chỉ có thể yêu cầu bổ sung khi đơn đang chờ HR kiểm tra",
+        409,
+      );
     }
 
     const [pending] = await connection.query(
