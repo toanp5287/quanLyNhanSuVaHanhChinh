@@ -364,15 +364,23 @@ export const createNotification = async (connection, data = {}) => {
 };
 
 export const notifyUsers = async (connection, userIds = [], data = {}) => {
-  const rows = [];
-  for (const userId of [...new Set(userIds.map(Number).filter(Boolean))]) {
-    const row = await createNotification(connection, {
+  const uniqueIds = [...new Set(userIds.map(Number).filter(Boolean))];
+  if (!uniqueIds.length) return [];
+  const createOne = (userId) =>
+    createNotification(connection, {
       ...data,
       recipient_user_id: userId,
       dedupe_key: data.dedupe_key
         ? `${data.dedupe_key}:${userId}`.slice(0, 150)
         : null,
     });
+  if (connection === db) {
+    const settled = await Promise.all(uniqueIds.map(createOne));
+    return settled.filter(Boolean);
+  }
+  const rows = [];
+  for (const userId of uniqueIds) {
+    const row = await createOne(userId);
     if (row) rows.push(row);
   }
   return rows;
@@ -497,6 +505,7 @@ export const resolveRequestStageNotifications = async (
   );
 
 const LIQUIDATION_STAGE_NOTIFICATION_TYPES = {
+  PENDING_EMPLOYEE_HANDOVER: "LIQUIDATION_PENDING_EMPLOYEE_HANDOVER",
   PENDING_HR: "LIQUIDATION_PENDING_HR",
   PENDING_DIRECTOR: "LIQUIDATION_PENDING_DIRECTOR",
 };

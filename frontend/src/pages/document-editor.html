@@ -75,6 +75,13 @@
         max-width: 100%;
         height: auto;
       }
+      .document-editor-content td img,
+      .document-editor-content p img[src^="data:image/"] {
+        max-width: 180px;
+        max-height: 75px;
+        object-fit: contain;
+        display: inline-block;
+      }
       .document-editor-content .is-editor-empty:first-child::before {
         content: attr(data-placeholder);
         float: left;

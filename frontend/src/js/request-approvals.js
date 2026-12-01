@@ -1,7 +1,7 @@
 import requestApprovalsHtml from "../pages/request-approvals.html?raw";
 import api from "../services/api.js";
 import { getCurrentUser, logout } from "../services/auth.service.js";
-import { setupShell } from "./home.js";
+import { openSignatureModal, setupShell } from "./home.js";
 import {
   ACTIVE_STATUSES,
   REQUEST_TYPES,
@@ -17,6 +17,7 @@ const STATUS_ROUTES = {
   PENDING_HR: "#/duyet-don/da-chuyen-hr",
   WAITING_EMPLOYEE_UPDATE: "#/duyet-don/cho-bo-sung",
   PENDING_DIRECTOR: "#/duyet-don/cho-giam-doc",
+  READY_LIQUIDATION: "#/duyet-don/cho-thanh-ly",
   PROCESSED: "#/duyet-don/da-xu-ly",
   APPROVED: "#/duyet-don/da-duyet",
   REJECTED: "#/duyet-don/tu-choi",
@@ -40,41 +41,47 @@ const state = {
 
 const ROLE_CONFIG = {
   MANAGER: {
-    title: "Đơn cần duyệt",
-    subtitle: "Xem và phê duyệt đơn từ của nhân viên trong phạm vi quản lý.",
+    title: "Đơn chờ Trưởng phòng tiếp nhận",
+    subtitle: "Tiếp nhận đơn từ (theo mẫu hoặc upload file) và chuyển trực tiếp lên Giám đốc ký duyệt.",
     defaultStatus: "PENDING_DEPARTMENT",
     tabs: [
       { key: "ALL", label: "Tất cả" },
-      { key: "PENDING_DEPARTMENT", label: "Cần duyệt", statuses: ["PENDING_DEPARTMENT"] },
-      { key: "PENDING_HR", label: "Đã chuyển HR", statuses: ["PENDING_HR"] },
-      { key: "WAITING_EMPLOYEE_UPDATE", label: "Chờ bổ sung", statuses: ["WAITING_EMPLOYEE_UPDATE"] },
-      { key: "PENDING_DIRECTOR", label: "Chờ GĐ", statuses: ["PENDING_DIRECTOR"] },
-      { key: "APPROVED", label: "Đã duyệt", statuses: ["APPROVED"] },
+      { key: "PENDING_DEPARTMENT", label: "Chờ tiếp nhận", statuses: ["PENDING_DEPARTMENT"] },
+      { key: "PENDING_DIRECTOR", label: "Đã chuyển GĐ", statuses: ["PENDING_DIRECTOR"] },
+      { key: "APPROVED", label: "GĐ đã ký", statuses: ["APPROVED"] },
       { key: "REJECTED", label: "Từ chối", statuses: ["REJECTED"] },
     ],
-    summary: ["PENDING_DEPARTMENT", "PENDING_HR", "APPROVED", "REJECTED"],
+    summary: ["PENDING_DEPARTMENT", "PENDING_DIRECTOR", "APPROVED", "REJECTED"],
   },
   HR_ADMIN: {
-    title: "Đơn chờ HR xử lý",
-    subtitle: "Kiểm tra hồ sơ, yêu cầu bổ sung hoặc chuyển đơn sang Giám đốc.",
-    defaultStatus: "PENDING_HR",
+    title: "Đơn từ chuyển về HR",
+    subtitle: "Theo dõi đơn Giám đốc đã ký duyệt để lập đề xuất thanh lý hợp đồng & bàn giao công việc.",
+    defaultStatus: "READY_LIQUIDATION",
     tabs: [
       { key: "ALL", label: "Tất cả" },
-      { key: "PENDING_HR", label: "Chờ xử lý", statuses: ["PENDING_HR"] },
-      { key: "WAITING_EMPLOYEE_UPDATE", label: "Chờ bổ sung", statuses: ["WAITING_EMPLOYEE_UPDATE"] },
-      { key: "PROCESSED", label: "Đã xử lý", statuses: ["PENDING_DIRECTOR", "APPROVED"] },
+      {
+        key: "READY_LIQUIDATION",
+        label: "Chờ lập thanh lý",
+        predicate: (row) =>
+          row.status === "APPROVED" &&
+          row.request_type === "RESIGNATION" &&
+          !row.liquidation_id,
+      },
+      { key: "APPROVED", label: "GĐ đã ký duyệt", statuses: ["APPROVED"] },
+      { key: "PENDING_DIRECTOR", label: "Chờ GĐ ký", statuses: ["PENDING_DIRECTOR"] },
+      { key: "PENDING_HR", label: "Chờ HR xử lý", statuses: ["PENDING_HR"] },
       { key: "REJECTED", label: "Từ chối", statuses: ["REJECTED"] },
     ],
-    summary: ["PENDING_HR", "WAITING_EMPLOYEE_UPDATE", "PROCESSED", "REJECTED"],
+    summary: ["READY_LIQUIDATION", "APPROVED", "PENDING_DIRECTOR", "REJECTED"],
   },
   DIRECTOR: {
-    title: "Đơn chờ Giám đốc duyệt",
-    subtitle: "Danh sách đơn trình Giám đốc, phân loại theo trạng thái xử lý.",
+    title: "Đơn chờ Giám đốc tiếp nhận & ký",
+    subtitle: "Tiếp nhận, ký duyệt đơn từ và tự động chuyển về HR lập đề xuất thanh lý & bàn giao.",
     defaultStatus: "PENDING_DIRECTOR",
     tabs: [
       { key: "ALL", label: "Tất cả" },
-      { key: "PENDING_DIRECTOR", label: "Chờ duyệt", statuses: ["PENDING_DIRECTOR"] },
-      { key: "APPROVED", label: "Đã duyệt", statuses: ["APPROVED"] },
+      { key: "PENDING_DIRECTOR", label: "Chờ tiếp nhận & ký", statuses: ["PENDING_DIRECTOR"] },
+      { key: "APPROVED", label: "Đã ký duyệt", statuses: ["APPROVED"] },
       { key: "REJECTED", label: "Từ chối", statuses: ["REJECTED"] },
     ],
     summary: ["ALL", "PENDING_DIRECTOR", "APPROVED", "REJECTED"],
@@ -91,8 +98,8 @@ const SUMMARY_META = {
     hoverClass: "hover:border-primary/40",
   },
   PENDING_DEPARTMENT: {
-    label: "Cần duyệt",
-    description: "Đơn chờ ý kiến quản lý.",
+    label: "Chờ tiếp nhận",
+    description: "Đơn chờ Trưởng phòng tiếp nhận & chuyển GĐ.",
     icon: "pending_actions",
     countClass: "text-amber-600",
     iconClass: "bg-amber-100 text-amber-700",
@@ -107,12 +114,20 @@ const SUMMARY_META = {
     hoverClass: "hover:border-blue-300",
   },
   PENDING_DIRECTOR: {
-    label: "Chờ duyệt",
-    description: "Đơn đã qua HR, chờ ý kiến cuối cùng.",
+    label: "Chờ Giám đốc ký",
+    description: "Đơn đã qua Trưởng phòng, chờ Giám đốc tiếp nhận & ký.",
     icon: "gavel",
     countClass: "text-purple-700",
     iconClass: "bg-purple-100 text-purple-700",
     hoverClass: "hover:border-purple-300",
+  },
+  READY_LIQUIDATION: {
+    label: "Chờ lập thanh lý",
+    description: "Đơn nghỉ việc GĐ đã ký, tự động chuyển về HR lập thanh lý & bàn giao.",
+    icon: "assignment_return",
+    countClass: "text-emerald-700",
+    iconClass: "bg-emerald-100 text-emerald-700",
+    hoverClass: "hover:border-emerald-300",
   },
   WAITING_EMPLOYEE_UPDATE: {
     label: "Chờ bổ sung",
@@ -201,6 +216,7 @@ const showNotice = (message, isError = false) => {
   notice.className = isError
     ? "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-error/30 bg-error-container text-on-error-container"
     : "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-primary/30 bg-primary-fixed text-on-primary-fixed";
+  notice.scrollIntoView({ behavior: "smooth", block: "nearest" });
 };
 
 const hideNotice = () => {
@@ -243,9 +259,16 @@ const countsByStatus = () => {
 
   const counts = { ...raw };
   currentConfig().tabs.forEach((tab) => {
-    counts[tab.key] = tab.statuses
-      ? tab.statuses.reduce((total, status) => total + (raw[status] || 0), 0)
-      : state.requests.length;
+    if (typeof tab.predicate === "function") {
+      counts[tab.key] = state.requests.filter(tab.predicate).length;
+    } else if (tab.statuses) {
+      counts[tab.key] = tab.statuses.reduce(
+        (total, status) => total + (raw[status] || 0),
+        0,
+      );
+    } else {
+      counts[tab.key] = state.requests.length;
+    }
   });
   return counts;
 };
@@ -257,6 +280,9 @@ const visibleRequests = () => {
   );
 
   return state.requests.filter((row) => {
+    if (typeof activeTab?.predicate === "function" && !activeTab.predicate(row)) {
+      return false;
+    }
     if (activeTab?.statuses && !activeTab.statuses.includes(row.status)) {
       return false;
     }
@@ -391,9 +417,15 @@ const renderRows = () => {
       const approveLabel =
         row.request_type === "RESIGNATION" && canHrProcess
           ? "Trình GĐ"
-          : role === "MANAGER"
-            ? "Đồng ý"
-            : "Duyệt";
+          : canManagerApprove
+            ? "Tiếp nhận & chuyển GĐ"
+            : canDirectorApprove
+              ? "Tiếp nhận & Ký"
+              : "Duyệt";
+      const canHrCreateLiquidation =
+        ["HR_ADMIN", "SUPER_ADMIN"].includes(role) &&
+        row.status === "APPROVED" &&
+        row.request_type === "RESIGNATION";
 
       return `
         <tr class="hover:bg-surface-container-low transition-colors">
@@ -455,11 +487,26 @@ const renderRows = () => {
                       >Yêu cầu bổ sung</button>`
                    : ""
                }
+               ${
+                 canHrCreateLiquidation
+                   ? row.liquidation_id
+                     ? `<button
+                          class="h-8 px-space-sm rounded border border-emerald-400 text-emerald-700 hover:bg-emerald-50 font-label-sm text-label-sm"
+                          data-view-liquidation-id="${escapeHtml(row.liquidation_id)}"
+                          type="button"
+                        >Xem thanh lý</button>`
+                     : `<button
+                          class="h-8 px-space-sm rounded bg-emerald-700 text-white hover:bg-emerald-800 font-label-sm text-label-sm"
+                          data-create-liquidation-request-id="${escapeHtml(row.id)}"
+                          type="button"
+                        >Lập thanh lý &amp; bàn giao</button>`
+                   : ""
+               }
               <button
                 class="h-8 px-space-sm rounded border border-surface-variant text-primary hover:bg-primary-fixed font-label-sm text-label-sm"
                 data-view-approval-id="${escapeHtml(row.id)}"
                 type="button"
-              >Lịch sử</button>
+              >Chi tiết</button>
             </div>
             ${
               isSelf && ACTIVE_STATUSES.includes(row.status)
@@ -612,21 +659,33 @@ const approveRequest = async (id, button) => {
   }
 
   try {
+    const role = state.currentUser?.role_id;
+    const note =
+      role === "MANAGER"
+        ? "Trưởng phòng tiếp nhận và chuyển lên Giám đốc"
+        : role === "DIRECTOR"
+          ? "Giám đốc tiếp nhận và ký duyệt"
+          : "Phê duyệt";
     const response = await api.post(`/employee-requests/${id}/approve`, {
-      note: "Phê duyệt",
+      note,
     });
     const nextStatus = response.data?.data?.status;
+    const reqRow = state.requests.find((item) => String(item.id) === String(id));
     const message =
       nextStatus === "PENDING_DIRECTOR"
-        ? `Đã trình Giám đốc đơn #${id}.`
-        : `Đã duyệt đơn #${id}.`;
-    showNotice(message, false);
+        ? `Đã tiếp nhận và chuyển đơn #${id} lên Giám đốc.`
+        : nextStatus === "APPROVED" && reqRow?.request_type === "RESIGNATION"
+          ? `Giám đốc đã ký duyệt đơn #${id} và tự động chuyển về HR lập thanh lý & bàn giao.`
+          : `Đã ký duyệt đơn #${id}.`;
     await loadRequests();
+    showNotice(message, false);
   } catch (error) {
-    showNotice(
-      error.response?.data?.message || "Không thể duyệt đơn. Vui lòng thử lại.",
-      true,
-    );
+    const msg =
+      error.response?.data?.message ||
+      error.message ||
+      "Không thể duyệt đơn. Vui lòng thử lại.";
+    showNotice(msg, true);
+    if (msg.toLowerCase().includes("chữ ký")) openSignatureModal();
   } finally {
     if (button) {
       button.disabled = false;
@@ -688,7 +747,9 @@ const submitReject = async (event) => {
     await loadRequests();
   } catch (error) {
     showRejectError(
-      error.response?.data?.message || "Không thể từ chối đơn. Vui lòng thử lại.",
+      error.response?.data?.message ||
+        error.message ||
+        "Không thể từ chối đơn. Vui lòng thử lại.",
     );
   } finally {
     if (button) {
@@ -831,6 +892,24 @@ const bindEvents = () => {
     const updateButton = event.target.closest("[data-request-update-id]");
     if (updateButton) {
       openUpdateModal(updateButton.getAttribute("data-request-update-id"));
+      return;
+    }
+
+    const createLiqButton = event.target.closest(
+      "[data-create-liquidation-request-id]",
+    );
+    if (createLiqButton) {
+      const reqId = createLiqButton.getAttribute(
+        "data-create-liquidation-request-id",
+      );
+      window.location.hash = `#/thanh-ly-hop-dong?from_request=${reqId}`;
+      return;
+    }
+
+    const viewLiqButton = event.target.closest("[data-view-liquidation-id]");
+    if (viewLiqButton) {
+      const liqId = viewLiqButton.getAttribute("data-view-liquidation-id");
+      window.location.hash = `#/chi-tiet-thanh-ly/${liqId}`;
       return;
     }
 

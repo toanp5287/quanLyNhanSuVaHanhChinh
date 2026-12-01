@@ -59,7 +59,7 @@ app.use(
   }),
 );
 const port = process.env.PORT || 8080;
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({ limit: "10mb" }));
 app.use(cookieParser());
 app.use("/auth", routerAuth);
 app.use("/api/auth", routerAuth);

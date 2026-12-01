@@ -5,7 +5,7 @@ import {
   hasPermission,
   logout,
 } from "../services/auth.service.js";
-import { setupShell } from "./home.js";
+import { openSignatureModal, setupShell } from "./home.js";
 import {
   REQUEST_TYPES,
   STATUS_META,
@@ -109,7 +109,7 @@ const formatMoney = (value) => {
 };
 
 const errorMessage = (reason, fallback) =>
-  reason?.response?.data?.message || fallback;
+  reason?.response?.data?.message || reason?.message || fallback;
 
 const setText = (selector, value) => {
   const element = document.querySelector(selector);
@@ -123,6 +123,7 @@ const showNotice = (message, isError = false) => {
   notice.className = isError
     ? "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-error/30 bg-error-container text-on-error-container"
     : "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-primary/30 bg-primary-fixed text-on-primary-fixed";
+  notice.scrollIntoView({ behavior: "smooth", block: "nearest" });
 };
 
 const hideNotice = () => {
@@ -166,10 +167,22 @@ const approvalStage = (action, request) => {
   if (action.action === "APPROVE" || action.action === "REJECT") {
     const decision = action.action === "REJECT" ? "từ chối" : "phê duyệt";
     if (action.from_status === "PENDING_DEPARTMENT") {
+      const forwardedToDirector =
+        action.action === "APPROVE" && action.to_status === "PENDING_DIRECTOR";
       return {
-        label: `Quản lý ${decision}`,
-        icon: decision === "từ chối" ? "cancel" : "check_circle",
-        color: decision === "từ chối" ? "text-red-700 bg-red-100" : "text-emerald-700 bg-emerald-100",
+        label: forwardedToDirector
+          ? "Trưởng phòng tiếp nhận & chuyển Giám đốc"
+          : `Trưởng phòng ${decision}`,
+        icon:
+          decision === "từ chối"
+            ? "cancel"
+            : forwardedToDirector
+              ? "forward_to_inbox"
+              : "check_circle",
+        color:
+          decision === "từ chối"
+            ? "text-red-700 bg-red-100"
+            : "text-emerald-700 bg-emerald-100",
       };
     }
     if (action.from_status === "PENDING_HR") {
@@ -183,8 +196,11 @@ const approvalStage = (action, request) => {
     }
     if (action.from_status === "PENDING_DIRECTOR") {
       return {
-        label: `Giám đốc ${decision}`,
-        icon: decision === "từ chối" ? "cancel" : "check_circle",
+        label:
+          action.action === "APPROVE"
+            ? "Giám đốc tiếp nhận & ký duyệt"
+            : `Giám đốc ${decision}`,
+        icon: decision === "từ chối" ? "cancel" : "draw",
         color: decision === "từ chối" ? "text-red-700 bg-red-100" : "text-purple-700 bg-purple-100",
       };
     }
@@ -457,6 +473,99 @@ const renderHrActions = (request) => {
   document.getElementById("btnHrReceiveDetail")?.classList.toggle("hidden", !hasSupplement);
 };
 
+const renderManagerActions = (request) => {
+  const section = document.getElementById("detailManagerActionsSection");
+  if (!section) return;
+  const isSelf =
+    Number(request.employee_id) === Number(state.currentUser?.employee_id);
+  const visible =
+    state.currentUser?.role_id === "MANAGER" &&
+    request.status === "PENDING_DEPARTMENT" &&
+    !isSelf;
+  section.classList.toggle("hidden", !visible);
+};
+
+const renderHrLiquidationSection = (request) => {
+  const section = document.getElementById("detailHrLiquidationSection");
+  if (!section) return;
+  const isHrOrAdmin = ["HR_ADMIN", "SUPER_ADMIN"].includes(
+    state.currentUser?.role_id,
+  );
+  const visible =
+    isHrOrAdmin &&
+    request.status === "APPROVED" &&
+    request.request_type === "RESIGNATION";
+  section.classList.toggle("hidden", !visible);
+  if (!visible) return;
+
+  if (request.liquidation_id) {
+    setText(
+      "#detailHrLiquidationTitle",
+      `Đã lập đề xuất thanh lý & bàn giao (#${request.liquidation_id})`,
+    );
+    setText(
+      "#detailHrLiquidationSubtitle",
+      "Theo dõi trạng thái nhân viên xác nhận bàn giao, Nhân sự/Hành chính kiểm tra và Giám đốc ký hoàn tất.",
+    );
+    setText("#btnCreateLiquidationFromDetailLabel", "Xem hồ sơ thanh lý & bàn giao");
+  } else {
+    setText(
+      "#detailHrLiquidationTitle",
+      "Giám đốc đã ký duyệt — Tự động chuyển về HR",
+    );
+    setText(
+      "#detailHrLiquidationSubtitle",
+      "HR vui lòng lập đề xuất thanh lý hợp đồng và bàn giao công việc để nhân viên xác nhận bàn giao.",
+    );
+    setText(
+      "#btnCreateLiquidationFromDetailLabel",
+      "Lập đề xuất thanh lý & bàn giao",
+    );
+  }
+};
+
+const REQUEST_SIGNATURE_STAGE_LABELS = {
+  SUBMIT: "Người làm đơn",
+  PENDING_DEPARTMENT: "Trưởng phòng",
+  PENDING_HR: "HR",
+  PENDING_DIRECTOR: "Giám đốc",
+};
+
+const renderRequestSignatures = (request) => {
+  const section = document.getElementById("detailSignaturesSection");
+  const container = document.getElementById("detailSignaturesList");
+  if (!section || !container) return;
+
+  const signatures = Array.isArray(request.signatures) ? request.signatures : [];
+  section.classList.toggle("hidden", !signatures.length);
+  if (!signatures.length) return;
+
+  container.innerHTML = signatures
+    .map((sig) => {
+      const src = String(sig.signature_data || "");
+      const valid = /^data:image\/(png|jpeg|webp);base64,/.test(src);
+      const stageLabel =
+        REQUEST_SIGNATURE_STAGE_LABELS[sig.stage] || sig.role_id || "Người ký";
+      return `
+        <div class="rounded-lg border border-surface-variant bg-surface-container-low/50 p-space-sm flex flex-col justify-between gap-2">
+          <div>
+            <p class="font-label-md text-label-md font-bold text-on-surface">${escapeHtml(stageLabel)}</p>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">${escapeHtml(sig.signer_name || "—")}</p>
+            <p class="font-label-sm text-label-sm text-outline">${formatDateTime(sig.signed_at)}</p>
+          </div>
+          <div class="h-16 rounded border border-surface-variant bg-white flex items-center justify-center p-1">
+            ${
+              valid
+                ? `<img src="${src}" alt="Chữ ký ${escapeHtml(sig.signer_name || "")}" class="max-h-14 max-w-full object-contain" />`
+                : `<span class="font-label-sm text-label-sm text-outline">Chưa có ảnh chữ ký</span>`
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+};
+
 const renderDirectorActions = (request) => {
   const section = document.getElementById("detailDirectorActionsSection");
   if (!section) return;
@@ -502,6 +611,32 @@ const runDetailHrAction = async (action, button, message) => {
   }
 };
 
+const runManagerApprove = async (button) => {
+  const id = state.request?.id;
+  if (!id) return;
+
+  hideNotice();
+  const originalHtml = button.innerHTML;
+  button.disabled = true;
+  button.innerHTML = "<span>Đang chuyển Giám đốc...</span>";
+
+  try {
+    await api.post(`/employee-requests/${id}/approve`, {
+      note: "Trưởng phòng tiếp nhận và chuyển lên Giám đốc",
+    });
+    await loadDetail(id);
+    showNotice(`Đã tiếp nhận và chuyển đơn #${id} lên Giám đốc.`, false);
+  } catch (error) {
+    showNotice(
+      errorMessage(error, "Không thể tiếp nhận và chuyển đơn. Vui lòng thử lại."),
+      true,
+    );
+  } finally {
+    button.disabled = false;
+    button.innerHTML = originalHtml;
+  }
+};
+
 const runDirectorApprove = async (button) => {
   const id = state.request?.id;
   if (!id) return;
@@ -509,16 +644,24 @@ const runDirectorApprove = async (button) => {
   hideNotice();
   const originalHtml = button.innerHTML;
   button.disabled = true;
-  button.innerHTML = "<span>Đang duyệt...</span>";
+  button.innerHTML = "<span>Đang ký duyệt...</span>";
 
   try {
     await api.post(`/employee-requests/${id}/approve`, {
-      note: "Giám đốc phê duyệt",
+      note: "Giám đốc tiếp nhận và ký duyệt",
     });
     await loadDetail(id);
-    showNotice(`Đã duyệt đơn #${id}.`, false);
+    const isResignation = state.request?.request_type === "RESIGNATION";
+    showNotice(
+      isResignation
+        ? `Giám đốc đã ký duyệt đơn #${id} và tự động chuyển về HR lập đề xuất thanh lý & bàn giao.`
+        : `Giám đốc đã ký duyệt đơn #${id}.`,
+      false,
+    );
   } catch (error) {
-    showNotice(errorMessage(error, "Không thể duyệt đơn. Vui lòng thử lại."), true);
+    const msg = errorMessage(error, "Không thể duyệt đơn. Vui lòng thử lại.");
+    showNotice(msg, true);
+    if (msg.toLowerCase().includes("chữ ký")) openSignatureModal();
   } finally {
     button.disabled = false;
     button.innerHTML = originalHtml;
@@ -979,8 +1122,11 @@ const renderDetail = (request) => {
   const documentContent = document.getElementById("detailDocumentContent");
   if (documentContent) documentContent.innerHTML = getRequestDocumentHtml(request);
 
+  renderManagerActions(request);
   renderHrActions(request);
   renderDirectorActions(request);
+  renderHrLiquidationSection(request);
+  renderRequestSignatures(request);
   renderHrProfile(request);
 
   const timeline = Array.isArray(request.timeline) ? request.timeline : [];
@@ -1055,8 +1201,8 @@ const openDetailDocument = () => {
     title,
     number: "",
     meta: { title, number: "" },
-    content,
-    html: request.document_content_html || getRequestDocumentHtml(request),
+    content: null,
+    html: getRequestDocumentHtml(request),
     saved_at: new Date().toISOString(),
   };
   const context = {
@@ -1203,6 +1349,25 @@ const bindEvents = (id, user) => {
   });
   bindOnce(document.getElementById("btnHrForwardDetail"), "click", (event) => {
     runDetailHrAction("approve", event.currentTarget, (label) => `Đã duyệt đơn ${label}.`);
+  });
+  bindOnce(document.getElementById("btnManagerApproveDetail"), "click", (event) => {
+    runManagerApprove(event.currentTarget);
+  });
+  bindOnce(document.getElementById("btnManagerRejectDetail"), "click", openDirectorRejectModal);
+  bindOnce(document.getElementById("btnManagerSignatureDetail"), "click", () => {
+    openSignatureModal();
+  });
+  bindOnce(document.getElementById("btnDirectorSignatureDetail"), "click", () => {
+    openSignatureModal();
+  });
+  bindOnce(document.getElementById("btnCreateLiquidationFromDetail"), "click", () => {
+    const req = state.request;
+    if (!req) return;
+    if (req.liquidation_id) {
+      window.location.hash = `#/chi-tiet-thanh-ly/${req.liquidation_id}`;
+    } else {
+      window.location.hash = `#/thanh-ly-hop-dong?from_request=${req.id}`;
+    }
   });
   bindOnce(document.getElementById("btnDirectorApproveDetail"), "click", (event) => {
     runDirectorApprove(event.currentTarget);

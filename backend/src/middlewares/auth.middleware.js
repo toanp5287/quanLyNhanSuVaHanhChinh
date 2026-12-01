@@ -128,12 +128,12 @@ const authorizeRequest = async (
     const jwtError = ["TokenExpiredError", "JsonWebTokenError", "NotBeforeError"].includes(
       error.name,
     );
-    if (stream && !jwtError && error.code !== "AUTH_USER_INACTIVE") {
-      console.error("Stream auth check failed", error);
+    if (!jwtError && error.code !== "AUTH_USER_INACTIVE") {
+      console.error("Auth check failed:", error.message || error);
       return sendAuthError(
         res,
         500,
-        "Không thể kiểm tra phiên đăng nhập",
+        "Không thể kiểm tra phiên đăng nhập, vui lòng thử lại",
         "AUTH_CHECK_FAILED",
       );
     }

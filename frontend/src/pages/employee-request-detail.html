@@ -103,10 +103,14 @@
                 type="button"
               >
                 <span class="material-symbols-outlined text-[18px]">visibility</span>
-                <span>Xem</span>
+                <span>Xem khổ A4</span>
               </button>
             </div>
           </div>
+          <div
+            class="mt-space-sm rounded-lg border border-surface-variant bg-white p-space-md text-on-surface font-body-sm text-body-sm leading-relaxed max-h-[520px] overflow-y-auto shadow-inner"
+            id="detailDocumentContent"
+          ></div>
         </div>
       </section>
 
@@ -130,6 +134,48 @@
         </div>
         <div class="flex flex-col gap-space-md" id="detailHrProfileContent">
           <p class="font-body-sm text-body-sm text-on-surface-variant">Đang tải hồ sơ liên quan...</p>
+        </div>
+      </section>
+
+      <section
+        class="hidden bg-surface-container-lowest rounded-lg shadow-sm border border-amber-300 p-space-md"
+        id="detailManagerActionsSection"
+      >
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
+          <div>
+            <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">
+              Trưởng phòng tiếp nhận &amp; chuyển lên Giám đốc
+            </h2>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">
+              Kiểm tra đơn từ (mẫu hoặc file tải lên), ký xác nhận bằng chữ ký cá nhân và chuyển trực tiếp lên Giám đốc.
+            </p>
+          </div>
+          <button
+            class="h-8 px-space-sm rounded border border-primary/40 text-primary hover:bg-primary-fixed font-label-sm text-label-sm flex items-center gap-1"
+            id="btnManagerSignatureDetail"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[16px]">draw</span>
+            <span>Chữ ký của tôi</span>
+          </button>
+        </div>
+        <div class="flex items-center flex-wrap gap-space-xs">
+          <button
+            class="h-9 px-space-md rounded bg-primary text-on-primary hover:bg-primary-container font-label-lg text-label-lg flex items-center gap-1.5"
+            id="btnManagerApproveDetail"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[18px]">forward_to_inbox</span>
+            <span>Tiếp nhận &amp; chuyển lên Giám đốc</span>
+          </button>
+          <button
+            class="h-9 px-space-md rounded border border-error/40 text-error hover:bg-error-container font-label-lg text-label-lg flex items-center gap-1.5"
+            id="btnManagerRejectDetail"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[18px]">cancel</span>
+            <span>Từ chối đơn</span>
+          </button>
         </div>
       </section>
 
@@ -179,12 +225,20 @@
         <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
           <div>
             <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">
-              Quyết định của Giám đốc
+              Giám đốc tiếp nhận &amp; ký duyệt
             </h2>
             <p class="font-body-sm text-body-sm text-on-surface-variant">
-              Đây là bước phê duyệt cuối. Từ chối đơn bắt buộc phải nhập lý do.
+              Sau khi Giám đốc ký duyệt, đơn xin nghỉ việc sẽ tự động chuyển về HR để lập đề xuất thanh lý hợp đồng &amp; bàn giao công việc.
             </p>
           </div>
+          <button
+            class="h-8 px-space-sm rounded border border-primary/40 text-primary hover:bg-primary-fixed font-label-sm text-label-sm flex items-center gap-1"
+            id="btnDirectorSignatureDetail"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[16px]">draw</span>
+            <span>Chữ ký Giám đốc</span>
+          </button>
         </div>
         <div class="flex items-center flex-wrap gap-space-xs">
           <button
@@ -192,8 +246,8 @@
             id="btnDirectorApproveDetail"
             type="button"
           >
-            <span class="material-symbols-outlined text-[18px]">check_circle</span>
-            <span>Duyệt đơn</span>
+            <span class="material-symbols-outlined text-[18px]">draw</span>
+            <span>Tiếp nhận &amp; Ký duyệt</span>
           </button>
           <button
             class="h-9 px-space-md rounded border border-error/40 text-error hover:bg-error-container font-label-lg text-label-lg flex items-center gap-1.5"
@@ -202,6 +256,30 @@
           >
             <span class="material-symbols-outlined text-[18px]">cancel</span>
             <span>Từ chối đơn</span>
+          </button>
+        </div>
+      </section>
+
+      <section
+        class="hidden rounded-lg border border-emerald-300 bg-emerald-50 p-space-md"
+        id="detailHrLiquidationSection"
+      >
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+          <div>
+            <h2 class="font-headline-sm text-headline-sm font-bold text-emerald-900" id="detailHrLiquidationTitle">
+              Giám đốc đã ký duyệt — Tự động chuyển về HR
+            </h2>
+            <p class="font-body-sm text-body-sm text-emerald-800 mt-0.5" id="detailHrLiquidationSubtitle">
+              HR vui lòng lập đề xuất thanh lý hợp đồng và bàn giao công việc cho nhân viên.
+            </p>
+          </div>
+          <button
+            class="h-9 px-space-md rounded bg-emerald-700 text-white hover:bg-emerald-800 font-label-lg text-label-lg flex items-center gap-1.5 shrink-0"
+            id="btnCreateLiquidationFromDetail"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[18px]">assignment_turned_in</span>
+            <span id="btnCreateLiquidationFromDetailLabel">Lập đề xuất thanh lý &amp; bàn giao</span>
           </button>
         </div>
       </section>
@@ -305,6 +383,19 @@
       </section>
 
       <section
+        class="hidden bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"
+        id="detailSignaturesSection"
+      >
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
+          <div>
+            <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Chữ ký cá nhân các cấp</h2>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">Ghi nhận chữ ký của người làm đơn, Trưởng phòng và Giám đốc.</p>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-space-sm" id="detailSignaturesList"></div>
+      </section>
+
+      <section
         class="bg-surface-container-lowest rounded-lg shadow-sm border border-primary/30 p-space-md"
         id="detailApprovalHistorySection"
       >
@@ -378,7 +469,7 @@
                 class="w-full min-h-[110px] px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none resize-y"
                 id="directorRejectReason"
                 maxlength="5000"
-                placeholder="Nhập lý do Giám đốc từ chối đơn..."
+                placeholder="Nhập lý do từ chối đơn..."
                 required
               ></textarea>
             </div>

@@ -2586,7 +2586,7 @@
                         <p
                           class="font-label-sm text-label-sm text-outline truncate"
                         >
-                          Vẽ và lưu chữ ký dùng khi duyệt đơn
+                          Vẽ hoặc tải lên chữ ký cá nhân khi nộp, duyệt &amp; ký hồ sơ
                         </p>
                       </div>
                     </div>
@@ -2965,8 +2965,8 @@
                 <div class="w-full max-w-lg bg-surface-container-lowest rounded-lg shadow-xl border border-surface-variant">
                   <div class="flex items-center justify-between px-space-md py-space-sm border-b border-surface-variant">
                     <div>
-                      <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Chữ ký Giám đốc</h2>
-                      <p class="font-body-sm text-body-sm text-on-surface-variant">Vẽ chữ ký bằng chuột hoặc cảm ứng. Chữ ký sẽ tự dùng khi duyệt đơn.</p>
+                      <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Chữ ký cá nhân</h2>
+                      <p class="font-body-sm text-body-sm text-on-surface-variant">Vẽ bằng chuột/cảm ứng hoặc tải ảnh chữ ký. Hệ thống sẽ dùng chữ ký này khi bạn gửi đơn, phê duyệt, bàn giao hoặc ký hồ sơ.</p>
                     </div>
                     <button
                       id="btnCloseSignatureModal"
@@ -2982,22 +2982,38 @@
                       class="hidden rounded border border-emerald-200 bg-emerald-50 p-space-sm"
                       id="signaturePreview"
                     >
-                      <p class="font-label-sm text-label-sm font-semibold text-emerald-800 mb-space-xs">Chữ ký đã lưu</p>
+                      <p class="font-label-sm text-label-sm font-semibold text-emerald-800 mb-space-xs">Chữ ký cá nhân đã lưu</p>
                       <img id="signaturePreviewImage" class="max-h-20 max-w-full object-contain" alt="Chữ ký đã lưu">
                     </div>
                     <canvas
                       id="signatureCanvas"
                       class="w-full h-44 rounded border border-surface-variant bg-surface-container-low touch-none cursor-crosshair"
                     ></canvas>
+                    <input
+                      id="signatureImageFileInput"
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      class="hidden"
+                    />
                     <p class="font-label-sm text-label-sm text-on-surface-variant" id="signatureModalNotice"></p>
                     <div class="flex flex-col sm:flex-row sm:justify-between gap-space-xs pt-space-sm border-t border-surface-variant">
-                      <button
-                        id="btnClearSignature"
-                        class="h-9 px-space-md rounded border border-surface-variant text-on-surface hover:bg-surface-container-high font-label-lg text-label-lg"
-                        type="button"
-                      >
-                        Xóa nét vẽ
-                      </button>
+                      <div class="flex gap-space-xs">
+                        <button
+                          id="btnClearSignature"
+                          class="h-9 px-space-sm rounded border border-surface-variant text-on-surface hover:bg-surface-container-high font-label-md text-label-md"
+                          type="button"
+                        >
+                          Xóa nét vẽ
+                        </button>
+                        <button
+                          id="btnUploadSignatureImage"
+                          class="h-9 px-space-sm rounded border border-primary/40 text-primary hover:bg-primary-fixed font-label-md text-label-md flex items-center gap-1"
+                          type="button"
+                        >
+                          <span class="material-symbols-outlined text-[16px]">upload</span>
+                          <span>Tải ảnh</span>
+                        </button>
+                      </div>
                       <div class="flex gap-space-xs">
                         <button
                           id="btnCancelSignature"
