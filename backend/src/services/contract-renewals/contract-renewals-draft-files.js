@@ -117,6 +117,12 @@ export const insertDraftVersion = async (connection, context) => {
   const previous = existingRows[0] || null;
   const versionNo = Number(previous?.version_no || 0) + 1;
   const file = await persistDraftFile(context.caseId, versionNo, context.file);
+  if (previous) {
+    await connection.query(
+      "UPDATE contract_files SET is_current = 0 WHERE renewal_case_id = ? AND file_group_code = ? AND is_current = 1",
+      [context.caseId, fileGroupCode(context.caseId)],
+    );
+  }
   const [result] = await connection.query(
     `INSERT INTO contract_files
        (contract_id, version_no, file_name, stored_name, file_path, file_ext,
@@ -142,12 +148,6 @@ export const insertDraftVersion = async (connection, context) => {
       normalizeText(context.changeNote).slice(0, 1000) || null,
     ],
   );
-  if (previous) {
-    await connection.query(
-      "UPDATE contract_files SET is_current = 0 WHERE id = ?",
-      [previous.id],
-    );
-  }
   return {
     file_id: Number(result.insertId),
     version_no: versionNo,

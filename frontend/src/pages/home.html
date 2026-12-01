@@ -197,15 +197,25 @@
   </head>
   <body class="bg-surface font-body-md text-body-md text-on-surface">
     <style>
-      aside nav a[data-tooltip] {
-        position: relative;
+      .hrm-sidebar-scroll {
+        scrollbar-width: thin;
+        scrollbar-color: rgba(100, 116, 139, 0.35) transparent;
       }
-      aside nav a[data-tooltip]::after {
-        content: attr(data-tooltip);
-        position: absolute;
-        left: calc(100% + 12px);
-        top: 50%;
-        transform: translateY(-50%) translateX(-6px);
+      .hrm-sidebar-scroll::-webkit-scrollbar {
+        width: 4px;
+      }
+      .hrm-sidebar-scroll::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      .hrm-sidebar-scroll::-webkit-scrollbar-thumb {
+        background: rgba(100, 116, 139, 0.35);
+        border-radius: 9999px;
+      }
+      .hrm-sidebar-scroll:hover::-webkit-scrollbar-thumb {
+        background: rgba(100, 116, 139, 0.6);
+      }
+      #hrm-sidebar-tooltip {
+        position: fixed;
         background: #1a1b1e;
         color: #fff;
         font-size: 12px;
@@ -214,39 +224,15 @@
         padding: 6px 10px;
         border-radius: 6px;
         white-space: nowrap;
-        opacity: 0;
-        visibility: hidden;
         pointer-events: none;
-        transition:
-          opacity 0.15s ease,
-          transform 0.15s ease,
-          visibility 0.15s;
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-        z-index: 60;
-      }
-      aside nav a[data-tooltip]::before {
-        content: "";
-        position: absolute;
-        left: calc(100% + 2px);
-        top: 50%;
-        transform: translateY(-50%) translateX(-6px);
-        border: 5px solid transparent;
-        border-right-color: #1a1b1e;
+        z-index: 200;
         opacity: 0;
-        visibility: hidden;
-        pointer-events: none;
-        transition:
-          opacity 0.15s ease,
-          transform 0.15s ease,
-          visibility 0.15s;
-        z-index: 60;
+        transform: translateY(-50%) translateX(-4px);
+        transition: opacity 0.12s ease, transform 0.12s ease;
       }
-      aside nav a[data-tooltip]:hover::after,
-      aside nav a[data-tooltip]:focus-visible::after,
-      aside nav a[data-tooltip]:hover::before,
-      aside nav a[data-tooltip]:focus-visible::before {
+      #hrm-sidebar-tooltip.is-visible {
         opacity: 1;
-        visibility: visible;
         transform: translateY(-50%) translateX(0);
       }
     </style>
@@ -360,10 +346,10 @@
       </div>
     </header>
     <aside
-      class="fixed left-0 top-14 bottom-0 w-14 bg-surface-container-lowest z-50 flex flex-col items-center py-space-sm border-r border-surface-variant overflow-visible"
+      class="fixed left-0 top-14 bottom-0 w-14 bg-surface-container-lowest z-50 flex flex-col items-center py-space-sm border-r border-surface-variant overflow-hidden"
     >
       <nav
-        class="flex flex-col items-center gap-space-xs w-full px-space-xs"
+        class="hrm-sidebar-scroll flex-1 min-h-0 flex flex-col items-center gap-space-xs w-full px-space-xs pb-4 overflow-y-auto overflow-x-hidden"
         data-active-classes="bg-secondary-fixed text-on-secondary-fixed font-bold"
       >
         <a

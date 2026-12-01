@@ -22,8 +22,8 @@ const reloadAuthClaims = async (req) => {
 
   const [rows] = await db.query(
     `SELECT u.id AS user_id, u.employee_id, u.role_id, u.is_active,
-            CASE WHEN u.role_id = 'SUPER_ADMIN' THEN 'ALL'
-                 ELSE COALESCE(e.data_scope, r.data_scope) END AS data_scope
+            e.department_id,
+            COALESCE(r.data_scope, e.data_scope, 'SELF') AS data_scope
      FROM users u
      LEFT JOIN employees e ON e.id = u.employee_id
      LEFT JOIN roles r ON r.id = u.role_id
@@ -50,6 +50,7 @@ const reloadAuthClaims = async (req) => {
     ...req.user,
     user_id: Number(row.user_id),
     employee_id: row.employee_id ? Number(row.employee_id) : null,
+    department_id: row.department_id ? Number(row.department_id) : null,
     role_id: row.role_id,
     data_scope: row.data_scope,
     permissions: permissionRows.map((permission) => permission.permission_code),

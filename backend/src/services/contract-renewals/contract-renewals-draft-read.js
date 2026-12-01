@@ -51,6 +51,7 @@ export const getRenewalDraft = async (user, caseId) => {
               cr.current_stage, cr.proposal_status, cr.approval_status,
               cr.draft_status, cr.employee_review_status, cr.sign_status,
               cr.signed_at, cr.completion_status, cr.new_contract_id,
+              DATE_FORMAT(cr.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
               cr.employee_id, e.employee_code, e.full_name AS employee_name,
               c.id AS old_contract_id, c.contract_code
          FROM contract_renewals cr

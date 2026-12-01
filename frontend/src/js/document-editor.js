@@ -1395,10 +1395,18 @@ function setupRequestFlow(context) {
   }
 
   let initialContent = DEFAULT_CONTENT;
-  if (savedDraft?.content) {
+  if (context.read_only && savedDraft?.html) {
+    initialContent = savedDraft.html;
+    setDocumentMeta(savedDraft.meta || {});
+    setText("#documentEditorStatus", "Đang xem văn bản chính thức (bao gồm chữ ký nếu có).");
+  } else if (savedDraft?.content) {
     initialContent = savedDraft.content;
     setDocumentMeta(savedDraft.meta || {});
     setText("#documentEditorStatus", "Đã tải lại văn bản bạn soạn trước đó.");
+  } else if (savedDraft?.html) {
+    initialContent = savedDraft.html;
+    setDocumentMeta(savedDraft.meta || {});
+    setText("#documentEditorStatus", "Đã tải lại nội dung văn bản đã lưu.");
   } else {
     const template = DOCUMENT_TEMPLATES.find((item) => item.id === templateId);
     if (template) {

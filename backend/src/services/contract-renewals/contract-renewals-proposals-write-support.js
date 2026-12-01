@@ -39,7 +39,7 @@ export const loadCaseForProposal = async (connection, caseId, user) => {
        INNER JOIN contracts c ON c.id = cr.old_contract_id
       WHERE cr.id = ?
         AND cr.is_open = 1
-        AND cr.new_contract_id IS NULL
+        AND COALESCE(cr.completion_status, '') <> 'COMPLETED'
         AND cr.employee_intent = 'Đồng ý'
         AND cr.employee_responded_at IS NOT NULL
         AND ${scope.clause}

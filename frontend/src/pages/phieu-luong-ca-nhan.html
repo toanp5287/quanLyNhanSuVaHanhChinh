@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lương của tôi &amp; Lịch sử lương</title>
+</head>
+<body>
+  <section id="payslipWorkspace" class="flex flex-col gap-4 bg-surface p-4 text-on-surface md:p-6">
+    <div class="rounded-2xl border border-outline-variant/70 bg-white p-5 shadow-sm">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <a href="#/trang-chu" class="text-xs text-primary hover:underline">Trang chủ / 11. Self Service / Lương của tôi</a>
+          <h1 class="mt-1 text-xl font-bold">Lương của tôi &amp; Lịch sử lương</h1>
+          <p class="mt-1 text-xs text-on-surface-variant">Phiếu lương sau khi HR phát hành (PUBLISHED) hoặc chi trả (PAID) sẽ được gửi vào đây cùng lịch sử các tháng trước đó.</p>
+        </div>
+        <a href="#/chot-cong" class="rounded-xl border border-outline-variant px-3 py-2 text-xs text-on-surface hover:bg-surface-container">Đối chiếu công tháng</a>
+      </div>
+    </div>
+
+    <div id="psNotice" class="hidden rounded-xl border px-4 py-3 text-sm"></div>
+
+    <div class="rounded-2xl border border-outline-variant/70 bg-white p-4 shadow-sm">
+      <div class="flex flex-wrap items-end gap-3">
+        <label class="text-xs text-on-surface-variant">Xem kỳ lương tháng
+          <input id="psMonth" type="month" class="mt-1 block rounded-xl border border-outline-variant bg-white px-3 py-2 text-sm text-on-surface tabular-nums" />
+        </label>
+        <label class="text-xs text-on-surface-variant">Lọc lịch sử theo năm
+          <select id="psYear" class="mt-1 block rounded-xl border border-outline-variant bg-white px-3 py-2 text-sm text-on-surface">
+            <option value="">Tất cả các năm</option>
+          </select>
+        </label>
+        <button id="psRefresh" type="button" class="rounded-xl bg-surface-container px-3 py-2 text-sm hover:bg-surface-container-high">Tải lại</button>
+        <span id="psBadge" class="rounded-full border border-outline-variant bg-surface-container-low px-3 py-1 text-xs text-on-surface-variant"></span>
+      </div>
+    </div>
+
+    <div id="psContent" class="space-y-4"></div>
+
+    <div id="psHistorySection" class="rounded-2xl border border-outline-variant/70 bg-white p-5 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-outline-variant/60 pb-3">
+        <div class="flex items-center gap-2">
+          <span class="material-symbols-outlined text-primary text-[20px]">history</span>
+          <h2 class="text-base font-bold text-on-surface">Lịch sử lương các tháng</h2>
+          <span id="psHistoryCount" class="rounded-full bg-primary-fixed px-2.5 py-0.5 text-xs font-semibold text-on-primary-fixed">0 kỳ</span>
+        </div>
+        <div id="psHistorySummary" class="text-xs text-on-surface-variant"></div>
+      </div>
+
+      <div class="mt-3 overflow-x-auto">
+        <table class="w-full min-w-[720px] border-collapse text-left text-sm">
+          <thead>
+            <tr class="border-b border-outline-variant/60 text-xs uppercase tracking-wider text-on-surface-variant">
+              <th class="px-3 py-2.5 font-semibold">Kỳ lương</th>
+              <th class="px-3 py-2.5 font-semibold">Trạng thái</th>
+              <th class="px-3 py-2.5 text-right font-semibold">Ngày công</th>
+              <th class="px-3 py-2.5 text-right font-semibold">Tổng thu nhập (Gross)</th>
+              <th class="px-3 py-2.5 text-right font-semibold">Khấu trừ</th>
+              <th class="px-3 py-2.5 text-right font-semibold">Thực lĩnh (Net)</th>
+              <th class="px-3 py-2.5 text-right font-semibold">Thao tác</th>
+            </tr>
+          </thead>
+          <tbody id="psHistoryTableBody" class="divide-y divide-outline-variant/40"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

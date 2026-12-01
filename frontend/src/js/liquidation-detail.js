@@ -116,6 +116,7 @@ const ensureViewMounted = () => {
 
   main.innerHTML = "";
   main.appendChild(document.importNode(view, true));
+  document.getElementById("modal-liquidation-detail-reject")?.remove();
   const modal = doc.getElementById("modal-liquidation-detail-reject");
   if (modal) document.body.appendChild(document.importNode(modal, true));
 };
@@ -170,9 +171,14 @@ const renderSignatures = (signatures = []) => {
       const image = validSource
         ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name)}" class="mt-2 max-h-[60px] max-w-full object-contain" />`
         : '<p class="font-body-sm text-body-sm text-on-surface-variant mt-2">Chưa có chữ ký hình ảnh</p>';
+      const STAGE_LABELS = {
+        PENDING_HR: "HR xác minh",
+        PENDING_DIRECTOR: "Giám đốc ký duyệt",
+        DIRECTOR_SIGN: "Giám đốc ký duyệt",
+      };
       return `
         <div class="rounded border border-surface-variant p-space-sm">
-          <p class="font-label-md text-label-md font-semibold text-on-surface">${escapeHtml(ACTION_LABELS[signature.stage] || signature.role_id || "—")}</p>
+          <p class="font-label-md text-label-md font-semibold text-on-surface">${escapeHtml(STAGE_LABELS[signature.stage] || ACTION_LABELS[signature.stage] || signature.role_id || "—")}</p>
           <p class="font-body-sm text-body-sm text-on-surface-variant">${escapeHtml(signature.signer_name)} · ${formatDateTime(signature.signed_at)}</p>
           ${image}
         </div>

@@ -344,8 +344,7 @@ function showLiquidation(user) {
 }
 
 function showLiquidationDetail(user, id) {
-  const allowedRoles = ["MANAGER", "HR_ADMIN", "SUPER_ADMIN", "DIRECTOR"];
-  if (!user || !allowedRoles.includes(user.role_id)) {
+  if (!user) {
     clearHash();
     showHome(user);
     return;

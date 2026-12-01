@@ -299,6 +299,17 @@ export const createLiquidationRequest = async (user, payload = {}) => {
   const employeeId = parsePositiveInt(payload.employee_id, "Mã nhân viên");
   if (!employeeId) throw fail("Vui lòng chọn nhân viên");
 
+  // Kiểm tra Data Scope phòng ban (chống IDOR cho MANAGER)
+  if (String(user?.data_scope || "").toUpperCase() === "DEPARTMENT") {
+    const [[targetEmp]] = await db.query(
+      "SELECT department_id FROM employees WHERE id = ? LIMIT 1",
+      [employeeId],
+    );
+    if (!targetEmp || Number(targetEmp.department_id) !== Number(user?.department_id)) {
+      throw fail("Bạn chỉ được tạo đề xuất thanh lý cho nhân sự thuộc phòng ban mình quản lý", 403);
+    }
+  }
+
   const sourceType = String(payload.source_type || "OTHER").toUpperCase();
   if (!SOURCE_TYPES.includes(sourceType)) throw fail("Nguồn đề xuất không hợp lệ");
 
@@ -617,6 +628,9 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
     );
     if (!rows.length) throw fail("Không tìm thấy đề xuất thanh lý", 404);
     const current = rows[0];
+    if (Number(user?.employee_id) && Number(user.employee_id) === Number(current.employee_id)) {
+      throw fail("Không thể tự duyệt hoặc tự ký đề xuất thanh lý hợp đồng của chính mình", 403);
+    }
 
     let nextStatus;
     if (current.status === "PENDING_HR") {
@@ -722,7 +736,7 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
       );
 
       await connection.query(
-        `UPDATE contracts SET status = 'TERMINATED'
+        `UPDATE contracts SET status = 'TERMINATED', actual_end_reason = 'LIQUIDATED', actual_end_at = NOW()
           WHERE employee_id = ? AND status <> 'TERMINATED'`,
         [current.employee_id],
       );
@@ -730,7 +744,22 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
         `UPDATE employees
             SET work_status = 'RESIGNED', resign_date = ?
           WHERE id = ?`,
-          [formatDateOnly(current.effective_date), current.employee_id],
+        [formatDateOnly(current.effective_date), current.employee_id],
+      );
+      await connection.query(
+        `UPDATE users SET is_active = 0 WHERE employee_id = ?`,
+        [current.employee_id],
+      );
+      await connection.query(
+        `UPDATE contract_renewals
+            SET is_open = 0, status = 'CLOSED', closed_reason = 'Nhân viên đã thanh lý hợp đồng', completed_at = NOW()
+          WHERE employee_id = ? AND is_open = 1`,
+        [current.employee_id],
+      );
+      await connection.query(
+        `UPDATE employment_contracts SET status = 'TERMINATED'
+          WHERE employee_id = ? AND status <> 'TERMINATED'`,
+        [current.employee_id],
       );
     }
 

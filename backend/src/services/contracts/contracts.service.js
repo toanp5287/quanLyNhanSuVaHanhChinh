@@ -1157,14 +1157,7 @@ export const getContractList = async (user, filters = {}) => {
   } else if (filters.status === "SIGNED") {
     conditions.push("c.approval_status = 'SIGNED'");
   } else if (filters.status === "TERMINATED") {
-    conditions.push(
-      `c.status = 'TERMINATED'
-        AND EXISTS (
-          SELECT 1 FROM liquidation_requests lr
-           WHERE lr.employee_id = c.employee_id
-             AND lr.status = 'COMPLETED'
-        )`,
-    );
+    conditions.push("c.status = 'TERMINATED'");
   } else if (filters.status && filters.status !== "ALL") {
     conditions.push("c.status = ?");
     params.push(filters.status);
@@ -1471,21 +1464,23 @@ const runInTransactionWithCleanup = async (work, getCleanupPaths) => {
 };
 
 const CONTRACT_STATUS_SYNC = {
-  DRAFT: { approvalStatus: "DRAFT", legacyStatus: "DRAFT" },
+  DRAFT: { contractStatus: null, approvalStatus: "DRAFT", legacyStatus: "DRAFT" },
   PENDING_APPROVAL: {
+    contractStatus: null,
     approvalStatus: "PENDING_APPROVAL",
     legacyStatus: "PENDING_APPROVAL",
   },
   APPROVED: {
+    contractStatus: null,
     approvalStatus: "APPROVED",
     legacyStatus: "APPROVED_WAITING_SIGN",
   },
-  REJECTED: { approvalStatus: "REJECTED", legacyStatus: "REJECTED" },
-  SIGNED: { approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
-  ACTIVE: { approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
-  TERMINATED: { approvalStatus: null, legacyStatus: "TERMINATED" },
-  EXPIRED: { approvalStatus: null, legacyStatus: "EXPIRED" },
-  EXPIRING_SOON: { approvalStatus: null, legacyStatus: "EXPIRING_SOON" },
+  REJECTED: { contractStatus: null, approvalStatus: "REJECTED", legacyStatus: "REJECTED" },
+  SIGNED: { contractStatus: "ACTIVE", approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
+  ACTIVE: { contractStatus: "ACTIVE", approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
+  TERMINATED: { contractStatus: "TERMINATED", approvalStatus: null, legacyStatus: "TERMINATED" },
+  EXPIRED: { contractStatus: "EXPIRED", approvalStatus: null, legacyStatus: "EXPIRED" },
+  EXPIRING_SOON: { contractStatus: "EXPIRING_SOON", approvalStatus: null, legacyStatus: "EXPIRING_SOON" },
 };
 
 const syncContractStatus = async (
@@ -1503,6 +1498,10 @@ const syncContractStatus = async (
 
   const contractAssignments = [];
   const contractParams = [];
+  if (mapped.contractStatus && !("status" in extraContract)) {
+    contractAssignments.push("status = ?");
+    contractParams.push(mapped.contractStatus);
+  }
   if (mapped.approvalStatus) {
     contractAssignments.push("approval_status = ?");
     contractParams.push(mapped.approvalStatus);
@@ -1562,7 +1561,7 @@ const buildContractAccess = (user) => {
     isDirector,
     isSigner,
     isEmployee,
-    canViewManaged: isHr || isDirector,
+    canViewManaged: isHr || isDirector || isAdmin,
   };
 };
 
@@ -1604,7 +1603,9 @@ const deriveApprovalState = (history = [], legacyStatus = "", contract = {}) => 
   }
   if (
     ["FILE_UPLOAD", "FILE_REPLACE", "EDIT_SAVE_DOCX"].includes(latest?.action) &&
-    history.some((entry) => entry.action === "DIRECTOR_REJECT")
+    history.some((entry) =>
+      ["DIRECTOR_REJECT", "SIGN_REVISION_REQUEST"].includes(entry.action),
+    )
   ) {
     return {
       state: "DRAFT",
@@ -1613,8 +1614,16 @@ const deriveApprovalState = (history = [], legacyStatus = "", contract = {}) => 
       reworkRequired: true,
     };
   }
+  const dbApproval = String(contract.approval_status || "").trim().toUpperCase();
+  if (["SIGNED", "APPROVED", "PENDING_APPROVAL", "REJECTED"].includes(dbApproval)) {
+    return {
+      state: dbApproval,
+      reason: normalizeText(contract.rejection_reason),
+      revisionRequest: normalizeText(contract.revision_request),
+    };
+  }
   if (["ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED"].includes(legacyStatus)) {
-    return { state: "DRAFT", reason: "", revisionRequest: "" };
+    return { state: "SIGNED", reason: "", revisionRequest: "" };
   }
 
   return { state: "DRAFT", reason: "", revisionRequest: "" };
@@ -2454,32 +2463,31 @@ export const getMyOfficialContracts = async (user) => {
       cs.signature_method
     FROM contracts c
     INNER JOIN employees e ON e.id = c.employee_id
-    INNER JOIN contract_signatures cs ON cs.contract_id = c.id
+    LEFT JOIN contract_signatures cs ON cs.id = (
+      SELECT MAX(cs2.id)
+      FROM contract_signatures cs2
+      WHERE cs2.contract_id = c.id
+        AND cs2.result IN ('SUCCESS', 'SIGNED')
+    )
     WHERE c.employee_id = ?
-      AND cs.result = 'SUCCESS'
-      AND cs.official_file_path IS NOT NULL
-      AND cs.official_file_name IS NOT NULL
-      AND cs.id = (
-        SELECT MAX(cs2.id)
-        FROM contract_signatures cs2
-        WHERE cs2.contract_id = c.id
-          AND cs2.result = 'SUCCESS'
-          AND cs2.official_file_path IS NOT NULL
-          AND cs2.official_file_name IS NOT NULL
-      )
-    ORDER BY cs.signed_at DESC, c.id DESC`,
+      AND (c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED') OR c.approval_status = 'SIGNED')
+    ORDER BY COALESCE(cs.signed_at, c.signed_at, c.start_date) DESC, c.id DESC`,
     [employeeId],
   );
 
   const contracts = await Promise.all(
     rows.map(async (row) => {
-      const filePath = resolveOfficialFilePath(row.official_file_path);
-      if (!filePath) return null;
-
-      try {
-        await fs.promises.access(filePath, fs.constants.R_OK);
-      } catch {
-        return null;
+      let hasOfficialFile = false;
+      if (row.official_file_path) {
+        const filePath = resolveOfficialFilePath(row.official_file_path);
+        if (filePath) {
+          try {
+            await fs.promises.access(filePath, fs.constants.R_OK);
+            hasOfficialFile = true;
+          } catch {
+            hasOfficialFile = false;
+          }
+        }
       }
 
       return {
@@ -2495,20 +2503,24 @@ export const getMyOfficialContracts = async (user) => {
         status: row.status,
         approval_status: row.approval_status,
         note: row.note,
-        official: {
-          signature_id: Number(row.official_signature_id),
-          file_name: row.official_file_name,
-          mime_type: row.official_mime_type,
-          version_no: Number(row.official_version_no || 0),
-          signed_at: row.signed_at,
-          signer_name: row.signer_name,
-          signature_method: row.signature_method,
-        },
+        has_official_file: hasOfficialFile,
+        official: row.official_signature_id
+          ? {
+              signature_id: Number(row.official_signature_id),
+              file_name: row.official_file_name,
+              mime_type: row.official_mime_type,
+              version_no: Number(row.official_version_no || 0),
+              signed_at: row.signed_at,
+              signer_name: row.signer_name,
+              signature_method: row.signature_method,
+              has_file: hasOfficialFile,
+            }
+          : null,
       };
     }),
   );
 
-  return { contracts: contracts.filter(Boolean) };
+  return { contracts };
 };
 
 export const getMyOfficialContractFile = async (
@@ -2929,6 +2941,11 @@ export const signContract = async (user, contractId, payload = {}) => {
           contractId: contractPk,
           contractCode: context.contract.contract_code,
           status: "SIGNED",
+          extraContract: {
+            signed_at: signedAt,
+            signed_by_company_user_id: signerId,
+            signed_by_company_name: signerName,
+          },
           extraLegacy: {
             signer_id: signerId,
             signed_at: signedAt,
@@ -2936,6 +2953,19 @@ export const signContract = async (user, contractId, payload = {}) => {
             is_visible_to_employee: 1,
           },
         });
+        if (context.contract.employee_id && Number(context.contract.signed_salary) > 0) {
+          await connection.query(
+            `UPDATE employees
+             SET base_salary = ?,
+                 insurance_salary = COALESCE(NULLIF(?, 0), insurance_salary)
+             WHERE id = ?`,
+            [
+              context.contract.signed_salary,
+              context.contract.insurance_salary || 0,
+              context.contract.employee_id,
+            ],
+          );
+        }
         await connection.query(
           `INSERT INTO contract_approval_logs
             (contract_id, contract_source, actor_id, action, note)
@@ -3181,6 +3211,12 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
     );
     const existing = existingRows[0] || null;
     const nextVersion = Number(existing?.version_no || 0) + 1;
+    await connection.query(
+      `UPDATE contract_files
+       SET is_current = 0
+       WHERE contract_id = ? AND is_current = 1`,
+      [contractId],
+    );
     const [insertResult] = await connection.query(
       `INSERT INTO contract_files
         (contract_id, version_no, file_name, stored_name, file_path, file_ext,
@@ -4155,10 +4191,10 @@ export const createContract = async (user, payload) => {
       ],
     );
 
-    if (payload.replaces_contract_id) {
+    if (payload.replaces_contract_id && String(payload.status || "").toUpperCase() === "ACTIVE") {
       await connection.query(
         `UPDATE contracts
-         SET status = 'TERMINATED'
+         SET status = 'TERMINATED', superseded_at = NOW(), actual_end_reason = 'RENEWED'
          WHERE id = ? AND employee_id = ? AND status <> 'TERMINATED'`,
         [payload.replaces_contract_id, payload.employee_id],
       );
