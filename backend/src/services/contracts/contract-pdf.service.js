@@ -13,6 +13,16 @@ const MAX_SIGNATURE_IMAGE_BYTES = 2 * 1024 * 1024;
 const A4_WIDTH_PT = 595.28;
 const A4_HEIGHT_PT = 841.89;
 const A4_TOLERANCE_PT = 2;
+const ONLYOFFICE_UNAVAILABLE_COOLDOWN_MS = 2 * 60 * 1000;
+
+let onlyOfficeUnavailableUntil = 0;
+let browserPdfQueue = Promise.resolve();
+
+const enqueueBrowserPdfTask = (fn) => {
+  const run = browserPdfQueue.then(fn, fn);
+  browserPdfQueue = run.catch(() => {});
+  return run;
+};
 
 const normalizeBaseUrl = (value) =>
   String(value || "")
@@ -266,6 +276,12 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     throw error;
   }
 
+  if (Date.now() < onlyOfficeUnavailableUntil) {
+    const error = new Error("ONLYOFFICE conversion temporarily unavailable (cooldown)");
+    error.code = "ONLYOFFICE_TEMP_UNAVAILABLE";
+    throw error;
+  }
+
   const { baseUrl, jwtSecret } = getOnlyOfficeConfig();
   const payload = {
     ...(async !== undefined ? { async: Boolean(async) } : {}),
@@ -277,12 +293,26 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     ...(password ? { password } : {}),
   };
 
-  const response = await fetch(`${baseUrl}/converter`, {
-    method: "POST",
-    headers: buildOnlyOfficeHeaders(payload, jwtSecret),
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(8000),
-  });
+  let response;
+  try {
+    response = await fetch(`${baseUrl}/converter`, {
+      method: "POST",
+      headers: buildOnlyOfficeHeaders(payload, jwtSecret),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (err) {
+    const errCode = err?.cause?.code || err?.code || "";
+    const isNetworkOrTimeout =
+      err?.name === "AbortError" ||
+      err?.name === "TimeoutError" ||
+      err instanceof TypeError ||
+      ["ECONNREFUSED", "ETIMEDOUT", "ECONNRESET", "ENOTFOUND", "EHOSTUNREACH"].includes(errCode);
+    if (isNetworkOrTimeout) {
+      onlyOfficeUnavailableUntil = Date.now() + ONLYOFFICE_UNAVAILABLE_COOLDOWN_MS;
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     const error = new Error(`ONLYOFFICE conversion request failed: ${response.status}`);
@@ -290,6 +320,8 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     error.status = response.status;
     throw error;
   }
+
+  onlyOfficeUnavailableUntil = 0;
 
   const data = await parseConversionResponse(response);
   if (data?.error !== undefined && data?.error !== 0) {
@@ -394,28 +426,43 @@ export const convertHtmlToA4PdfWithBrowser = async ({ html = "", title = "Hợp 
 <body>${html || "<p></p>"}</body>
 </html>`;
 
-  const browser = await puppeteer.launch({
-    executablePath,
-    headless: true,
-    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
-  });
-
-  try {
-    const page = await browser.newPage();
-    await page.setContent(documentHtml, { waitUntil: "domcontentloaded" });
-    const pdfBytes = await page.pdf({
-      format: "A4",
-      printBackground: true,
-      preferCSSPageSize: true,
+  return enqueueBrowserPdfTask(async () => {
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      timeout: 30000,
+      args: [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--mute-audio",
+      ],
     });
-    const buffer = Buffer.from(pdfBytes);
-    if (!isPdfBuffer(buffer)) {
-      const error = new Error("INVALID_PDF");
-      error.code = "INVALID_PDF";
-      throw error;
+
+    try {
+      const page = await browser.newPage();
+      await page.setContent(documentHtml, { waitUntil: "domcontentloaded", timeout: 20000 });
+      const pdfBytes = await page.pdf({
+        format: "A4",
+        printBackground: true,
+        preferCSSPageSize: true,
+        timeout: 30000,
+      });
+      const buffer = Buffer.from(pdfBytes);
+      if (!isPdfBuffer(buffer)) {
+        const error = new Error("INVALID_PDF");
+        error.code = "INVALID_PDF";
+        throw error;
+      }
+      return { buffer, fileType: "pdf", source: "browser" };
+    } finally {
+      await browser.close().catch(() => {});
     }
-    return { buffer, fileType: "pdf", source: "browser" };
-  } finally {
-    await browser.close();
-  }
+  });
 };
