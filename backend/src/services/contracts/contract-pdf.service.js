@@ -1,6 +1,8 @@
-﻿import fs from "node:fs/promises";
+﻿import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import jwt from "jsonwebtoken";
+import puppeteer from "puppeteer-core";
 import { PDFDocument, PDFName, degrees } from "pdf-lib";
 import { BACKEND_ROOT } from "./contract-paths.js";
 
@@ -279,7 +281,7 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     method: "POST",
     headers: buildOnlyOfficeHeaders(payload, jwtSecret),
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(8000),
   });
 
   if (!response.ok) {
@@ -332,4 +334,88 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     fileUrl,
     data,
   };
+};
+
+const resolveLocalBrowserPath = () =>
+  [
+    process.env.CHROME_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ]
+    .filter(Boolean)
+    .find((candidate) => existsSync(candidate));
+
+const escapePdfTitle = (value) =>
+  String(value || "Hợp đồng lao động")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+export const convertHtmlToA4PdfWithBrowser = async ({ html = "", title = "Hợp đồng lao động" } = {}) => {
+  const executablePath = resolveLocalBrowserPath();
+  if (!executablePath) {
+    const error = new Error("Không tìm thấy trình duyệt Chrome/Edge để tạo PDF xem trước");
+    error.code = "BROWSER_PDF_UNAVAILABLE";
+    throw error;
+  }
+
+  const documentHtml = `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>${escapePdfTitle(title)}</title>
+<style>
+  @page { size: A4 portrait; margin: 20mm 18mm; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #111827;
+    font-family: "Times New Roman", Times, serif;
+    font-size: 13pt;
+    line-height: 1.5;
+  }
+  p { margin: 0 0 6pt 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8pt 0; }
+  td, th { padding: 4pt 6pt; vertical-align: top; }
+  table[data-borderless="true"],
+  table[data-borderless="true"] td,
+  table[data-borderless="true"] th { border: none !important; }
+  tr { page-break-inside: avoid; }
+</style>
+</head>
+<body>${html || "<p></p>"}</body>
+</html>`;
+
+  const browser = await puppeteer.launch({
+    executablePath,
+    headless: true,
+    args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
+  });
+
+  try {
+    const page = await browser.newPage();
+    await page.setContent(documentHtml, { waitUntil: "domcontentloaded" });
+    const pdfBytes = await page.pdf({
+      format: "A4",
+      printBackground: true,
+      preferCSSPageSize: true,
+    });
+    const buffer = Buffer.from(pdfBytes);
+    if (!isPdfBuffer(buffer)) {
+      const error = new Error("INVALID_PDF");
+      error.code = "INVALID_PDF";
+      throw error;
+    }
+    return { buffer, fileType: "pdf", source: "browser" };
+  } finally {
+    await browser.close();
+  }
 };

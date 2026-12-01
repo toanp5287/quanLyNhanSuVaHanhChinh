@@ -35,6 +35,9 @@ import {
   signContract,
   buildDocxBufferFromText,
   parseUploadedDocxBuffer,
+  renderContractTemplatePreviewDocx,
+  renderContractTemplatePreviewHtml,
+  renderPreviewDocxBuffer,
   saveContractTemplate,
   saveContractTemplateContent,
   saveOnlyOfficeCallbackFile,
@@ -1180,15 +1183,134 @@ export const parseUploadedDocxHandler = async (req, res) => {
     if (!req.file?.path) {
       return res.status(400).json({ success: false, message: "Thiếu file DOCX" });
     }
-    const buffer = await fs.promises.readFile(req.file.path);
+    const sourceBuffer = await fs.promises.readFile(req.file.path);
     await fs.promises.unlink(req.file.path).catch(() => {});
-    const parsed = parseUploadedDocxBuffer(buffer);
+
+    let payload = null;
+    if (req.body?.payload) {
+      try {
+        payload =
+          typeof req.body.payload === "string"
+            ? JSON.parse(req.body.payload)
+            : req.body.payload;
+      } catch {
+        payload = null;
+      }
+    } else if (req.body && Object.keys(req.body).length) {
+      payload = req.body;
+    }
+
+    const finalBuffer = payload
+      ? renderPreviewDocxBuffer(sourceBuffer, payload)
+      : sourceBuffer;
+    const parsed = parseUploadedDocxBuffer(finalBuffer);
     return res.json({ success: true, ...parsed });
   } catch (error) {
     if (req.file?.path) await fs.promises.unlink(req.file.path).catch(() => {});
     return res.status(400).json({
       success: false,
       message: error?.message || "Không thể đọc nội dung file DOCX",
+    });
+  }
+};
+
+export const previewContractTemplateHtmlHandler = async (req, res) => {
+  const templateId = parseTemplateId(req.params.id);
+
+  if (!templateId) {
+    return res.status(400).json({
+      success: false,
+      message: "Mẫu hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await renderContractTemplatePreviewHtml(templateId, req.body || {});
+    if (result.notFound || result.missingFile) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy file mẫu hợp đồng",
+      });
+    }
+
+    return res.status(200).json(result);
+  } catch (error) {
+    console.error("Lỗi tạo HTML xem trước mẫu hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Không thể đọc nội dung hợp đồng mẫu",
+    });
+  }
+};
+
+export const previewContractTemplateDocxHandler = async (req, res) => {
+  const templateId = parseTemplateId(req.params.id);
+
+  if (!templateId) {
+    return res.status(400).json({
+      success: false,
+      message: "Mẫu hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await renderContractTemplatePreviewDocx(templateId, req.body || {});
+    if (result.notFound || result.missingFile) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy file mẫu hợp đồng",
+      });
+    }
+
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(result.buffer);
+  } catch (error) {
+    console.error("Lỗi tạo bản xem trước DOCX mẫu hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Không thể tạo bản xem trước hợp đồng mẫu",
+    });
+  }
+};
+
+export const previewUploadedDocxHandler = async (req, res) => {
+  try {
+    if (!req.file?.path) {
+      return res.status(400).json({ success: false, message: "Thiếu file DOCX" });
+    }
+    const sourceBuffer = await fs.promises.readFile(req.file.path);
+    await fs.promises.unlink(req.file.path).catch(() => {});
+
+    let payload = {};
+    if (req.body?.payload) {
+      try {
+        payload =
+          typeof req.body.payload === "string"
+            ? JSON.parse(req.body.payload)
+            : req.body.payload;
+      } catch {
+        payload = req.body || {};
+      }
+    } else {
+      payload = req.body || {};
+    }
+
+    const buffer = renderPreviewDocxBuffer(sourceBuffer, payload);
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    res.setHeader("Cache-Control", "no-store");
+    return res.send(buffer);
+  } catch (error) {
+    if (req.file?.path) await fs.promises.unlink(req.file.path).catch(() => {});
+    return res.status(400).json({
+      success: false,
+      message: error?.message || "Không thể xem trước file DOCX",
     });
   }
 };

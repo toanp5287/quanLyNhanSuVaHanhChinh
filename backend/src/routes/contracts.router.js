@@ -38,6 +38,9 @@ import {
   viewMyOfficialContractFileHandler,
   buildDocxFromTextHandler,
   parseUploadedDocxHandler,
+  previewContractTemplateDocxHandler,
+  previewContractTemplateHtmlHandler,
+  previewUploadedDocxHandler,
   uploadContractFileHandler,
   updateContractTemplateContentHandler,
   uploadContractTemplateHandler,
@@ -260,6 +263,28 @@ routerContracts.post(
   requireContractManager,
   handleTemplateUpload,
   parseUploadedDocxHandler,
+);
+
+routerContracts.post(
+  "/templates/preview-uploaded-docx",
+  verifyToken,
+  requireContractManager,
+  handleTemplateUpload,
+  previewUploadedDocxHandler,
+);
+
+routerContracts.post(
+  "/templates/:id/preview-docx",
+  verifyToken,
+  requireContractManager,
+  previewContractTemplateDocxHandler,
+);
+
+routerContracts.post(
+  "/templates/:id/preview-html",
+  verifyToken,
+  requireContractManager,
+  previewContractTemplateHtmlHandler,
 );
 
 routerContracts.post(

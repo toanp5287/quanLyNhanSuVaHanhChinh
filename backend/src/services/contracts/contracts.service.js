@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   BACKEND_ROOT,
+  CONTRACT_BUILTIN_TEMPLATE_ROOT,
   CONTRACT_DRAFT_ROOT,
   CONTRACT_FILE_ROOT,
   CONTRACT_OFFICIAL_ROOT,
@@ -39,6 +40,7 @@ import {
 } from "../notifications/notifications.service.js";
 import {
   convertDocxToPdfWithOnlyOffice,
+  convertHtmlToA4PdfWithBrowser,
   isPdfBuffer,
   normalizePdfPagesToA4Portrait,
   readPdfBuffer,
@@ -111,7 +113,90 @@ const CONTRACT_TEMPLATE_TYPE_LABELS = {
   INTERNSHIP: "Hợp đồng thực tập",
   PROBATION: "Hợp đồng thử việc",
   FIXED_TERM: "Hợp đồng xác định thời hạn",
+  FIXED_TERM_1Y: "Hợp đồng xác định thời hạn (12 tháng)",
+  FIXED_TERM_2Y: "Hợp đồng xác định thời hạn (24 tháng)",
+  FIXED_TERM_3Y: "Hợp đồng xác định thời hạn (36 tháng)",
   INDEFINITE: "Hợp đồng không xác định thời hạn",
+  FREELANCE: "Hợp đồng cộng tác viên / thời vụ",
+};
+
+const BUILTIN_CONTRACT_TEMPLATES = {
+  INTERNSHIP: {
+    id: 900001,
+    contract_type: "INTERNSHIP",
+    name: "Mau_hop_dong_thuc_tap.docx",
+    display_name: "Mẫu hợp đồng thực tập",
+    relative_path: "src/templates/contracts/Mau_hop_dong_thuc_tap.docx",
+  },
+  PROBATION: {
+    id: 900002,
+    contract_type: "PROBATION",
+    name: "Mau_hop_dong_thu_viec.docx",
+    display_name: "Mẫu hợp đồng thử việc",
+    relative_path: "src/templates/contracts/Mau_hop_dong_thu_viec.docx",
+  },
+  FIXED_TERM: {
+    id: 900003,
+    contract_type: "FIXED_TERM",
+    name: "Mau_hop_dong_xac_dinh_thoi_han.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han.docx",
+  },
+  FIXED_TERM_1Y: {
+    id: 900004,
+    contract_type: "FIXED_TERM_1Y",
+    name: "Mau_hop_dong_xac_dinh_thoi_han_12_thang.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn (12 tháng)",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han_12_thang.docx",
+  },
+  FIXED_TERM_2Y: {
+    id: 900005,
+    contract_type: "FIXED_TERM_2Y",
+    name: "Mau_hop_dong_xac_dinh_thoi_han_24_thang.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn (24 tháng)",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han_24_thang.docx",
+  },
+  FIXED_TERM_3Y: {
+    id: 900006,
+    contract_type: "FIXED_TERM_3Y",
+    name: "Mau_hop_dong_xac_dinh_thoi_han_36_thang.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn (36 tháng)",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han_36_thang.docx",
+  },
+  INDEFINITE: {
+    id: 900007,
+    contract_type: "INDEFINITE",
+    name: "Mau_hop_dong_khong_xac_dinh_thoi_han.docx",
+    display_name: "Mẫu hợp đồng không xác định thời hạn",
+    relative_path: "src/templates/contracts/Mau_hop_dong_khong_xac_dinh_thoi_han.docx",
+  },
+  FREELANCE: {
+    id: 900008,
+    contract_type: "FREELANCE",
+    name: "Mau_hop_dong_cong_tac_vien.docx",
+    display_name: "Mẫu hợp đồng cộng tác viên / thời vụ",
+    relative_path: "src/templates/contracts/Mau_hop_dong_cong_tac_vien.docx",
+  },
+};
+
+const BUILTIN_CONTRACT_TEMPLATES_BY_ID = Object.fromEntries(
+  Object.values(BUILTIN_CONTRACT_TEMPLATES).map((item) => [item.id, item]),
+);
+
+const getBuiltinOverrideRelativePath = (contractType) =>
+  `uploads/templates/builtin_${String(contractType || "").trim().toLowerCase()}.docx`;
+
+const resolveBuiltinTemplateRelativePath = (contractType) => {
+  const builtin = BUILTIN_CONTRACT_TEMPLATES[String(contractType || "").trim().toUpperCase()];
+  if (!builtin) return null;
+
+  const overrideRelative = getBuiltinOverrideRelativePath(builtin.contract_type);
+  const overridePath = resolvePathWithinRoot(CONTRACT_TEMPLATE_ROOT, overrideRelative);
+  if (overridePath && fs.existsSync(overridePath)) {
+    return overrideRelative;
+  }
+
+  return builtin.relative_path;
 };
 
 const DRAFT_CONTRACT_TYPES = Object.keys(CONTRACT_TEMPLATE_TYPE_LABELS);
@@ -128,31 +213,53 @@ const TEMPLATE_FIELD_MAP = {
   employeecode: { label: "Mã nhân viên", value: (p) => p.employee_code },
   ngaysinh: { label: "Ngày sinh", value: (p) => formatDisplayDate(p.employee_dob) },
   dob: { label: "Ngày sinh", value: (p) => formatDisplayDate(p.employee_dob) },
-  gioitinh: { label: "Giới tính", value: (p) => formatGender(p.employee_gender) },
-  gender: { label: "Giới tính", value: (p) => formatGender(p.employee_gender) },
+  gioitinh: { label: "Giới tính", value: (p) => formatGender(p.employee_gender), optional: true, fallback: "—" },
+  gender: { label: "Giới tính", value: (p) => formatGender(p.employee_gender), optional: true, fallback: "—" },
   diachi: { label: "Địa chỉ", value: (p) => p.employee_address },
   address: { label: "Địa chỉ", value: (p) => p.employee_address },
   sodienthoai: { label: "Số điện thoại", value: (p) => p.employee_phone },
   dienthoai: { label: "Số điện thoại", value: (p) => p.employee_phone },
   sdt: { label: "Số điện thoại", value: (p) => p.employee_phone },
   phone: { label: "Số điện thoại", value: (p) => p.employee_phone },
-  email: { label: "Email", value: (p) => p.employee_email },
-  phongban: { label: "Phòng ban", value: (p) => p.employee_department },
-  phong: { label: "Phòng ban", value: (p) => p.employee_department },
-  donvi: { label: "Phòng ban", value: (p) => p.employee_department },
-  department: { label: "Phòng ban", value: (p) => p.employee_department },
-  chucvu: { label: "Chức vụ", value: (p) => p.employee_position },
-  chucdanh: { label: "Chức vụ", value: (p) => p.employee_position },
-  position: { label: "Chức vụ", value: (p) => p.employee_position },
+  email: { label: "Email", value: (p) => p.employee_email, optional: true, fallback: "—" },
+  phongban: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  phong: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  donvi: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  department: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  chucvu: { label: "Chức vụ", value: (p) => p.employee_position, optional: true, fallback: "—" },
+  chucdanh: { label: "Chức vụ", value: (p) => p.employee_position, optional: true, fallback: "—" },
+  position: { label: "Chức vụ", value: (p) => p.employee_position, optional: true, fallback: "—" },
   sohopdong: { label: "Mã hợp đồng", value: (p) => p.contract_code },
   contractcode: { label: "Mã hợp đồng", value: (p) => p.contract_code },
+  loaihopdong: {
+    label: "Loại hợp đồng",
+    value: (p) => CONTRACT_TEMPLATE_TYPE_LABELS[p.contract_type] || p.contract_type,
+    optional: true,
+    fallback: "—",
+  },
+  contracttype: {
+    label: "Loại hợp đồng",
+    value: (p) => CONTRACT_TEMPLATE_TYPE_LABELS[p.contract_type] || p.contract_type,
+    optional: true,
+    fallback: "—",
+  },
   ngaybatdau: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   ngayky: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   ngaylap: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   startdate: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   contractdate: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
-  ngayketthuc: { label: "Ngày kết thúc", value: (p) => formatDisplayDate(p.end_date) },
-  enddate: { label: "Ngày kết thúc", value: (p) => formatDisplayDate(p.end_date) },
+  ngayketthuc: {
+    label: "Ngày kết thúc",
+    value: (p) => formatDisplayDate(p.end_date),
+    optional: true,
+    fallback: "Không xác định thời hạn",
+  },
+  enddate: {
+    label: "Ngày kết thúc",
+    value: (p) => formatDisplayDate(p.end_date),
+    optional: true,
+    fallback: "Không xác định thời hạn",
+  },
   luongcoban: { label: "Lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
   luong: { label: "Lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
   basesalary: { label: "Lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
@@ -392,14 +499,23 @@ const resolveTemplatePath = (templateFilePath) => {
     });
   }
 
-  const resolvedPath = resolveExistingPathWithinRoots(CONTRACT_TEMPLATE_ROOT, relativePath);
-  if (!resolvedPath) {
-    throw Object.assign(new Error("Đường dẫn mẫu hợp đồng không hợp lệ"), {
-      code: "INVALID_TEMPLATE_PATH",
-    });
+  const builtinPath = resolvePathWithinRoot(CONTRACT_BUILTIN_TEMPLATE_ROOT, relativePath);
+  if (builtinPath && fs.existsSync(builtinPath)) {
+    return builtinPath;
   }
 
-  return resolvedPath;
+  const resolvedPath = resolveExistingPathWithinRoots(CONTRACT_TEMPLATE_ROOT, relativePath);
+  if (resolvedPath) {
+    return resolvedPath;
+  }
+
+  if (builtinPath) {
+    return builtinPath;
+  }
+
+  throw Object.assign(new Error("Đường dẫn mẫu hợp đồng không hợp lệ"), {
+    code: "INVALID_TEMPLATE_PATH",
+  });
 };
 
 const readTemplateZip = async (template) => {
@@ -469,8 +585,12 @@ const buildTemplateData = (placeholders, payload) => {
       return;
     }
 
-    const value = config.value(payload);
-    if (!normalizeText(value)) {
+    const rawValue = config.value(payload);
+    if (!normalizeText(rawValue)) {
+      if (config.optional) {
+        data[placeholder] = config.fallback ?? "";
+        return;
+      }
       missingFields.push({
         placeholder,
         label: config.label,
@@ -479,20 +599,52 @@ const buildTemplateData = (placeholders, payload) => {
       return;
     }
 
-    data[placeholder] = value;
+    data[placeholder] = rawValue;
   });
 
   return { data, missingFields };
 };
 
+const DOT_HEADER_FIELD_MAP = [
+  { label: "Số", value: (p) => p.contract_code, patternType: "code" },
+];
+
 const DOT_FIELD_MAP = [
-  { label: "Ngày, tháng, năm sinh", value: (p) => formatDisplayDate(p.employee_dob) },
+  { label: "Ngày, tháng, năm sinh", value: (p) => formatDisplayDate(p.employee_dob), patternType: "date" },
+  { label: "Ngày sinh", value: (p) => formatDisplayDate(p.employee_dob), patternType: "date" },
   { label: "Họ và tên", value: (p) => p.employee_name },
+  { label: "Họ tên", value: (p) => p.employee_name },
+  { label: "Mã nhân viên", value: (p) => p.employee_code },
   { label: "Giới tính", value: (p) => formatGender(p.employee_gender) },
   { label: "Địa chỉ thường trú", value: (p) => p.employee_address },
+  { label: "Địa chỉ hiện tại", value: (p) => p.employee_address },
+  { label: "Địa chỉ liên hệ", value: (p) => p.employee_address },
   { label: "Nơi ở hiện tại", value: (p) => p.employee_address },
+  { label: "Địa chỉ", value: (p) => p.employee_address },
   { label: "Số điện thoại", value: (p) => p.employee_phone },
+  { label: "Điện thoại", value: (p) => p.employee_phone },
   { label: "Email", value: (p) => p.employee_email },
+  { label: "Phòng ban công tác", value: (p) => p.employee_department },
+  { label: "Phòng/Ban", value: (p) => p.employee_department },
+  { label: "Phòng ban", value: (p) => p.employee_department },
+  { label: "Bộ phận tiếp nhận", value: (p) => p.employee_department },
+  { label: "Chức danh / Vị trí công việc", value: (p) => p.employee_position },
+  { label: "Chức danh công việc", value: (p) => p.employee_position },
+  { label: "Vị trí công việc", value: (p) => p.employee_position },
+  { label: "Chức vụ", value: (p) => p.employee_position },
+  { label: "Chức danh", value: (p) => p.employee_position },
+  { label: "Ngày bắt đầu làm việc", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Ngày có hiệu lực", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Thời gian bắt đầu", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Thời gian kết thúc", value: (p) => formatDisplayDate(p.end_date), patternType: "date" },
+  { label: "Ngày kết thúc", value: (p) => formatDisplayDate(p.end_date), patternType: "date" },
+  { label: "Mức lương chính thức dự kiến", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Mức lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Mức lương cơ bản", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Lương cơ bản", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Mức lương", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Phụ cấp", value: (p) => formatCurrency(p.allowance) },
 ];
 
 const escapeXmlDocxText = (value) =>
@@ -502,22 +654,159 @@ const escapeXmlDocxText = (value) =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
+const escapeXmlDocxTextPreserveSpace = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
 const escapeRegExpDocx = (value) =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// ponytail: chỉ thay dòng chấm nằm cùng 1 <w:t> với nhãn; dòng chấm dạng tab-leader/underline chưa xử lý.
-const fillDottedFieldsInXml = (xml, payload) => {
-  let output = xml;
-  for (const field of DOT_FIELD_MAP) {
-    const value = normalizeText(field.value(payload));
-    if (!value) continue;
-    const pattern = new RegExp(
-      `(${escapeRegExpDocx(field.label)})\\s*:\\s*[.\\u2026]{2,}`,
-      "g",
-    );
-    output = output.replace(pattern, `$1: ${escapeXmlDocxText(value)}`);
+const getParagraphPlainText = (paragraphXml) => {
+  let text = "";
+  const tRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
+  let match;
+  while ((match = tRegex.exec(paragraphXml)) !== null) {
+    text += decodeXmlText(match[1] || "");
   }
-  return output;
+  return text;
+};
+
+const replaceDottedSpanAcrossRuns = (paragraphXml, label, replacementValue, patternType = "default") => {
+  const tMatches = [];
+  const tRegex = /(<w:t(?:\s[^>]*)?>)([\s\S]*?)(<\/w:t>)/g;
+  let match;
+  while ((match = tRegex.exec(paragraphXml)) !== null) {
+    tMatches.push({
+      start: match.index,
+      end: match.index + match[0].length,
+      openTag: match[1],
+      rawText: match[2],
+      text: decodeXmlText(match[2]),
+      closeTag: match[3],
+    });
+  }
+  if (!tMatches.length) return paragraphXml;
+
+  const fullText = tMatches.map((item) => item.text).join("");
+  const dotsClass =
+    patternType === "date"
+      ? "[.\\u2026_/\\s]{3,}"
+      : patternType === "code"
+        ? "[.\\u2026_\\-/0-9A-Za-zÀ-ỹ]{2,}"
+        : "[.\\u2026_\\s]{2,}";
+  const pattern = new RegExp(
+    `(${escapeRegExpDocx(label)})(\\s*:\\s*)(${dotsClass})`,
+    "g",
+  );
+
+  const edits = [];
+  let m;
+  while ((m = pattern.exec(fullText)) !== null) {
+    const dotsOnly = m[3];
+    if (!/[.\u2026_]{2,}/.test(dotsOnly)) continue;
+    const replaceStart = m.index + m[1].length + m[2].length;
+    const replaceEnd = replaceStart + dotsOnly.length;
+    const needsLeadingSpace = !/\s$/.test(m[2]);
+    const trailingSpace = /\s+$/.test(dotsOnly) ? " " : "";
+    edits.push({
+      start: replaceStart,
+      end: replaceEnd,
+      text: `${needsLeadingSpace ? " " : ""}${replacementValue}${trailingSpace}`,
+    });
+  }
+  if (!edits.length) return paragraphXml;
+
+  let cursor = 0;
+  const nodeRanges = tMatches.map((item) => {
+    const range = { ...item, charStart: cursor, charEnd: cursor + item.text.length, nextText: item.text };
+    cursor += item.text.length;
+    return range;
+  });
+
+  for (let i = edits.length - 1; i >= 0; i -= 1) {
+    const edit = edits[i];
+    let inserted = false;
+    for (const node of nodeRanges) {
+      if (node.charEnd <= edit.start || node.charStart >= edit.end) continue;
+      const localStart = Math.max(0, edit.start - node.charStart);
+      const localEnd = Math.min(node.nextText.length, edit.end - node.charStart);
+      const insertText = inserted ? "" : edit.text;
+      inserted = true;
+      node.nextText =
+        node.nextText.slice(0, localStart) + insertText + node.nextText.slice(localEnd);
+    }
+  }
+
+  let rebuilt = "";
+  let xmlCursor = 0;
+  for (const node of nodeRanges) {
+    rebuilt += paragraphXml.slice(xmlCursor, node.start);
+    const openTag = node.openTag.includes("xml:space")
+      ? node.openTag
+      : node.openTag.replace(/^<w:t/, '<w:t xml:space="preserve"');
+    rebuilt += `${openTag}${escapeXmlDocxTextPreserveSpace(node.nextText)}${node.closeTag}`;
+    xmlCursor = node.end;
+  }
+  rebuilt += paragraphXml.slice(xmlCursor);
+  return rebuilt;
+};
+
+const fillDottedFieldsInXml = (xml, payload) => {
+  const activeHeaderFields = DOT_HEADER_FIELD_MAP.map((field) => ({
+    label: field.label,
+    value: normalizeText(field.value(payload)),
+    patternType: field.patternType || "default",
+  })).filter((item) => Boolean(item.value));
+
+  const activeFields = DOT_FIELD_MAP.map((field) => ({
+    label: field.label,
+    value: normalizeText(field.value(payload)),
+    patternType: field.patternType || "default",
+  })).filter((item) => Boolean(item.value));
+
+  if (!activeFields.length && !activeHeaderFields.length) return xml;
+
+  let inPartyASection = false;
+
+  return xml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, (paragraphXml) => {
+    const plain = getParagraphPlainText(paragraphXml).trim();
+    const upper = plain.toUpperCase();
+
+    if (/^BÊN\s*A\b/.test(upper)) {
+      inPartyASection = true;
+      return paragraphXml;
+    }
+    if (/^(BÊN\s*B\b|ĐIỀU\s+\d+|HAI\s+BÊN\b|SAU\s+ĐÂY\s+GỌI\s+LÀ\s+BÊN\s+A)/.test(upper)) {
+      inPartyASection = false;
+    }
+
+    let nextParagraph = paragraphXml;
+    for (const field of activeHeaderFields) {
+      nextParagraph = replaceDottedSpanAcrossRuns(
+        nextParagraph,
+        field.label,
+        field.value,
+        field.patternType,
+      );
+    }
+
+    if (inPartyASection) {
+      return nextParagraph;
+    }
+
+    for (const field of activeFields) {
+      nextParagraph = replaceDottedSpanAcrossRuns(
+        nextParagraph,
+        field.label,
+        field.value,
+        field.patternType,
+      );
+    }
+    return nextParagraph;
+  });
 };
 
 const fillDottedFields = (zip, payload) => {
@@ -526,6 +815,338 @@ const fillDottedFields = (zip, payload) => {
     const replaced = fillDottedFieldsInXml(xml, payload);
     if (replaced !== xml) zip.file(name, Buffer.from(replaced, "utf8"));
   });
+};
+
+const normalizePreviewPayload = (payload = {}) => ({
+  contract_code: normalizeText(payload.contract_code),
+  contract_type: normalizeText(payload.contract_type).toUpperCase(),
+  start_date: normalizeText(payload.start_date),
+  end_date: normalizeText(payload.end_date),
+  base_salary:
+    payload.base_salary !== undefined && payload.base_salary !== ""
+      ? Number(payload.base_salary)
+      : NaN,
+  allowance:
+    payload.allowance !== undefined && payload.allowance !== ""
+      ? Number(payload.allowance)
+      : NaN,
+  employee_code: normalizeText(payload.employee_code),
+  employee_name: normalizeText(payload.employee_name),
+  employee_dob: normalizeText(payload.employee_dob),
+  employee_gender: normalizeText(payload.employee_gender),
+  employee_address: normalizeText(payload.employee_address),
+  employee_phone: normalizeText(payload.employee_phone),
+  employee_email: normalizeText(payload.employee_email),
+  employee_department: normalizeText(payload.employee_department),
+  employee_position: normalizeText(payload.employee_position),
+  note: normalizeText(payload.note),
+});
+
+const buildPreviewTemplateData = (placeholders, payload) => {
+  const data = {};
+  const isIndef = ["INDEFINITE", "FREELANCE"].includes(payload.contract_type);
+
+  placeholders.forEach((placeholder) => {
+    const key = normalizeTemplateKey(placeholder);
+    const config = TEMPLATE_FIELD_MAP[key];
+    if (!config) {
+      data[placeholder] = `{${placeholder}}`;
+      return;
+    }
+
+    const rawValue = config.value(payload);
+    if (normalizeText(rawValue)) {
+      data[placeholder] = rawValue;
+      return;
+    }
+
+    if ((key === "ngayketthuc" || key === "enddate") && isIndef) {
+      data[placeholder] = "Không xác định thời hạn";
+      return;
+    }
+
+    data[placeholder] = `{${placeholder}}`;
+  });
+
+  return data;
+};
+
+const normalizeDoubleBracesInZip = (zip) => {
+  getTemplateXmlFiles(zip).forEach((name) => {
+    const xml = zip.file(name)?.asText() || "";
+    const replaced = xml.replace(/\{\{([\p{L}][\p{L}\p{N}_]{0,99})\}\}/gu, "{$1}");
+    if (replaced !== xml) zip.file(name, Buffer.from(replaced, "utf8"));
+  });
+};
+
+export const renderPreviewDocxBuffer = (sourceBuffer, rawPayload = {}) => {
+  const payload = normalizePreviewPayload(rawPayload);
+  const zip = new PizZip(sourceBuffer);
+  normalizeDoubleBracesInZip(zip);
+
+  const placeholders = extractTemplatePlaceholders(zip);
+  const data = buildPreviewTemplateData(placeholders, payload);
+
+  let renderedZip = zip;
+  try {
+    const document = new Docxtemplater(zip, {
+      paragraphLoop: true,
+      linebreaks: true,
+      nullGetter: (part) => (part?.value ? `{${part.value}}` : ""),
+    });
+    document.render(data);
+    renderedZip = document.getZip();
+  } catch {
+    // Fallback: replace single-brace placeholders directly if the uploaded DOCX has malformed docxtemplater tags
+    renderedZip = new PizZip(sourceBuffer);
+    normalizeDoubleBracesInZip(renderedZip);
+    getTemplateXmlFiles(renderedZip).forEach((name) => {
+      let xml = renderedZip.file(name)?.asText() || "";
+      Object.entries(data).forEach(([placeholder, val]) => {
+        if (val && val !== `{${placeholder}}`) {
+          xml = xml.replace(
+            new RegExp(`\\{${escapeRegExpDocx(placeholder)}\\}`, "g"),
+            escapeXmlDocxText(val),
+          );
+        }
+      });
+      renderedZip.file(name, Buffer.from(xml, "utf8"));
+    });
+  }
+
+  fillDottedFields(renderedZip, payload);
+
+  return renderedZip.generate({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+  });
+};
+
+export const renderContractTemplatePreviewDocx = async (templateId, payload = {}) => {
+  const template = await getTemplateById(templateId);
+  if (!template) return { notFound: true };
+
+  try {
+    const filePath = resolveTemplatePath(template.template_file_path);
+    const sourceBuffer = await fs.promises.readFile(filePath);
+    const buffer = renderPreviewDocxBuffer(sourceBuffer, payload);
+    return {
+      success: true,
+      name: template.name,
+      buffer,
+    };
+  } catch (error) {
+    if (error.code === "INVALID_TEMPLATE_PATH" || error.code === "ENOENT") {
+      return { missingFile: true };
+    }
+    throw error;
+  }
+};
+
+export const renderContractTemplatePreviewHtml = async (templateId, payload = {}) => {
+  const docxRes = await renderContractTemplatePreviewDocx(templateId, payload);
+  if (!docxRes.success) return docxRes;
+  const parsed = parseUploadedDocxBuffer(docxRes.buffer);
+  return {
+    success: true,
+    name: docxRes.name,
+    ...parsed,
+  };
+};
+
+const extractRunHtmlFromParagraphXml = (paragraphXml) => {
+  const runs = [];
+  const runRegex = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
+  let runMatch;
+
+  while ((runMatch = runRegex.exec(paragraphXml)) !== null) {
+    const runXml = runMatch[1];
+    const rPrMatch = runXml.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
+    const rPr = rPrMatch ? rPrMatch[1] : "";
+
+    const isBold =
+      /<w:b(?:\s+w:val="(?:true|1)")?\s*\/>/i.test(rPr) &&
+      !/<w:b\s+w:val="(?:false|0)"/i.test(rPr);
+    const isItalic =
+      /<w:i(?:\s+w:val="(?:true|1)")?\s*\/>/i.test(rPr) &&
+      !/<w:i\s+w:val="(?:false|0)"/i.test(rPr);
+    const isUnderline =
+      /<w:u\b/i.test(rPr) && !/<w:u\b[^>]*w:val="none"/i.test(rPr);
+    const isStrike =
+      /<w:strike(?:\s+w:val="(?:true|1)")?\s*\/>/i.test(rPr) &&
+      !/<w:strike\s+w:val="(?:false|0)"/i.test(rPr);
+
+    const szMatch = rPr.match(/<w:sz\b[^>]*w:val="(\d+)"/i);
+    const fontSizePt = szMatch ? Number(szMatch[1]) / 2 : null;
+
+    const colorMatch = rPr.match(/<w:color\b[^>]*w:val="([0-9A-Fa-f]{6})"/i);
+    const fontColor = colorMatch && colorMatch[1].toUpperCase() !== "000000" ? `#${colorMatch[1]}` : null;
+
+    const fontMatch = rPr.match(/<w:rFonts\b[^>]*w:(?:ascii|hAnsi)="([^"]+)"/i);
+    const fontFamily = fontMatch ? fontMatch[1] : null;
+
+    let runContent = "";
+    const pieceRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:br\b[^>]*\/>|<w:tab\b[^>]*\/>/g;
+    let pieceMatch;
+    while ((pieceMatch = pieceRegex.exec(runXml)) !== null) {
+      if (pieceMatch[0].startsWith("<w:br")) {
+        runContent += "<br>";
+      } else if (pieceMatch[0].startsWith("<w:tab")) {
+        runContent += "&nbsp;&nbsp;&nbsp;&nbsp;";
+      } else {
+        const decoded = decodeXmlText(pieceMatch[1] || "");
+        runContent += escapeHtml(decoded);
+      }
+    }
+
+    if (!runContent) continue;
+
+    const styles = [];
+    if (fontFamily) styles.push(`font-family:'${fontFamily.replace(/'/g, "")}',serif`);
+    if (fontSizePt && Number.isFinite(fontSizePt)) styles.push(`font-size:${fontSizePt}pt`);
+    if (fontColor) styles.push(`color:${fontColor}`);
+    if (isUnderline) styles.push("text-decoration:underline");
+    if (isStrike) styles.push("text-decoration:line-through");
+
+    let htmlPiece = runContent;
+    if (isBold) htmlPiece = `<strong>${htmlPiece}</strong>`;
+    if (isItalic) htmlPiece = `<em>${htmlPiece}</em>`;
+    if (styles.length) {
+      htmlPiece = `<span style="${styles.join(";")}">${htmlPiece}</span>`;
+    }
+    runs.push(htmlPiece);
+  }
+
+  return runs.join("");
+};
+
+const extractParagraphHtml = (paragraphXml) => {
+  const pPrMatch = paragraphXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/);
+  const pPr = pPrMatch ? pPrMatch[1] : "";
+
+  const jcMatch = pPr.match(/<w:jc\b[^>]*w:val="(left|center|right|both|justify)"/i);
+  const rawAlign = jcMatch ? jcMatch[1].toLowerCase() : "";
+  const textAlign =
+    rawAlign === "both" ? "justify" : ["left", "center", "right", "justify"].includes(rawAlign) ? rawAlign : "";
+
+  const indMatch = pPr.match(/<w:ind\b([^>]*)\/>/i);
+  const indAttrs = indMatch ? indMatch[1] : "";
+  const leftTwips = indAttrs.match(/w:left="(\d+)"/i);
+  const firstLineTwips = indAttrs.match(/w:firstLine="(\d+)"/i);
+
+  const spacingMatch = pPr.match(/<w:spacing\b([^>]*)\/>/i);
+  const spacingAttrs = spacingMatch ? spacingMatch[1] : "";
+  const beforeTwips = spacingAttrs.match(/w:before="(\d+)"/i);
+  const afterTwips = spacingAttrs.match(/w:after="(\d+)"/i);
+
+  const hasBottomBorder =
+    /<w:pBdr\b[^>]*>[\s\S]*?<w:bottom\b(?![^>]*w:val="(?:none|nil)")/i.test(pPr);
+
+  const styles = [];
+  if (textAlign) styles.push(`text-align:${textAlign}`);
+  if (leftTwips && Number(leftTwips[1]) > 0) {
+    styles.push(`margin-left:${Math.round(Number(leftTwips[1]) / 15)}px`);
+  }
+  if (firstLineTwips && Number(firstLineTwips[1]) > 0) {
+    styles.push(`text-indent:${Math.round(Number(firstLineTwips[1]) / 15)}px`);
+  }
+  const marginTopPx = beforeTwips ? Math.round(Number(beforeTwips[1]) / 20) : 0;
+  const marginBottomPx = afterTwips ? Math.max(4, Math.round(Number(afterTwips[1]) / 20)) : 6;
+  styles.push(`margin:${marginTopPx}px 0 ${marginBottomPx}px 0`);
+  if (hasBottomBorder) styles.push("border-bottom:1px solid #9ca3af;padding-bottom:4px");
+
+  const innerHtml = extractRunHtmlFromParagraphXml(paragraphXml);
+  return `<p style="${styles.join(";")}">${innerHtml || "<br>"}</p>`;
+};
+
+const extractTableHtml = (tableXml) => {
+  const tblPrMatch = tableXml.match(/<w:tblPr\b[^>]*>([\s\S]*?)<\/w:tblPr>/);
+  const tblPr = tblPrMatch ? tblPrMatch[1] : "";
+  const bordersMatch = tblPr.match(/<w:tblBorders\b[^>]*>([\s\S]*?)<\/w:tblBorders>/);
+  const bordersXml = bordersMatch ? bordersMatch[1] : "";
+  const isBorderless =
+    Boolean(bordersXml) &&
+    !/w:val="(?!none|nil)[^"]+"/i.test(bordersXml);
+
+  const rowRegex = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
+  const rowsHtml = [];
+  let rowMatch;
+  while ((rowMatch = rowRegex.exec(tableXml)) !== null) {
+    const cellRegex = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
+    const cellsHtml = [];
+    let cellMatch;
+    while ((cellMatch = cellRegex.exec(rowMatch[1])) !== null) {
+      const cellXml = cellMatch[1];
+      const spanMatch = cellXml.match(/<w:gridSpan\b[^>]*w:val="(\d+)"/i);
+      const colspanAttr = spanMatch && Number(spanMatch[1]) > 1 ? ` colspan="${Number(spanMatch[1])}"` : "";
+
+      const cellParagraphs = [];
+      const pRegex = /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g;
+      let pMatch;
+      while ((pMatch = pRegex.exec(cellXml)) !== null) {
+        cellParagraphs.push(extractParagraphHtml(pMatch[0]));
+      }
+      const cellStyle = isBorderless
+        ? "border:none;padding:6px 8px;vertical-align:top;"
+        : "border:1px solid #9ca3af;padding:6px 8px;vertical-align:top;";
+      cellsHtml.push(`<td${colspanAttr} style="${cellStyle}">${cellParagraphs.join("") || "<p><br></p>"}</td>`);
+    }
+    if (cellsHtml.length) {
+      rowsHtml.push(`<tr>${cellsHtml.join("")}</tr>`);
+    }
+  }
+
+  if (!rowsHtml.length) return "";
+  const tableStyle = isBorderless
+    ? "width:100%;border-collapse:collapse;border:none;margin:12px 0;"
+    : "width:100%;border-collapse:collapse;margin:12px 0;";
+  const borderlessAttr = isBorderless ? ' data-borderless="true"' : "";
+  return `<table${borderlessAttr} style="${tableStyle}"><tbody>${rowsHtml.join("")}</tbody></table>`;
+};
+
+const extractDocxRichHtml = (zip) => {
+  const xml = zip.file("word/document.xml")?.asText() || "";
+  const bodyMatch = xml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/);
+  const bodyXml = bodyMatch ? bodyMatch[1] : xml;
+
+  const blocks = [];
+  let index = 0;
+  while (index < bodyXml.length) {
+    const nextP = bodyXml.indexOf("<w:p", index);
+    const nextTbl = bodyXml.indexOf("<w:tbl", index);
+
+    const hasP = nextP !== -1 && /^<w:p[\s>]/.test(bodyXml.slice(nextP, nextP + 6));
+    const hasTbl = nextTbl !== -1 && /^<w:tbl[\s>]/.test(bodyXml.slice(nextTbl, nextTbl + 8));
+
+    if (!hasP && !hasTbl) {
+      if (nextP !== -1 || nextTbl !== -1) {
+        const skip = Math.min(
+          nextP === -1 ? Infinity : nextP,
+          nextTbl === -1 ? Infinity : nextTbl,
+        );
+        index = skip + 4;
+        continue;
+      }
+      break;
+    }
+
+    if (hasTbl && (!hasP || nextTbl < nextP)) {
+      const endTbl = bodyXml.indexOf("</w:tbl>", nextTbl);
+      if (endTbl === -1) break;
+      const tblXml = bodyXml.slice(nextTbl, endTbl + "</w:tbl>".length);
+      const html = extractTableHtml(tblXml);
+      if (html) blocks.push(html);
+      index = endTbl + "</w:tbl>".length;
+    } else {
+      const endP = bodyXml.indexOf("</w:p>", nextP);
+      if (endP === -1) break;
+      const pXml = bodyXml.slice(nextP, endP + "</w:p>".length);
+      blocks.push(extractParagraphHtml(pXml));
+      index = endP + "</w:p>".length;
+    }
+  }
+
+  return blocks.join("\n");
 };
 
 const generateFilledContractDocx = async (template, payload) => {
@@ -678,7 +1299,41 @@ export const validateDraftContractPayload = (payload = {}, file = null) => {
   };
 };
 
-const buildTemplateSummary = (row) => {
+const resolveTemplateRowWithBuiltinFallback = (row) => {
+  if (!row) return null;
+
+  let hasOwnFile = false;
+  if (row.template_file_path) {
+    try {
+      const ownPath = resolveTemplatePath(row.template_file_path);
+      hasOwnFile = fs.existsSync(ownPath) && fs.statSync(ownPath).isFile();
+    } catch {
+      hasOwnFile = false;
+    }
+  }
+
+  if (hasOwnFile) {
+    return { ...row, is_builtin_fallback: false };
+  }
+
+  const builtin = BUILTIN_CONTRACT_TEMPLATES[String(row.contract_type || "").trim().toUpperCase()];
+  const fallbackRelativePath = resolveBuiltinTemplateRelativePath(row.contract_type);
+  if (builtin && fallbackRelativePath) {
+    return {
+      ...row,
+      name: builtin.name,
+      display_name: builtin.display_name,
+      template_file_path: fallbackRelativePath,
+      is_builtin_fallback: true,
+    };
+  }
+
+  return { ...row, is_builtin_fallback: false };
+};
+
+const buildTemplateSummary = (rawRow) => {
+  const row = resolveTemplateRowWithBuiltinFallback(rawRow);
+  const builtin = BUILTIN_CONTRACT_TEMPLATES[String(row.contract_type || "").trim().toUpperCase()];
   let hasFile = false;
   let fileSize = null;
   let fileUpdatedAt = null;
@@ -687,7 +1342,7 @@ const buildTemplateSummary = (row) => {
     try {
       const filePath = resolveTemplatePath(row.template_file_path);
       const stats = fs.statSync(filePath);
-      hasFile = true;
+      hasFile = stats.isFile();
       fileSize = stats.size;
       fileUpdatedAt = stats.mtime.toISOString();
     } catch {
@@ -698,6 +1353,7 @@ const buildTemplateSummary = (row) => {
   return {
     id: row.id,
     name: row.name,
+    display_name: row.display_name || builtin?.display_name || row.name,
     contract_type: row.contract_type,
     contract_type_label:
       CONTRACT_TEMPLATE_TYPE_LABELS[row.contract_type] || row.contract_type,
@@ -705,9 +1361,11 @@ const buildTemplateSummary = (row) => {
     file_name: row.name,
     file_format: "DOCX",
     file_size: fileSize,
-    file_updated_at: row.updated_at
-      ? new Date(row.updated_at).toISOString()
-      : fileUpdatedAt,
+    file_updated_at:
+      !row.is_builtin_fallback && row.updated_at
+        ? new Date(row.updated_at).toISOString()
+        : fileUpdatedAt,
+    is_builtin: Boolean(row.is_builtin || row.is_builtin_fallback),
   };
 };
 
@@ -719,19 +1377,66 @@ export const getActiveContractTemplates = async () => {
      ORDER BY id ASC`,
   );
 
-  return rows.map(buildTemplateSummary);
+  const summaries = rows.map(buildTemplateSummary);
+  const coveredTypes = new Set(
+    summaries
+      .filter((item) => item.has_file)
+      .map((item) => String(item.contract_type || "").trim().toUpperCase()),
+  );
+
+  for (const contractType of DRAFT_CONTRACT_TYPES) {
+    if (coveredTypes.has(contractType)) continue;
+    const builtin = BUILTIN_CONTRACT_TEMPLATES[contractType];
+    const relativePath = resolveBuiltinTemplateRelativePath(contractType);
+    if (!builtin || !relativePath) continue;
+
+    summaries.push(
+      buildTemplateSummary({
+        id: builtin.id,
+        name: builtin.name,
+        display_name: builtin.display_name,
+        contract_type: builtin.contract_type,
+        template_file_path: relativePath,
+        updated_at: null,
+        is_builtin: true,
+      }),
+    );
+  }
+
+  return summaries;
 };
 
 const getTemplateById = async (templateId) => {
+  const numericId = parsePositiveInt(templateId);
+  if (!numericId) return null;
+
   const [rows] = await db.query(
     `SELECT id, name, contract_type, template_file_path, default_html_content
      FROM contract_templates
      WHERE id = ? AND is_active = 1
      LIMIT 1`,
-    [templateId],
+    [numericId],
   );
 
-  return rows[0] || null;
+  if (rows[0]) {
+    return resolveTemplateRowWithBuiltinFallback(rows[0]);
+  }
+
+  const builtin = BUILTIN_CONTRACT_TEMPLATES_BY_ID[numericId];
+  if (!builtin) return null;
+
+  const relativePath = resolveBuiltinTemplateRelativePath(builtin.contract_type);
+  if (!relativePath) return null;
+
+  return {
+    id: builtin.id,
+    name: builtin.name,
+    display_name: builtin.display_name,
+    contract_type: builtin.contract_type,
+    template_file_path: relativePath,
+    default_html_content: "",
+    is_builtin: true,
+  };
 };
 
 const getInternshipTemplateBlock = async (contractType) => {
@@ -781,6 +1486,7 @@ export const getContractTemplatePreview = async (templateId) => {
         mapped: Boolean(TEMPLATE_FIELD_MAP[normalizeTemplateKey(placeholder)]),
       })),
       text: extractTemplateText(zip),
+      html: extractDocxRichHtml(zip),
     };
   } catch (error) {
     if (error.code === "INVALID_TEMPLATE_PATH" || error.code === "ENOENT") {
@@ -987,6 +1693,21 @@ const buildDocxChildrenFromHtml = (html = "") => {
 
     if (tag === "table") {
       listCounter = 0;
+      const isBorderless =
+        /data-borderless\s*=\s*["']?true["']?/i.test(attrs) ||
+        /border\s*:\s*(?:none|0)/i.test(attrs);
+      const noneBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+      const tableBorders = isBorderless
+        ? {
+            top: noneBorder,
+            bottom: noneBorder,
+            left: noneBorder,
+            right: noneBorder,
+            insideHorizontal: noneBorder,
+            insideVertical: noneBorder,
+          }
+        : undefined;
+
       const rowMatches = [...inner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
       const tableRows = rowMatches
         .map((rMatch) => {
@@ -995,14 +1716,36 @@ const buildDocxChildrenFromHtml = (html = "") => {
           const cells = cellMatches.map((cMatch) => {
             const isHeader = cMatch[1].toLowerCase() === "th";
             const cellAlignment = parseAlignmentFromAttrs(cMatch[2]);
+            const cellInner = cMatch[3] || "";
+            const innerBlocks = [
+              ...cellInner.matchAll(/<(p|div|h[1-4])([^>]*)>([\s\S]*?)<\/\1>/gi),
+            ];
+            const cellParagraphs = innerBlocks.length
+              ? innerBlocks.map((bMatch) => {
+                  const pAlign = parseAlignmentFromAttrs(bMatch[2]) || cellAlignment;
+                  return new Paragraph({
+                    alignment: pAlign,
+                    spacing: { before: 40, after: 60 },
+                    children: parseInlineHtmlToRuns(bMatch[3], {
+                      bold: isHeader,
+                      size: isBorderless ? 24 : 22,
+                    }),
+                  });
+                })
+              : [
+                  new Paragraph({
+                    alignment: cellAlignment,
+                    spacing: { before: 60, after: 60 },
+                    children: parseInlineHtmlToRuns(cellInner, {
+                      bold: isHeader,
+                      size: isBorderless ? 24 : 22,
+                    }),
+                  }),
+                ];
+
             return new TableCell({
-              children: [
-                new Paragraph({
-                  alignment: cellAlignment,
-                  spacing: { before: 60, after: 60 },
-                  children: parseInlineHtmlToRuns(cMatch[3], { bold: isHeader, size: 22 }),
-                }),
-              ],
+              borders: tableBorders,
+              children: cellParagraphs,
             });
           });
           return new TableRow({ children: cells });
@@ -1013,6 +1756,7 @@ const buildDocxChildrenFromHtml = (html = "") => {
         children.push(
           new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
+            borders: tableBorders,
             rows: tableRows,
           }),
         );
@@ -1100,6 +1844,7 @@ export const parseUploadedDocxBuffer = (buffer) => {
   const zip = new PizZip(buffer);
   return {
     text: extractTemplateText(zip),
+    html: extractDocxRichHtml(zip),
     placeholders: extractTemplatePlaceholders(zip),
   };
 };
@@ -1111,6 +1856,14 @@ export const saveContractTemplateContent = async (templateId, content = "") => {
   const buffer = await buildDocxBufferFromText(content);
 
   await fs.promises.mkdir(CONTRACT_TEMPLATE_ROOT, { recursive: true });
+  if (template.is_builtin) {
+    const overrideRelative = getBuiltinOverrideRelativePath(template.contract_type);
+    const savedPath = resolvePathWithinRoot(CONTRACT_TEMPLATE_ROOT, overrideRelative);
+    await fs.promises.writeFile(savedPath, buffer);
+    const updated = await getTemplateById(template.id);
+    return { success: true, template: updated };
+  }
+
   const savedPath = path.join(CONTRACT_TEMPLATE_ROOT, `${crypto.randomUUID()}.docx`);
   const templateFilePath = toStoredRelativePath(savedPath);
   await fs.promises.writeFile(savedPath, buffer);
@@ -1372,15 +2125,15 @@ export const createDraftContract = async (user, payload, file = null) => {
       : normalizeText(value).slice(0, 10);
   const trustedPayload = {
     ...payload,
-    employee_code: employee.employee_code || "",
-    employee_name: employee.full_name || "",
-    employee_dob: toDateOnly(employee.dob),
-    employee_gender: employee.gender || "",
-    employee_address: employee.address || "",
-    employee_phone: employee.phone || "",
-    employee_email: employee.email || "",
-    employee_department: employee.department_name || "",
-    employee_position: employee.position_name || "",
+    employee_code: employee.employee_code || payload.employee_code || "",
+    employee_name: employee.full_name || payload.employee_name || "",
+    employee_dob: toDateOnly(employee.dob) || payload.employee_dob || "",
+    employee_gender: employee.gender || payload.employee_gender || "",
+    employee_address: employee.address || payload.employee_address || "",
+    employee_phone: employee.phone || payload.employee_phone || "",
+    employee_email: employee.email || payload.employee_email || "",
+    employee_department: employee.department_name || payload.employee_department || "",
+    employee_position: employee.position_name || payload.employee_position || "",
   };
 
   const [duplicateRows] = await db.query(
@@ -1863,8 +2616,21 @@ const CONTRACT_STATUS_SYNC = {
     approvalStatus: "PENDING_APPROVAL",
     legacyStatus: "PENDING_APPROVAL",
   },
-  contractStatus: null,
-  approvalStatus: "APPROVED",
+  APPROVED: {
+    contractStatus: null,
+    approvalStatus: "APPROVED",
+    legacyStatus: "APPROVED_WAITING_SIGN",
+  },
+  REJECTED: {
+    contractStatus: null,
+    approvalStatus: "REJECTED",
+    legacyStatus: "REJECTED",
+  },
+  SIGNED: {
+    contractStatus: "ACTIVE",
+    approvalStatus: "SIGNED",
+    legacyStatus: "ACTIVE",
+  },
   ACTIVE: { contractStatus: "ACTIVE", approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
   TERMINATED: { contractStatus: "TERMINATED", approvalStatus: null, legacyStatus: "TERMINATED" },
   EXPIRED: { contractStatus: "EXPIRED", approvalStatus: null, legacyStatus: "EXPIRED" },
@@ -2761,21 +3527,41 @@ export const getContractSignPreviewPdf = async (user, contractId) => {
         };
       }
 
-      const fileToken = buildDocToken({
-        purpose: "contract_file",
-        contractId: Number(context.contract.id),
-        file_id: versionId,
-        user_id: user?.user_id || null,
-        employee_id: Number(user?.employee_id || 0) || null,
-        role_id: user?.role_id || "",
-        data_scope: "ALL",
-        permissions: Array.isArray(user?.permissions) ? user.permissions : [],
-      });
-      const sourceUrl = `${CONTRACT_PUBLIC_API_URL}/contracts/files/${fileToken}`;
-      const converted = await convertDocxToPdfWithOnlyOffice({
-        sourceUrl,
-        key: `contract-preview-${context.contract.id}-${versionId}-${sourceDocHash}`,
-      });
+      let converted = null;
+      if (process.env.ONLYOFFICE_URL) {
+        try {
+          const fileToken = buildDocToken({
+            purpose: "contract_file",
+            contractId: Number(context.contract.id),
+            file_id: versionId,
+            user_id: user?.user_id || null,
+            employee_id: Number(user?.employee_id || 0) || null,
+            role_id: user?.role_id || "",
+            data_scope: "ALL",
+            permissions: Array.isArray(user?.permissions) ? user.permissions : [],
+          });
+          const sourceUrl = `${CONTRACT_PUBLIC_API_URL}/contracts/files/${fileToken}`;
+          converted = await convertDocxToPdfWithOnlyOffice({
+            sourceUrl,
+            key: `contract-preview-${context.contract.id}-${versionId}-${sourceDocHash}`,
+          });
+        } catch (onlyOfficeErr) {
+          console.warn(
+            "ONLYOFFICE conversion unavailable, falling back to local browser PDF renderer:",
+            onlyOfficeErr?.message || onlyOfficeErr,
+          );
+        }
+      }
+
+      if (!converted?.buffer) {
+        const docxZip = new PizZip(sourceBuffer);
+        const richHtml = extractDocxRichHtml(docxZip);
+        converted = await convertHtmlToA4PdfWithBrowser({
+          html: richHtml,
+          title: normalizeText(context.contract.contract_code) || "Hợp đồng lao động",
+        });
+      }
+
       const previewBuffer = await normalizePdfPagesToA4Portrait(converted.buffer);
       await validateA4PortraitPdf(previewBuffer);
       const sourceHash = crypto.createHash("sha256").update(previewBuffer).digest("hex");
@@ -4352,6 +5138,17 @@ export const saveOnlyOfficeTemplateCallbackFile = async (payload, body = {}) => 
 
   const directory = CONTRACT_TEMPLATE_ROOT;
   await fs.promises.mkdir(directory, { recursive: true });
+  if (template.is_builtin) {
+    const overrideRelative = getBuiltinOverrideRelativePath(template.contract_type);
+    const overridePath = resolvePathWithinRoot(CONTRACT_TEMPLATE_ROOT, overrideRelative);
+    await fs.promises.writeFile(overridePath, buffer);
+    const updatedBuiltin = await getTemplateById(templateId);
+    return {
+      success: true,
+      template: updatedBuiltin ? buildTemplateSummary(updatedBuiltin) : null,
+    };
+  }
+
   const savedPath = path.join(directory, `${crypto.randomUUID()}.docx`);
   const templateFilePath = toStoredRelativePath(savedPath);
 
@@ -4367,8 +5164,11 @@ export const saveOnlyOfficeTemplateCallbackFile = async (payload, body = {}) => 
 
     if (template.template_file_path) {
       try {
-        const previousPath = resolveTemplatePath(template.template_file_path);
-        if (previousPath !== savedPath) {
+        const previousPath = resolvePathWithinRoot(
+          CONTRACT_TEMPLATE_ROOT,
+          template.template_file_path,
+        );
+        if (previousPath && previousPath !== savedPath) {
           await fs.promises.unlink(previousPath).catch(() => { });
         }
       } catch { }
