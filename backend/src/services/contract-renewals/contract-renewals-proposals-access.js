@@ -41,7 +41,8 @@ const claimStage = async (connection, user, caseId, stageCode) => {
       WHERE renewal_case_id = ? AND is_current = 1`,
     [caseId],
   );
-  await connection.query(
+  const actorUserId = Number(user?.user_id ?? user?.employee_id);
+  const [result] = await connection.query(
     `INSERT INTO contract_renewal_assignments
        (renewal_case_id, stage_code, assignee_user_id, assignee_employee_id,
         assigned_by_user_id, assignment_status, is_current, assigned_at)
@@ -49,11 +50,17 @@ const claimStage = async (connection, user, caseId, stageCode) => {
     [
       caseId,
       stageCode,
-      Number(user?.user_id ?? user?.employee_id),
+      actorUserId,
       Number(user?.employee_id) || null,
-      Number(user?.user_id ?? user?.employee_id) || null,
+      actorUserId || null,
     ],
   );
+  return {
+    id: Number(result.insertId),
+    assignee_user_id: actorUserId,
+    assignee_employee_id: Number(user?.employee_id) || null,
+    assignment_status: "ASSIGNED",
+  };
 };
 
 export const assertStageActor = async (

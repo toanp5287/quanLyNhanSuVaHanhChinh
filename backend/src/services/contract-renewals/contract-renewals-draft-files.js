@@ -117,6 +117,12 @@ export const insertDraftVersion = async (connection, context) => {
   const previous = existingRows[0] || null;
   const versionNo = Number(previous?.version_no || 0) + 1;
   const file = await persistDraftFile(context.caseId, versionNo, context.file);
+  if (previous) {
+    await connection.query(
+      "UPDATE contract_files SET is_current = 0 WHERE renewal_case_id = ? AND file_group_code = ? AND is_current = 1",
+      [context.caseId, fileGroupCode(context.caseId)],
+    );
+  }
   const [result] = await connection.query(
     `INSERT INTO contract_files
        (contract_id, version_no, file_name, stored_name, file_path, file_ext,
@@ -142,16 +148,64 @@ export const insertDraftVersion = async (connection, context) => {
       normalizeText(context.changeNote).slice(0, 1000) || null,
     ],
   );
-  if (previous) {
-    await connection.query(
-      "UPDATE contract_files SET is_current = 0 WHERE id = ?",
-      [previous.id],
-    );
-  }
   return {
     file_id: Number(result.insertId),
     version_no: versionNo,
     replaced_file_id: previous ? Number(previous.id) : null,
+    file_name: file.fileName,
+    file_path: file.relativePath,
+    checksum_sha256: file.checksum,
+    absolute_path: file.absolutePath,
+  };
+};
+
+export const insertSignedContractFile = async (connection, context) => {
+  const groupCode = `RENEWAL_SIGNED_${Number(context.caseId)}`;
+  const [existingRows] = await connection.query(
+    `SELECT id, version_no
+       FROM contract_files
+      WHERE contract_id = ? AND file_group_code = ?
+      ORDER BY version_no DESC, id DESC
+      LIMIT 1 FOR UPDATE`,
+    [context.newContractId, groupCode],
+  );
+  const previous = existingRows[0] || null;
+  const versionNo = Number(previous?.version_no || 0) + 1;
+  const file = await persistDraftFile(context.caseId, `signed_v${versionNo}`, context.file);
+  if (previous) {
+    await connection.query(
+      "UPDATE contract_files SET is_current = 0 WHERE contract_id = ? AND file_group_code = ? AND is_current = 1",
+      [context.newContractId, groupCode],
+    );
+  }
+  const [result] = await connection.query(
+    `INSERT INTO contract_files
+       (contract_id, version_no, file_name, stored_name, file_path, file_ext,
+        mime_type, file_size, uploaded_by, renewal_case_id, file_category,
+        file_group_code, is_current, replaced_file_id, checksum_sha256,
+        uploaded_by_user_id, storage_provider, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RENEWAL_SIGNED', ?, 1, ?, ?, ?, 'LOCAL', ?, NOW())`,
+    [
+      context.newContractId,
+      versionNo,
+      file.fileName,
+      file.storedName,
+      file.relativePath,
+      file.extension,
+      file.mimeType,
+      file.size,
+      context.actorEmployeeId || context.actorUserId,
+      context.caseId,
+      groupCode,
+      previous ? Number(previous.id) : null,
+      file.checksum,
+      context.actorUserId,
+      normalizeText(context.note).slice(0, 1000) || "Bản hợp đồng tái ký đã hoàn tất ký kết.",
+    ],
+  );
+  return {
+    file_id: Number(result.insertId),
+    version_no: versionNo,
     file_name: file.fileName,
     file_path: file.relativePath,
     checksum_sha256: file.checksum,

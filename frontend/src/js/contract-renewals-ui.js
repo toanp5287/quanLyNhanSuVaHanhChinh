@@ -36,6 +36,9 @@ import {
   state,
 } from "./contract-renewals/state.js";
 import { getCurrentUser, hasPermission } from "../services/auth.service.js";
+import { canManageContractRenewals } from "./contract-renewals/permissions.js";
+
+export { canManageContractRenewals };
 
 setRenewalUiActions({
   loadCandidates,
@@ -124,9 +127,7 @@ const bindStandaloneRenewTrigger = () => {
   if (!button || !document.getElementById("contractRenewalMount")) return;
   const user = getCurrentUser();
   button.hidden = !(
-    user &&
-    hasPermission("HR.CONTRACT_MANAGE", user) &&
-    hasPermission("HR.PROFILE_MANAGE", user)
+    canManageContractRenewals(user) && hasPermission("HR.PROFILE_MANAGE", user)
   );
   if (button.dataset.renewalTriggerBound === "1") return;
   button.dataset.renewalTriggerBound = "1";

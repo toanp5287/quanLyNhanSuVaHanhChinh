@@ -447,7 +447,7 @@ function renderRouteView(user) {
     showDiemDanh(user, "monthly");
   } else if (hash === "#/trang-chu") {
     showHome(user);
-  } else if (!hash && getUiAccess(user).isSelfScope) {
+  } else if (getUiAccess(user).isSelfScope) {
     showMyProfile(user);
   } else {
     showHome(user);
@@ -572,7 +572,7 @@ window.addEventListener("hrm:login-success", (event) => {
   }
 
   transitionTo(() => {
-    showHome(event.detail);
+    renderRouteView(event.detail);
     mountBell();
     initNotifications(event.detail);
   });

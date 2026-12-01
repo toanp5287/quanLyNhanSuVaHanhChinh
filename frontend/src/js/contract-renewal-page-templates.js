@@ -6,6 +6,11 @@ import { renderProposalPanel } from "./contract-renewals/proposal-templates.js";
 import { renderProposalReviewPanels } from "./contract-renewals/proposal-review-templates.js";
 import { renderContractDraftPanels } from "./contract-renewals/contract-draft-templates.js";
 import { renderCaseDetailPanel } from "./contract-renewals/case-detail-templates.js";
+import {
+  renderEvaluationArea,
+  renderIntentArea,
+  renderResponseArea,
+} from "./contract-renewals/intent-area-templates.js";
 import { renderRenewalDraftComparison } from "./contract-renewals/contract-draft-templates.js";
 import { esc, fmtDate, fmtMoney } from "./contract-renewals/format.js";
 
@@ -16,6 +21,19 @@ const row = (label, value) => `
     <div class="w-full sm:w-[150px] shrink-0 text-label-sm text-on-surface-variant">${esc(label)}</div>
     <div class="flex-1 font-body-sm text-body-sm text-on-surface break-words">${esc(value || "-")}</div>
   </div>`;
+
+const createCaseHint = (data) => {
+  if (data.case_id) {
+    return "Hồ sơ tái ký đã được tạo. Tiếp tục kiểm tra hồ sơ và gửi thông báo cho nhân viên.";
+  }
+  if (data.can_create_case) {
+    return "Hợp đồng đủ điều kiện tái ký. Nhấn Bắt đầu tái ký để tạo hồ sơ.";
+  }
+  const reasons = first(data.groups?.current_contract).eligibility?.reasons || [];
+  return reasons.length
+    ? `Chưa đủ điều kiện tạo hồ sơ: ${esc(reasons.join("; "))}`
+    : "Không thể tạo hồ sơ tái ký cho hợp đồng này.";
+};
 
 const card = (index, title, subtitle, body, badge = "") => `
   <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant overflow-hidden">
@@ -38,13 +56,25 @@ export const renderEmployeeArea = (data) => {
     <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-x-space-md">
       ${row("Mã nhân viên", e.employee_code)}
       ${row("Họ tên", e.full_name)}
+      ${row("Giới tính", e.gender)}
+      ${row("Ngày sinh", fmtDate(e.dob))}
       ${row("Phòng ban", e.department_name)}
       ${row("Chức danh", e.position_name)}
+      ${row("Cấp bậc", e.grade_level)}
       ${row("Trạng thái làm việc", e.work_status)}
       ${row("Ngày vào làm", fmtDate(e.hire_date))}
+      ${row("Ngày nghỉ việc", fmtDate(e.resign_date))}
       ${row("Điện thoại", e.phone)}
       ${row("Email", e.email)}
+      ${row("Địa chỉ", e.address)}
+      ${row("CCCD/CMND", e.citizen_id)}
+      ${row("Mã thuế", e.tax_code)}
+      ${row("Tài khoản ngân hàng", e.bank_account)}
+      ${row("Ngân hàng", e.bank_name)}
+      ${row("Số người phụ thuộc", e.dependents_count)}
+      ${row("Mã quản lý", e.manager_code)}
       ${row("Người quản lý", e.manager_name || e.manager_id)}
+      ${row("Mô tả công việc", e.job_description)}
     </div>`;
   return card(
     "A",
@@ -122,10 +152,7 @@ export const renderNewContractArea = (data) => {
   const comparison = renderRenewalDraftComparison(data, {});
   const actions = `
     <div class="mt-3 flex flex-wrap items-center gap-2">
-      ${data.can_create_case ? `<button id="crpStartRenewal" type="button" class="h-9 px-4 rounded bg-primary text-on-primary font-label-md text-label-md">Bắt đầu tái ký</button>` : ""}
-      ${data.case_id ? `<button id="crpOpenIntent" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Gửi yêu cầu xác nhận tái ký</button>` : ""}
       ${data.case_id ? `<button id="crpOpenProposal" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Bổ sung thông tin hợp đồng</button>` : ""}
-      <button id="crpRefresh" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Làm mới</button>
     </div>`;
   return card(
     "C",
@@ -136,95 +163,259 @@ export const renderNewContractArea = (data) => {
   );
 };
 
-const STEPS = [
-  "Xác nhận nguyện vọng nhân viên",
-  "HR và quản lý đánh giá",
-  "Lập đề xuất",
-  "C&B kiểm tra (nếu cần)",
-  "Phê duyệt",
-  "Soạn thảo hợp đồng mới",
-  "Nhân viên xem xét",
-  "Ký và hoàn tất",
-];
-
 export const stepNumber = (value) => {
   const match = String(value || "").match(/STEP_(\d+)/);
   return match ? Number(match[1]) : 0;
 };
 
-const activeStepIndex = (stage) => {
-  const step = stepNumber(stage);
-  if (step <= 2) return 0;
-  if (step <= 5) return 1;
-  if (step <= 6) return 2;
-  if (step <= 7) return 3;
-  if (step <= 8) return 4;
-  if (step <= 9) return 5;
-  if (step <= 10) return 6;
-  return 7;
+const isManagerContinueRec = (val) => {
+  const s = String(val || "").trim();
+  return s === "Tiếp tục tái ký" || s === "Đề xuất tiếp tục sử dụng";
 };
+
+const isManagerStopRec = (val) => {
+  const s = String(val || "").trim();
+  return s === "Không tiếp tục tái ký" || s === "Không đề xuất tiếp tục sử dụng";
+};
+
+const buildWorkflowFlow = (current) => {
+  const hasCase = Boolean(current.case_id);
+  const step = stepNumber(current.current_stage);
+  const caseStatus = String(current.case_status || "").toUpperCase();
+  const resultCode = String(current.result_code || "").toUpperCase();
+  const sent = Boolean(current.intent_request_sent_at || current.intent_log_id);
+  const intent = String(current.employee_intent || "").trim();
+  const responded = Boolean(current.employee_responded_at || intent);
+  const agreed = intent === "Đồng ý";
+  const declined = intent === "Không đồng ý" || resultCode === "EMPLOYEE_DECLINED";
+  const managerRec = String(current.manager_recommendation || "").trim();
+  const managerEvaluated = Boolean(managerRec || current.manager_evaluated_at);
+  const managerStop = isManagerStopRec(managerRec) || resultCode === "COMPANY_NOT_RENEWED";
+  const managerContinue = isManagerContinueRec(managerRec);
+  const proposalStatus = String(current.proposal_status || "").toUpperCase();
+  const cbStatus = String(current.cb_review_status || "").toUpperCase();
+  const approvalStatus = String(current.approval_status || "").toUpperCase();
+  const draftStatus = String(current.draft_status || "").toUpperCase();
+  const reviewStatus = String(current.employee_review_status || "").toUpperCase();
+  const signStatus = String(current.sign_status || "").toUpperCase();
+  const isNotRenewed = caseStatus === "NOT_RENEWED";
+  const isRejected = caseStatus === "REJECTED" || resultCode === "COMPANY_REJECTED";
+  const isCompleted =
+    !isNotRenewed &&
+    !isRejected &&
+    (caseStatus === "COMPLETED" ||
+      resultCode === "RENEWED" ||
+      String(current.completion_status || "").toUpperCase() === "COMPLETED");
+
+  // Nhánh 1: Nhân viên từ chối tái ký
+  if (hasCase && declined) {
+    return [
+      { label: "Tạo hồ sơ & gửi yêu cầu", state: "done" },
+      { label: "Nhân viên phản hồi (Không đồng ý)", state: "done" },
+      {
+        label: "HR tiếp nhận & thông báo kết thúc HĐ",
+        state: isNotRenewed ? "done" : "active",
+      },
+      {
+        label: "Đóng hồ sơ (kết thúc theo thời hạn)",
+        state: isNotRenewed ? "done" : "pending",
+      },
+    ];
+  }
+
+  // Nhánh 2: Quản lý trực tiếp đề xuất không tiếp tục tái ký
+  if (hasCase && managerStop) {
+    return [
+      { label: "Tạo hồ sơ & gửi yêu cầu", state: "done" },
+      { label: "Nhân viên phản hồi (Đồng ý)", state: "done" },
+      { label: "Quản lý trực tiếp đánh giá (Không tái ký)", state: "done" },
+      {
+        label: "HR xác nhận & thông báo kết thúc HĐ",
+        state: isNotRenewed ? "done" : "active",
+      },
+      {
+        label: "Đóng hồ sơ (không tái ký)",
+        state: isNotRenewed ? "done" : "pending",
+      },
+    ];
+  }
+
+  // Nhánh 3: Quản lý trực tiếp từ chối đơn đề xuất tái ký
+  if (hasCase && isRejected) {
+    const steps = [
+      { label: "Tạo hồ sơ & gửi yêu cầu", state: "done" },
+      { label: "Nhân viên phản hồi (Đồng ý)", state: "done" },
+      { label: "Quản lý trực tiếp đánh giá", state: "done" },
+      { label: "HR lập đề xuất", state: "done" },
+    ];
+    if (cbStatus) steps.push({ label: "C&B kiểm tra lương", state: "done" });
+    steps.push(
+      { label: "Quản lý duyệt đơn (Từ chối)", state: "done" },
+      { label: "Đóng hồ sơ (từ chối tái ký)", state: "done" },
+    );
+    return steps;
+  }
+
+  // Nhánh 4: Luồng tái ký chuẩn (chưa phản hồi hoặc đã đồng ý)
+  const proposalUsedOrUpcoming =
+    !hasCase ||
+    step < 9 ||
+    Boolean(proposalStatus) ||
+    Boolean(approvalStatus);
+  const showCb = Boolean(cbStatus) || proposalStatus === "CB_REVIEW" || step === 7;
+  const proposalSubmitted =
+    ["SUBMITTED", "CB_REVIEW", "APPROVAL", "CLOSED"].includes(proposalStatus) ||
+    approvalStatus === "APPROVED" ||
+    step >= 7 ||
+    isCompleted;
+  const approvalDone =
+    approvalStatus === "APPROVED" || step >= 9 || isCompleted;
+  const draftDone =
+    ["SUBMITTED_FOR_REVIEW", "AGREED", "COMPLETED"].includes(draftStatus) ||
+    Boolean(reviewStatus) ||
+    step >= 10 ||
+    isCompleted;
+  const reviewDone =
+    reviewStatus === "AGREED" || step >= 11 || isCompleted;
+
+  const steps = [
+    {
+      label: "Tạo hồ sơ & gửi yêu cầu",
+      state: !hasCase
+        ? "pending"
+        : sent || responded
+          ? "done"
+          : "active",
+    },
+    {
+      label: agreed ? "Nhân viên phản hồi (Đồng ý)" : "Nhân viên phản hồi",
+      state: responded ? "done" : sent ? "active" : "pending",
+    },
+    {
+      label: managerContinue
+        ? "Quản lý trực tiếp đánh giá (Tiếp tục)"
+        : "Quản lý trực tiếp đánh giá",
+      state: managerEvaluated
+        ? "done"
+        : responded && agreed
+          ? "active"
+          : "pending",
+    },
+  ];
+
+  if (proposalUsedOrUpcoming) {
+    steps.push({
+      label: "HR lập đề xuất",
+      state: proposalSubmitted
+        ? "done"
+        : managerContinue || proposalStatus === "DRAFT" || proposalStatus === "RETURNED_FOR_SUPPLEMENT"
+          ? "active"
+          : "pending",
+    });
+    if (showCb) {
+      steps.push({
+        label: "C&B kiểm tra lương",
+        state:
+          cbStatus === "CONFIRMED" || step >= 8 || isCompleted
+            ? "done"
+            : step === 7 || proposalStatus === "CB_REVIEW"
+              ? "active"
+              : "pending",
+      });
+    }
+    steps.push({
+      label: "Quản lý duyệt đơn",
+      state: approvalDone
+        ? "done"
+        : proposalStatus === "APPROVAL" || step === 8
+          ? "active"
+          : "pending",
+    });
+  }
+
+  steps.push(
+    {
+      label: "Soạn thảo HĐ mới",
+      state: draftDone
+        ? "done"
+        : approvalDone || step === 9 || (managerContinue && !proposalUsedOrUpcoming)
+          ? "active"
+          : "pending",
+    },
+    {
+      label: "Nhân viên xem xét HĐ",
+      state: reviewDone
+        ? "done"
+        : draftDone || step === 10
+          ? "active"
+          : "pending",
+    },
+    {
+      label: "Ký & hoàn tất tái ký",
+      state: isCompleted
+        ? "done"
+        : reviewDone || step === 11 || signStatus === "READY_TO_SIGN"
+          ? "active"
+          : "pending",
+    },
+  );
+
+  // Đảm bảo chỉ có tối đa 1 bước đang xử lý (màu vàng) để nhìn rõ tiến độ
+  let activeAssigned = false;
+  return steps.map((item) => {
+    if (item.state !== "active") return item;
+    if (activeAssigned) return { ...item, state: "pending" };
+    activeAssigned = true;
+    return item;
+  });
+};
+
+export const renderActionArea = (data) => `
+  <div class="flex flex-wrap items-center gap-space-sm mb-space-md">
+    <button id="crpRefresh" type="button" class="inline-flex items-center gap-1 rounded-full border border-outline-variant px-space-md py-space-xs font-label-sm text-label-sm text-on-surface-variant hover:bg-surface-container-low">Làm mới</button>
+    <button id="crpStartRenewal" type="button" class="inline-flex items-center gap-1 rounded-full bg-primary px-space-md py-space-xs font-label-sm text-label-sm text-on-primary hover:bg-primary-hover">Bắt đầu tái ký</button>
+    <p id="crpStartHint" class="w-full font-label-sm text-label-sm text-on-surface-variant">${createCaseHint(data)}</p>
+  </div>
+  ${renderIntentArea(data)}${renderResponseArea(data)}${renderEvaluationArea(data)}
+`;
 
 export const renderWorkflowArea = (data) => {
   const current = first(data.groups?.processing_history?.current_case);
-  const active = current.case_id ? activeStepIndex(current.current_stage) : -1;
-  const stepper = `<div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">${STEPS.map(
-    (label, index) => {
-      const stateClass =
-        active < 0
-          ? "bg-surface-container-low text-on-surface-variant"
-          : index === active
-            ? "bg-primary text-on-primary"
-            : index < active
-              ? "bg-emerald-50 text-emerald-700"
-              : "bg-surface-container-low text-on-surface-variant";
-      return `<div class="rounded-lg px-3 py-2 ${stateClass}"><div class="font-label-sm text-label-sm opacity-80">Bước ${index + 1}</div><div class="font-body-sm text-body-sm">${esc(label)}</div></div>`;
-    },
-  ).join("")}</div>`;
-  const statuses = `
-    <div class="mt-3 grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-2">
-      ${["case_status", "proposal_status", "draft_status", "employee_review_status", "sign_status", "completion_status"]
-        .map(
-          (key) =>
-            `<div class="rounded bg-surface-container-low px-2 py-1.5"><div class="text-label-sm text-on-surface-variant">${esc(key.replaceAll("_", " "))}</div><div class="font-body-sm text-body-sm text-on-surface">${esc(current[key] || "-")}</div></div>`,
-        )
+  const flow = buildWorkflowFlow(current);
+  const textClassOf = (st) =>
+    st === "done"
+      ? "text-emerald-700 font-semibold"
+      : st === "active"
+        ? "text-amber-600 font-bold"
+        : "text-slate-400 font-normal";
+  const prefixOf = (st) =>
+    st === "done" ? "✓ " : st === "active" ? "● " : "";
+  const arrowClassOf = (st) =>
+    st === "done" ? "text-emerald-600 font-semibold" : "text-slate-300";
+
+  const stepper = `
+    <div class="flex flex-wrap items-center gap-y-2 gap-x-1.5 py-1 text-sm leading-relaxed">
+      ${flow
+        .map((item, idx) => {
+          const arrow =
+            idx < flow.length - 1
+              ? `<span class="mx-1 select-none ${arrowClassOf(item.state)}" aria-hidden="true">→</span>`
+              : "";
+          return `<span class="inline-flex items-center ${textClassOf(item.state)}">${prefixOf(item.state)}${esc(item.label)}</span>${arrow}`;
+        })
         .join("")}
+    </div>
+    <div class="mt-2 pt-2 border-t border-surface-variant/60 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+      <span class="text-emerald-700 font-medium">✓ Xanh: Đã hoàn thành</span>
+      <span class="text-amber-600 font-semibold">● Vàng: Đang xử lý</span>
+      <span class="text-slate-400">Xám: Chưa đến</span>
     </div>`;
-  const responded = Boolean(current.employee_responded_at);
-  const requestSent = Boolean(current.intent_request_sent_at || current.response_due_at);
-  const responseState = responded
-    ? `Đã phản hồi: ${current.employee_intent || "-"}`
-    : requestSent
-      ? "Chờ phản hồi nhân viên"
-      : "Chưa gửi yêu cầu xác nhận";
-  const responseDetail = responded
-    ? [
-        `Kết quả: ${esc(current.employee_intent || "-")}`,
-        `Người phản hồi: ${esc(current.employee_responder_name || current.employee_responder_employee_id || "-")}`,
-        `Thời gian: ${esc(current.employee_responded_at || "-")}`,
-        current.employee_intent_note
-          ? `Nội dung/lý do: ${esc(current.employee_intent_note)}`
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : requestSent
-      ? [
-          `Đã gửi: ${esc(current.intent_request_sent_at || "-")}`,
-          `Người gửi: ${esc(current.intent_requester_name || "-")}`,
-          `Hạn phản hồi: ${esc(current.response_due_at || "-")}`,
-        ].join(" · ")
-      : "HR chưa gửi yêu cầu xác nhận nguyện vọng cho nhân viên.";
-  const responseBlock = current.case_id
-    ? `<div class="mt-3 rounded-lg border border-surface-variant bg-surface-container-low px-3 py-2">
-        <div class="font-label-md text-label-md text-on-surface">${esc(responseState)}</div>
-        <div class="mt-1 font-body-sm text-body-sm text-on-surface-variant">${responseDetail}</div>
-      </div>`
-    : "";
+  const emptyCase = `<div class="mt-2 font-body-sm text-body-sm text-on-surface-variant">Chưa có hồ sơ tái ký. Chọn “Bắt đầu tái ký” hoặc “Gửi yêu cầu cho nhân viên” để bắt đầu quy trình.</div>`;
   return card(
-    "D",
-    "Tiến trình tái ký",
-    "Trạng thái và thao tác hiển thị theo quyền của bạn và bước hiện tại của hồ sơ.",
-    `${stepper}${current.case_id ? statuses : `<div class="mt-3 font-body-sm text-body-sm text-on-surface-variant">Chưa có hồ sơ tái ký. Chọn “Bắt đầu tái ký” ở mục C để tạo hồ sơ và bản dự thảo.</div>`}${responseBlock}`,
+    "4",
+    "Thông tin hồ sơ tái ký",
+    "Tiến trình tự động điều chỉnh theo phản hồi Đồng ý / Không đồng ý và cập nhật trạng thái từng giai đoạn.",
+    `${stepper}${current.case_id ? "" : emptyCase}`,
     badge(current.case_code || "Chưa có hồ sơ"),
   );
 };
@@ -241,9 +432,9 @@ export const renderHistoryArea = (data) => {
         .join("")}</tbody></table></div>`
     : `<div class="font-body-sm text-body-sm text-on-surface-variant">Chưa có lịch sử xử lý được ghi nhận cho hồ sơ này.</div>`;
   return card(
-    "E",
-    "Lịch sử xử lý",
-    "Ghi nhận đầy đủ người thực hiện, thời gian, hành động, kết quả và lý do theo log của hệ thống.",
+    "5",
+    "Lịch sử gửi thông báo và phản hồi",
+    "Ghi nhận đầy đủ lượt gửi yêu cầu, phản hồi của nhân viên và các thao tác xử lý liên quan theo log hệ thống.",
     body,
     badge(`${logs.length} bản ghi`),
   );
@@ -256,20 +447,4 @@ export const renderWorkflowPanels = () => `
   ${renderProposalPanel()}
   ${renderProposalReviewPanels()}
   ${renderContractDraftPanels()}
-  <div id="crIntentPanel" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-surface-container-low">
-    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
-      <div>
-        <div id="crIntentTitle" class="font-label-md text-label-md text-on-surface">Gửi yêu cầu xác nhận tái ký</div>
-        <div class="text-label-sm text-on-surface-variant">Hồ sơ: <span id="crIntentCaseCode" class="font-medium text-primary">-</span> · Nhân viên: <span id="crIntentRecipient" class="font-medium text-on-surface">-</span> · Hợp đồng: <span id="crIntentContract" class="font-medium text-on-surface">-</span></div>
-      </div>
-      <button id="crIntentClose" type="button" class="h-8 px-3 rounded border border-surface-variant text-label-sm">Đóng</button>
-    </div>
-    <div class="grid grid-cols-1 lg:grid-cols-[1fr_280px] gap-3 mt-3">
-      <label class="text-label-sm text-on-surface-variant">Nội dung yêu cầu<textarea id="crIntentContent" rows="3" maxlength="5000" class="mt-1 w-full px-2 py-2 rounded border border-surface-variant bg-surface-container-lowest"></textarea></label>
-      <label class="text-label-sm text-on-surface-variant">Thời hạn phản hồi<input id="crIntentDueAt" type="datetime-local" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest"></label>
-    </div>
-    <div class="flex items-center justify-between gap-2 mt-3">
-      <div id="crIntentMessage" class="hidden font-label-sm text-label-sm mt-2"></div>
-      <button id="crIntentSubmit" type="button" class="h-9 px-4 rounded bg-primary text-on-primary font-label-md text-label-md disabled:opacity-50">Gửi yêu cầu</button>
-    </div>
-  </div>`;
+`;

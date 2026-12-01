@@ -137,7 +137,109 @@ export const getEmployeeList = async (user, filters = {}) => {
     params,
   );
 
-  return rows;
+  if (!rows.length) return rows;
+
+  const employeeIds = rows.map((row) => Number(row.id)).filter(Boolean);
+  const placeholders = employeeIds.map(() => "?").join(", ");
+
+  const [contractRows] = await db.query(
+    `SELECT
+       c.id,
+       c.employee_id,
+       c.contract_code,
+       c.contract_type,
+       DATE_FORMAT(c.start_date, '%Y-%m-%d') AS start_date,
+       DATE_FORMAT(c.end_date, '%Y-%m-%d') AS end_date,
+       DATE_FORMAT(c.effective_date, '%Y-%m-%d') AS effective_date,
+       c.signed_salary,
+       c.insurance_salary,
+       c.status,
+       c.approval_status,
+       DATE_FORMAT(c.signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
+       c.previous_contract_id,
+       c.renewal_case_id,
+       prev_c.contract_code AS previous_contract_code
+     FROM contracts c
+     LEFT JOIN contracts prev_c ON prev_c.id = c.previous_contract_id
+     WHERE c.employee_id IN (${placeholders})
+       AND c.status NOT IN ('DRAFT', 'REJECTED')
+       AND COALESCE(c.approval_status, 'SIGNED') NOT IN ('DRAFT', 'PENDING_APPROVAL', 'REJECTED')
+     ORDER BY
+       c.employee_id ASC,
+       CASE WHEN c.superseded_at IS NULL THEN 0 ELSE 1 END ASC,
+       FIELD(c.status, 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED'),
+       COALESCE(c.signed_at, c.created_at) DESC,
+       c.id DESC`,
+    employeeIds,
+  );
+
+  const latestContractByEmployee = new Map();
+  for (const contract of contractRows) {
+    const empId = Number(contract.employee_id);
+    if (!latestContractByEmployee.has(empId)) {
+      latestContractByEmployee.set(empId, contract);
+    }
+  }
+
+  let latestRenewalByEmployee = new Map();
+  try {
+    const [renewalRows] = await db.query(
+      `SELECT
+         cr.id AS renewal_case_id,
+         cr.employee_id,
+         cr.case_code,
+         DATE_FORMAT(cr.completed_at, '%Y-%m-%d %H:%i:%s') AS completed_at,
+         old_c.contract_code AS old_contract_code
+       FROM contract_renewals cr
+       LEFT JOIN contracts old_c ON old_c.id = cr.old_contract_id
+       WHERE cr.employee_id IN (${placeholders})
+         AND (cr.completion_status = 'COMPLETED' OR cr.result_code = 'RENEWED')
+       ORDER BY
+         cr.employee_id ASC,
+         COALESCE(cr.completed_at, cr.updated_at, cr.created_at) DESC,
+         cr.id DESC`,
+      employeeIds,
+    );
+    for (const renewal of renewalRows) {
+      const empId = Number(renewal.employee_id);
+      if (!latestRenewalByEmployee.has(empId)) {
+        latestRenewalByEmployee.set(empId, renewal);
+      }
+    }
+  } catch (error) {
+    if (!["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes(error?.code)) {
+      throw error;
+    }
+  }
+
+  return rows.map((row) => {
+    const empId = Number(row.id);
+    const lc = latestContractByEmployee.get(empId) || null;
+    const lr = latestRenewalByEmployee.get(empId) || null;
+    const hasRenewed = Boolean(
+      lr || lc?.previous_contract_id || lc?.renewal_case_id,
+    );
+    return {
+      ...row,
+      latest_contract_id: lc ? Number(lc.id) : null,
+      latest_contract_code: lc?.contract_code || null,
+      latest_contract_type: lc?.contract_type || null,
+      latest_contract_start_date: lc?.start_date || null,
+      latest_contract_end_date: lc?.end_date || null,
+      latest_contract_effective_date: lc?.effective_date || null,
+      latest_contract_signed_salary: lc?.signed_salary ?? null,
+      latest_contract_insurance_salary: lc?.insurance_salary ?? null,
+      latest_contract_status: lc?.status || null,
+      latest_contract_approval_status: lc?.approval_status || null,
+      latest_contract_signed_at: lc?.signed_at || null,
+      latest_contract_previous_code: lc?.previous_contract_code || null,
+      latest_renewal_case_id: lr ? Number(lr.renewal_case_id) : null,
+      latest_renewal_case_code: lr?.case_code || null,
+      latest_renewal_completed_at: lr?.completed_at || null,
+      latest_renewal_old_contract_code: lr?.old_contract_code || null,
+      has_renewed_contract: hasRenewed ? 1 : 0,
+    };
+  });
 };
 
 export const resetEmployeeFace = async (employeeId, resetBy, reason) => {

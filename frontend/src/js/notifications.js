@@ -1,10 +1,17 @@
 import api from "../services/api.js";
 import { getToken } from "../services/auth.service.js";
 import { bindFaceEnrollModal, openFaceEnrollModal } from "./home.js";
+import { RENEWAL_INTENT_NOTIFICATION_TYPE, openRenewalIntentRequest } from "./contract-renewal-employee-notification.js";
+import { EVALUATION_REQUEST_NOTIFICATION_TYPE } from "./contract-renewals/evaluation-request.js";
+import { openManagerEvaluationModal } from "./contract-renewal-manager-evaluation-modal.js";
 import {
-  RENEWAL_INTENT_NOTIFICATION_TYPE,
-  openRenewalIntentRequest,
-} from "./contract-renewal-employee-notification.js";
+  APPROVAL_REQUEST_NOTIFICATION_TYPE,
+  openManagerApprovalModal,
+} from "./contract-renewal-manager-approval-modal.js";
+import {
+  EMPLOYEE_DRAFT_REVIEW_NOTIFICATION_TYPE,
+  openEmployeeDraftReviewModal,
+} from "./contract-renewal-draft-review-modal.js";
 
 const state = {
   active: false,
@@ -111,6 +118,7 @@ const navigate = (url) => {
   if (url.startsWith("#/")) {
     if (window.location.hash === url) {
       window.dispatchEvent(new Event("hashchange"));
+      window.dispatchEvent(new CustomEvent("hrm:renewal-route-refresh"));
     } else {
       window.location.hash = url;
     }
@@ -119,17 +127,160 @@ const navigate = (url) => {
   window.location.href = url;
 };
 
+const KNOWN_SPA_PREFIXES = [
+  "#/ho-so-ca-nhan",
+  "#/don-tu",
+  "#/duyet-don",
+  "#/hr-don-tu",
+  "#/giam-doc-don-tu",
+  "#/thanh-ly-hop-dong",
+  "#/hop-dong",
+  "#/tai-ky-hop-dong",
+  "#/contract-renewals",
+  "#/nhan-vien",
+  "#/so-do-phong-ban",
+  "#/thong-tin-noi-bo",
+  "#/cham-cong",
+  "#/diem-danh",
+  "#/quan-ly-ca-lam",
+  "#/lam-them-gio",
+  "#/lich-su-cham-cong",
+  "#/giai-trinh-di-muon",
+  "#/soan-van-ban",
+  "#/phan-quyen",
+  "#/quan-ly-thiet-bi",
+  "#/trang-chu",
+];
+
+const isSupportedActionUrl = (url) => {
+  const raw = String(url || "").trim();
+  if (!raw) return false;
+  if (!raw.startsWith("#/")) return true;
+  return KNOWN_SPA_PREFIXES.some((prefix) => raw === prefix || raw.startsWith(`${prefix}/`) || raw.startsWith(`${prefix}?`));
+};
+
+const closeNotificationDetailModal = () => {
+  const modal = document.getElementById("hrmNotificationDetailModal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+  modal.innerHTML = "";
+};
+
+const formatDateTime = (value) => {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString("vi-VN");
+};
+
+const openNotificationDetailModal = (item) => {
+  if (!item) return;
+  let modal = document.getElementById("hrmNotificationDetailModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "hrmNotificationDetailModal";
+    modal.className = "hidden fixed inset-0 z-[250] items-center justify-center bg-black/50 backdrop-blur-sm p-4";
+    modal.style.zIndex = "250";
+    document.body.appendChild(modal);
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) closeNotificationDetailModal();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !modal.classList.contains("hidden")) {
+        closeNotificationDetailModal();
+      }
+    });
+  }
+
+  const p = item.payload && typeof item.payload === "object" ? item.payload : {};
+  const metaRows = [
+    p.case_code ? ["Mã hồ sơ", p.case_code] : null,
+    p.new_contract_code || p.contract_code ? ["Mã hợp đồng", p.new_contract_code || p.contract_code] : null,
+    p.effective_date ? ["Ngày hiệu lực", p.effective_date] : null,
+    p.signed_at ? ["Thời điểm ký", p.signed_at] : null,
+    p.result ? ["Kết quả", p.result] : null,
+    p.reason ? ["Lý do", p.reason] : null,
+  ].filter(Boolean);
+
+  const pendingAction = Boolean(item.require_action && !item.is_resolved);
+  const statusTag = pendingAction
+    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800">Chưa xác nhận</span>`
+    : item.is_resolved
+      ? `<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700">Đã xử lý</span>`
+      : `<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-surface-container-high text-on-surface-variant">Thông báo</span>`;
+  const canNavigate = isSupportedActionUrl(item.action_url);
+
+  modal.innerHTML = `
+    <div class="bg-surface-container-lowest rounded-lg shadow-2xl border border-outline-variant w-[540px] max-w-full max-h-[85vh] overflow-y-auto p-5">
+      <div class="flex items-start justify-between gap-3 pb-3 border-b border-outline-variant">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container text-on-primary-container">${escapeHtml(scopeLabel[scopeOf(item)])}</span>
+            ${statusTag}
+          </div>
+          <h3 class="mt-2 font-headline-sm text-headline-sm font-bold text-on-surface">${escapeHtml(item.title || "Thông báo")}</h3>
+          <p class="mt-0.5 text-xs text-on-surface-variant">${escapeHtml(formatDateTime(item.created_at))}</p>
+        </div>
+        <button type="button" data-notif-detail-close class="h-8 w-8 rounded border border-outline-variant flex items-center justify-center text-on-surface-variant hover:text-on-surface shrink-0" aria-label="Đóng">✕</button>
+      </div>
+      <div class="mt-4 text-sm text-on-surface whitespace-pre-line leading-relaxed">${escapeHtml(item.message || "")}</div>
+      ${
+        metaRows.length
+          ? `<div class="mt-4 rounded-lg bg-surface-container-low p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-on-surface-variant">${metaRows
+              .map(([label, val]) => `<div><span>${escapeHtml(label)}:</span> <strong class="text-on-surface">${escapeHtml(val)}</strong></div>`)
+              .join("")}</div>`
+          : ""
+      }
+      <div class="mt-5 pt-3 border-t border-outline-variant flex flex-wrap justify-end gap-2">
+        ${pendingAction ? `<button type="button" data-notif-detail-resolve class="h-9 px-4 rounded bg-emerald-700 text-white text-sm font-semibold">Xác nhận đã xử lý</button>` : ""}
+        ${canNavigate ? `<button type="button" data-notif-detail-nav class="h-9 px-4 rounded bg-primary text-on-primary text-sm font-semibold">${escapeHtml(item.action_label || "Mở trang liên quan")}</button>` : ""}
+        <button type="button" data-notif-detail-close class="h-9 px-4 rounded border border-outline-variant text-sm font-medium text-on-surface">Đóng</button>
+      </div>
+    </div>
+  `;
+
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  modal.querySelectorAll("[data-notif-detail-close]").forEach((btn) => {
+    btn.addEventListener("click", closeNotificationDetailModal);
+  });
+  modal.querySelector("[data-notif-detail-resolve]")?.addEventListener("click", async () => {
+    await resolveBlocking(item);
+    closeNotificationDetailModal();
+  });
+  modal.querySelector("[data-notif-detail-nav]")?.addEventListener("click", () => {
+    closeNotificationDetailModal();
+    navigate(item.action_url);
+  });
+};
+
 const handleAction = (item) => {
   if (!item) return;
+  document.getElementById("hrmNotificationDropdown")?.classList.add("hidden");
+  if (state.blocking.some((entry) => String(entry.id) === String(item.id))) {
+    state.actionDismissedId = String(item.id);
+    renderAll();
+  }
   if (
     item.type === RENEWAL_INTENT_NOTIFICATION_TYPE &&
     openRenewalIntentRequest(item)
   ) {
     return;
   }
-  if (state.blocking.some((entry) => String(entry.id) === String(item.id))) {
-    state.actionDismissedId = String(item.id);
-    renderAll();
+  if (item.type === EVALUATION_REQUEST_NOTIFICATION_TYPE && openManagerEvaluationModal(item)) return;
+  if (
+    item.type === APPROVAL_REQUEST_NOTIFICATION_TYPE &&
+    openManagerApprovalModal(item)
+  ) {
+    return;
+  }
+  if (
+    item.type === EMPLOYEE_DRAFT_REVIEW_NOTIFICATION_TYPE &&
+    openEmployeeDraftReviewModal(item)
+  ) {
+    return;
   }
   if (isFaceAlert(item)) {
     const enrollModal = document.getElementById("modal-faceid-enroll");
@@ -142,7 +293,17 @@ const handleAction = (item) => {
     void openFaceEnrollModal();
     return;
   }
-  navigate(item.action_url);
+  openNotificationDetailModal(item);
+};
+
+const computeUnreadCount = () => {
+  const activeNotifs = state.notifications.filter(
+    (item) => !item.is_read || (item.require_action && !item.is_resolved),
+  ).length;
+  const faceAlerts = state.blocking.filter((entry) =>
+    String(entry.id || "").startsWith("FACE_ENROLLMENT_REQUIRED:"),
+  ).length;
+  return activeNotifs + faceAlerts;
 };
 
 const resolveBlocking = async (item) => {
@@ -156,7 +317,12 @@ const resolveBlocking = async (item) => {
   }
   sessionStorage.removeItem(deferredKey(item.id));
   state.blocking = state.blocking.filter((entry) => entry.id !== item.id);
-  state.notifications = state.notifications.filter((entry) => entry.id !== item.id);
+  state.notifications = state.notifications.map((entry) =>
+    String(entry.id) === String(item.id)
+      ? { ...entry, is_resolved: true, is_read: true }
+      : entry,
+  );
+  state.unread = computeUnreadCount();
   renderAll();
 };
 
@@ -243,12 +409,16 @@ const renderModal = () => {
 const renderDropdown = () => {
   const dropdown = document.getElementById("hrmNotificationDropdown");
   if (!dropdown) return;
-  const items = state.notifications.slice(0, 20);
+  const items = state.notifications.slice(0, 50);
+  const pendingCount = state.notifications.filter(
+    (item) => item.require_action && !item.is_resolved,
+  ).length;
+  const unreadOnlyCount = state.notifications.filter((item) => !item.is_read).length;
   dropdown.innerHTML = `
     <div class="flex items-center justify-between px-4 py-3 border-b border-outline-variant">
       <div>
         <p class="font-bold text-on-surface">Thông báo</p>
-        <p class="text-xs text-on-surface-variant">${state.unread} chưa đọc</p>
+        <p class="text-xs text-on-surface-variant">${unreadOnlyCount} chưa đọc${pendingCount ? ` · <span class="text-amber-700 font-semibold">${pendingCount} chờ xác nhận</span>` : ""}</p>
       </div>
       <button type="button" data-mark-all class="text-xs font-semibold text-primary hover:underline">Đánh dấu đã đọc</button>
     </div>
@@ -256,17 +426,31 @@ const renderDropdown = () => {
       ${
         items.length
           ? items
-              .map(
-                (item) => `
-        <div class="px-4 py-3 border-b border-outline-variant/60 hover:bg-surface-container-low cursor-pointer" data-notif-id="${escapeHtml(item.id)}">
+              .map((item) => {
+                const pendingAction = item.require_action && !item.is_resolved;
+                const rowBg = pendingAction
+                  ? "bg-amber-50/60"
+                  : !item.is_read
+                    ? "bg-primary/5"
+                    : "";
+                const stateBadge = pendingAction
+                  ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">Chờ xác nhận</span>`
+                  : item.is_resolved
+                    ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 shrink-0">Đã xử lý</span>`
+                    : !item.is_read
+                      ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-primary/15 text-primary shrink-0">Mới</span>`
+                      : `<span class="text-[10px] text-on-surface-variant shrink-0">Đã xem</span>`;
+                return `
+        <div class="px-4 py-3 border-b border-outline-variant/60 hover:bg-surface-container-low cursor-pointer ${rowBg}" data-notif-id="${escapeHtml(item.id)}">
           <div class="flex items-center gap-2">
-            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
-            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container text-on-primary-container">${escapeHtml(scopeLabel[scopeOf(item)])}</span>
-            <p class="font-semibold text-sm text-on-surface truncate">${escapeHtml(item.title)}</p>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container text-on-primary-container shrink-0">${escapeHtml(scopeLabel[scopeOf(item)])}</span>
+            ${stateBadge}
           </div>
-          <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">${escapeHtml(item.message)}</p>
-        </div>`,
-              )
+          <p class="font-semibold text-sm text-on-surface mt-1 truncate">${escapeHtml(item.title)}</p>
+          <p class="text-xs text-on-surface-variant mt-0.5 line-clamp-2">${escapeHtml(item.message)}</p>
+        </div>`;
+              })
               .join("")
           : `<p class="px-4 py-8 text-center text-sm text-on-surface-variant">Không có thông báo nào</p>`
       }
@@ -277,8 +461,8 @@ const renderDropdown = () => {
     element.addEventListener("click", () => {
       const item = itemFromDom(element);
       if (!item) return;
-      markRead(item.id);
       handleAction(item);
+      void markRead(item.id);
     });
   });
 };
@@ -291,26 +475,42 @@ const itemFromDom = (element) => {
 const showToast = (item) => {
   const container = document.getElementById("hrmNotificationToasts");
   if (!container || !item || item.display_mode === "INBOX_ONLY") return;
-  const sticky = item.priority === "CRITICAL" || item.priority === "HIGH";
+  const existing = container.querySelector(`[data-toast-id="${CSS.escape(String(item.id))}"]`);
+  if (existing) existing.remove();
+  const needsConfirmation = Boolean(item.require_action && !item.is_resolved);
+  const sticky = item.priority === "CRITICAL" || item.priority === "HIGH" || needsConfirmation;
   const toast = document.createElement("div");
-  toast.className = `hrm-notif-in pointer-events-auto rounded-lg border border-outline-variant bg-surface-container-lowest shadow-xl p-3`;
+  toast.dataset.toastId = String(item.id);
+  toast.className = `hrm-notif-in pointer-events-auto rounded-lg border ${needsConfirmation ? "border-amber-400" : "border-outline-variant"} bg-surface-container-lowest shadow-xl p-3 cursor-pointer hover:bg-surface-container-low transition-colors`;
   toast.innerHTML = `
     <div class="flex items-start gap-3">
       <span class="px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
       <div class="min-w-0 flex-1">
-        <p class="font-semibold text-sm text-on-surface">${escapeHtml(item.title)}</p>
+        <div class="flex items-center gap-1.5">
+          <p class="font-semibold text-sm text-on-surface">${escapeHtml(item.title)}</p>
+          ${needsConfirmation ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">Chưa xác nhận</span>` : ""}
+        </div>
         <p class="text-xs text-on-surface-variant mt-0.5">${escapeHtml(item.message)}</p>
-        ${item.action_url ? `<button type="button" data-toast-action class="mt-2 text-xs font-bold text-primary hover:underline">${escapeHtml(item.action_label || "Xem chi tiết")}</button>` : ""}
+        ${item.action_url || item.require_action ? `<button type="button" data-toast-action class="mt-2 text-xs font-bold text-primary hover:underline">${escapeHtml(item.action_label || "Xem & xác nhận")}</button>` : ""}
       </div>
       <button type="button" data-toast-close class="text-on-surface-variant hover:text-on-surface shrink-0" aria-label="Đóng">
         <span class="material-symbols-outlined text-[18px]">close</span>
       </button>
     </div>
   `;
-  toast.querySelector("[data-toast-action]")?.addEventListener("click", () => handleAction(item));
-  toast.querySelector("[data-toast-close]")?.addEventListener("click", () => toast.remove());
+  toast.addEventListener("click", (event) => {
+    if (event.target.closest("[data-toast-close]")) {
+      toast.remove();
+      return;
+    }
+    markRead(item.id);
+    toast.remove();
+    handleAction(item);
+  });
   container.appendChild(toast);
-  window.setTimeout(() => toast.remove(), sticky ? 10000 : 5000);
+  if (!needsConfirmation) {
+    window.setTimeout(() => toast.remove(), sticky ? 10000 : 5000);
+  }
 };
 
 const renderAll = () => {
@@ -323,8 +523,9 @@ const renderAll = () => {
 const markRead = async (id) => {
   const local = state.notifications.find((item) => String(item.id) === String(id));
   if (local) local.is_read = true;
-  if (state.unread > 0) state.unread -= 1;
+  state.unread = computeUnreadCount();
   updateBadge();
+  renderDropdown();
   try {
     await api.patch(`/api/v1/notifications/${id}/read`);
   } catch {
@@ -338,7 +539,7 @@ const markAllRead = async () => {
     state.notifications.forEach((item) => {
       item.is_read = true;
     });
-    state.unread = 0;
+    state.unread = computeUnreadCount();
     renderAll();
   } catch {
     return;
@@ -353,12 +554,22 @@ const handleIncoming = (payload) => {
     priority_rank: Number(payload.priority_rank || 2),
   };
   state.notifications = [item, ...state.notifications.filter((entry) => String(entry.id) !== String(item.id))];
-  state.unread += 1;
+  state.unread = computeUnreadCount();
   if (item.priority === "CRITICAL" && !state.blocking.some((entry) => String(entry.id) === String(item.id))) {
     state.blocking.unshift(item);
   }
   renderAll();
   showToast(item);
+  if (item.type === "CONTRACT_RENEWAL_COMPLETED") {
+    window.dispatchEvent(
+      new CustomEvent("hrm:contract-renewal-completed", { detail: item }),
+    );
+  }
+  if (String(item.type || "").startsWith("CONTRACT_RENEWAL_")) {
+    window.dispatchEvent(
+      new CustomEvent("hrm:renewal-updated", { detail: item }),
+    );
+  }
 };
 
 const handleResolved = (payload) => {
@@ -370,9 +581,13 @@ const handleResolved = (payload) => {
       String(entry.id) !== id &&
       !(type && entry.type === type),
   );
-  state.notifications = state.notifications.filter(
-    (entry) => String(entry.id) !== id && !(type && entry.type === type),
+  state.notifications = state.notifications.map((entry) =>
+    String(entry.id) === id || (type && entry.type === type)
+      ? { ...entry, is_resolved: true, is_read: true }
+      : entry,
   );
+  state.unread = computeUnreadCount();
+  document.querySelector(`[data-toast-id="${CSS.escape(id)}"]`)?.remove();
   renderAll();
 };
 
@@ -414,11 +629,16 @@ const bootstrap = async () => {
     const data = response.data?.data || {};
     state.blocking = data.blocking_alerts || [];
     state.notifications = data.notifications || [];
-    state.unread = Number(data.unread_count || 0);
+    state.unread = Number(data.unread_count ?? computeUnreadCount());
     renderAll();
-    if (data.startup_popup && data.startup_popup.priority !== "CRITICAL") {
-      showToast(data.startup_popup);
-    }
+    const reminders = Array.isArray(data.pending_reminders) && data.pending_reminders.length
+      ? data.pending_reminders
+      : data.startup_popup && data.startup_popup.priority !== "CRITICAL"
+        ? [data.startup_popup]
+        : [];
+    reminders.forEach((item) => {
+      if (item && item.priority !== "CRITICAL") showToast(item);
+    });
   } catch {
     return;
   }
@@ -468,3 +688,30 @@ export const initNotifications = async (user) => {
 };
 
 window.addEventListener("hrm:face-updated", () => handleResolved({ type: "FACE_ENROLLMENT_REQUIRED" }));
+window.addEventListener("hrm:notification-resolved", (event) => {
+  const id = event.detail?.id;
+  if (!id) return;
+  handleResolved({ id });
+});
+window.addEventListener("hrm:renewal-response", (event) => {
+  const caseId = event.detail?.case_id;
+  state.notifications = state.notifications.map((entry) =>
+    entry.type === RENEWAL_INTENT_NOTIFICATION_TYPE &&
+    (!caseId || Number(entry.payload?.renewal_case_id || entry.payload?.case_id || entry.target_id) === Number(caseId))
+      ? { ...entry, is_resolved: true, is_read: true }
+      : entry,
+  );
+  state.unread = computeUnreadCount();
+  renderAll();
+});
+window.addEventListener("hrm:manager-approval-submitted", (event) => {
+  const caseId = event.detail?.case_id;
+  state.notifications = state.notifications.map((entry) =>
+    entry.type === APPROVAL_REQUEST_NOTIFICATION_TYPE &&
+    (!caseId || Number(entry.payload?.renewal_case_id || entry.payload?.case_id || entry.target_id) === Number(caseId))
+      ? { ...entry, is_resolved: true, is_read: true }
+      : entry,
+  );
+  state.unread = computeUnreadCount();
+  renderAll();
+});

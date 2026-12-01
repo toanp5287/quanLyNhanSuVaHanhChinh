@@ -1,6 +1,8 @@
 ﻿import {
   getContractRenewalCandidates,
+  getContractRenewalHistoryDetail,
   getEmployeeRenewalRequests,
+  listContractRenewalHistory,
   sendContractRenewalIntentRequest,
   startRenewalFromContract,
   submitEmployeeRenewalResponse,
@@ -168,7 +170,9 @@ export const sendIntentRequest = async (req, res) => {
     }
     return res.status(200).json({
       success: true,
-      message: "Đã lưu yêu cầu xác nhận tái ký cho nhân viên.",
+      message: result.notification_sent
+        ? "Đã gửi thông báo xác nhận tái ký cho đúng nhân viên của hồ sơ."
+        : "Đã lưu yêu cầu xác nhận tái ký nhưng chưa gửi được thông báo cho nhân viên.",
       data: result,
       limitations,
     });
@@ -181,6 +185,49 @@ export const sendIntentRequest = async (req, res) => {
       message: error.status
         ? error.message
         : "Có lỗi xảy ra khi gửi yêu cầu xác nhận tái ký",
+    });
+  }
+};
+
+export const listRenewalHistory = async (req, res) => {
+  try {
+    const result = await listContractRenewalHistory(req.user, req.query || {});
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    if (!error.status) {
+      console.error("Lỗi lấy lịch sử hồ sơ tái ký:", error);
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status
+        ? error.message
+        : "Có lỗi xảy ra khi tải lịch sử tái ký / từ chối",
+    });
+  }
+};
+
+export const getRenewalHistoryDetail = async (req, res) => {
+  try {
+    const data = await getContractRenewalHistoryDetail(
+      req.user,
+      req.params.caseId,
+    );
+    return res.status(200).json({
+      success: true,
+      data,
+    });
+  } catch (error) {
+    if (!error.status) {
+      console.error("Lỗi lấy chi tiết lịch sử tái ký:", error);
+    }
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status
+        ? error.message
+        : "Có lỗi xảy ra khi tải chi tiết hồ sơ tái ký",
     });
   }
 };

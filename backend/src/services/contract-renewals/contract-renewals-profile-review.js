@@ -3,6 +3,7 @@ import { db } from "../../config/database.js";
 import {
   buildScopeClause,
   fail,
+  isHrRenewalRole,
   isSchemaMissingError,
   normalizeText,
   runInTransaction,
@@ -115,6 +116,9 @@ export const assertProfileReviewedForIntent = async (connection, caseId) => {
 };
 
 export const recordProfileReview = async (user, body = {}) => {
+  if (!isHrRenewalRole(user)) {
+    throw fail("Chỉ HR được kiểm tra hồ sơ trước khi gửi thông báo.", 403);
+  }
   const caseId = Number(body.case_id ?? body.caseId);
   if (!Number.isInteger(caseId) || caseId <= 0) {
     throw fail("Mã hồ sơ không hợp lệ.", 400);

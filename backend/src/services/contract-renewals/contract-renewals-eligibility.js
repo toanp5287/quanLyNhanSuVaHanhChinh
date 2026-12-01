@@ -154,11 +154,19 @@ export const appendRenewalReadinessConditions = async (conditions, params) => {
       `NOT EXISTS (
          SELECT 1 FROM contract_renewals done
           WHERE done.old_contract_id = c.id
-            AND done.new_contract_id IS NOT NULL
-            AND done.completion_status = 'COMPLETED'
+            AND (done.completion_status = 'COMPLETED' OR done.result_code = 'RENEWED')
        )`,
     );
   }
+  conditions.push(
+    `NOT EXISTS (
+       SELECT 1 FROM contracts active_new
+        WHERE active_new.employee_id = c.employee_id
+          AND active_new.id <> c.id
+          AND active_new.status = 'ACTIVE'
+          AND (active_new.end_date IS NULL OR active_new.end_date > c.end_date)
+     )`,
+  );
   return { conditions, params };
 };
 

@@ -132,6 +132,36 @@ export const requirePermission = (permissionCode) => {
   };
 };
 
+const HR_RENEWAL_ROLES = new Set(["HR_ADMIN", "CB_PAYROLL", "SUPER_ADMIN"]);
+
+export const requireHrRenewalRole = (req, res, next) => {
+  const user = req.user || {};
+  if (
+    !HR_RENEWAL_ROLES.has(user.role_id) ||
+    !hasPermission(user.permissions, "HR.CONTRACT_MANAGE")
+  ) {
+    return res.status(403).json({
+      success: false,
+      message: "Bạn không có quyền thao tác tái ký hợp đồng",
+    });
+  }
+  return next();
+};
+
+export const requireHrOrManagerRenewalRole = (req, res, next) => {
+  const user = req.user || {};
+  const isHr =
+    HR_RENEWAL_ROLES.has(user.role_id) &&
+    hasPermission(user.permissions, "HR.CONTRACT_MANAGE");
+  if (isHr || hasPermission(user.permissions, "contract_renewal.evaluate")) {
+    return next();
+  }
+  return res.status(403).json({
+    success: false,
+    message: "Bạn không có quyền xem đánh giá tái ký hợp đồng",
+  });
+};
+
 export const requireAnyPermission = (permissionCodes = []) => {
   return (req, res, next) => {
     if (!hasAnyPermission(req.user?.permissions, permissionCodes)) {

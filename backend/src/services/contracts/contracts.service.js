@@ -246,6 +246,88 @@ const buildBaseConditions = (user, filters = {}) => {
   return { conditions, params };
 };
 
+const NOT_RENEWED_EXPIRING_SQL = `(
+  c.superseded_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM contracts nc
+     WHERE nc.previous_contract_id = c.id
+       AND nc.status NOT IN ('DRAFT', 'REJECTED')
+       AND COALESCE(nc.approval_status, 'SIGNED') NOT IN ('DRAFT', 'PENDING_APPROVAL', 'REJECTED')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM contract_renewals cr_done
+     WHERE cr_done.old_contract_id = c.id
+       AND (cr_done.completion_status = 'COMPLETED' OR cr_done.result_code = 'RENEWED')
+  )
+  AND NOT EXISTS (
+    SELECT 1 FROM contracts active_new
+     WHERE active_new.employee_id = c.employee_id
+       AND active_new.id <> c.id
+       AND active_new.status = 'ACTIVE'
+       AND COALESCE(active_new.approval_status, 'SIGNED') NOT IN ('DRAFT', 'PENDING_APPROVAL', 'REJECTED')
+       AND c.end_date IS NOT NULL
+       AND (active_new.end_date IS NULL OR active_new.end_date > c.end_date)
+  )
+)`;
+
+const IS_SUPERSEDED_CONTRACT_SQL = `(
+  c.superseded_at IS NOT NULL
+  OR (
+    c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')
+    AND NOT ${NOT_RENEWED_EXPIRING_SQL}
+  )
+)`;
+
+const RENEWED_TO_SELECT_SQL = `
+      (
+        SELECT nc.id
+        FROM contracts nc
+        WHERE (
+          nc.previous_contract_id = c.id
+          OR EXISTS (
+            SELECT 1 FROM contract_renewals cr_rep
+             WHERE cr_rep.old_contract_id = c.id
+               AND cr_rep.new_contract_id = nc.id
+               AND (cr_rep.completion_status = 'COMPLETED' OR cr_rep.result_code = 'RENEWED')
+          )
+          OR (
+            nc.employee_id = c.employee_id
+            AND nc.id <> c.id
+            AND nc.status = 'ACTIVE'
+            AND c.end_date IS NOT NULL
+            AND (nc.end_date IS NULL OR nc.end_date > c.end_date)
+          )
+        )
+          AND nc.status NOT IN ('DRAFT', 'REJECTED')
+          AND COALESCE(nc.approval_status, 'SIGNED') NOT IN ('DRAFT', 'PENDING_APPROVAL', 'REJECTED')
+        ORDER BY nc.id DESC
+        LIMIT 1
+      ) AS renewed_to_contract_id,
+      (
+        SELECT nc.contract_code
+        FROM contracts nc
+        WHERE (
+          nc.previous_contract_id = c.id
+          OR EXISTS (
+            SELECT 1 FROM contract_renewals cr_rep
+             WHERE cr_rep.old_contract_id = c.id
+               AND cr_rep.new_contract_id = nc.id
+               AND (cr_rep.completion_status = 'COMPLETED' OR cr_rep.result_code = 'RENEWED')
+          )
+          OR (
+            nc.employee_id = c.employee_id
+            AND nc.id <> c.id
+            AND nc.status = 'ACTIVE'
+            AND c.end_date IS NOT NULL
+            AND (nc.end_date IS NULL OR nc.end_date > c.end_date)
+          )
+        )
+          AND nc.status NOT IN ('DRAFT', 'REJECTED')
+          AND COALESCE(nc.approval_status, 'SIGNED') NOT IN ('DRAFT', 'PENDING_APPROVAL', 'REJECTED')
+        ORDER BY nc.id DESC
+        LIMIT 1
+      ) AS renewed_to_contract_code`;
+
 export const validateContractFilters = (query = {}) => {
   const status = normalizeText(query.status || "ALL").toUpperCase();
 
@@ -1165,6 +1247,15 @@ export const getContractList = async (user, filters = {}) => {
              AND lr.status = 'COMPLETED'
         )`,
     );
+  } else if (filters.status === "ACTIVE") {
+    conditions.push("c.status = 'ACTIVE'");
+    conditions.push(NOT_RENEWED_EXPIRING_SQL);
+  } else if (filters.status === "EXPIRING_SOON") {
+    conditions.push("c.status = 'EXPIRING_SOON'");
+    conditions.push(NOT_RENEWED_EXPIRING_SQL);
+  } else if (filters.status === "EXPIRED") {
+    conditions.push("c.status = 'EXPIRED'");
+    conditions.push(NOT_RENEWED_EXPIRING_SQL);
   } else if (filters.status && filters.status !== "ALL") {
     conditions.push("c.status = ?");
     params.push(filters.status);
@@ -1192,6 +1283,9 @@ export const getContractList = async (user, filters = {}) => {
       c.signed_salary,
       c.insurance_salary,
       c.status,
+      CASE WHEN ${IS_SUPERSEDED_CONTRACT_SQL} THEN 1 ELSE 0 END AS is_superseded,
+      DATE_FORMAT(c.superseded_at, '%Y-%m-%d %H:%i:%s') AS superseded_at,
+      ${RENEWED_TO_SELECT_SQL},
       c.approval_status,
       c.approver_id,
       DATE_FORMAT(c.approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at,
@@ -1304,6 +1398,7 @@ export const getContractList = async (user, filters = {}) => {
       ON sh.contract_id = c.id AND sh.status = 'PENDING_APPROVAL'
     WHERE ${conditions.join(" AND ")}
     ORDER BY
+      is_superseded ASC,
       c.end_date IS NULL ASC,
       c.end_date ASC,
       e.employee_code ASC`,
@@ -1798,6 +1893,9 @@ const findScopedContract = async (user, contractId, executor = db) => {
       c.signed_salary,
       c.insurance_salary,
       c.status,
+      CASE WHEN ${IS_SUPERSEDED_CONTRACT_SQL} THEN 1 ELSE 0 END AS is_superseded,
+      DATE_FORMAT(c.superseded_at, '%Y-%m-%d %H:%i:%s') AS superseded_at,
+      ${RENEWED_TO_SELECT_SQL},
       c.approval_status,
       c.approver_id,
       DATE_FORMAT(c.approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at,
@@ -2253,32 +2351,52 @@ export const getContractOfficialFile = async (user, contractId) => {
   if (!context.permissions.canView) return { forbidden: true };
 
   const signature = context.latestSignature;
-  if (!signature) return { missingFile: true };
-
-  const [rows] = await db.query(
-    `SELECT official_file_path, official_file_name, mime_type
-     FROM contract_signatures
-     WHERE id = ? AND contract_id = ?
-     LIMIT 1`,
-    [signature.id, contractId],
-  );
-  const row = rows[0];
-  if (!row) return { missingFile: true };
-
-  const absolutePath = resolveOfficialFilePath(row.official_file_path);
-  if (!absolutePath) return { missingFile: true };
-
-  try {
-    await fs.promises.access(absolutePath, fs.constants.R_OK);
-  } catch {
-    return { missingFile: true };
+  if (signature) {
+    const [rows] = await db.query(
+      `SELECT official_file_path, official_file_name, mime_type
+       FROM contract_signatures
+       WHERE id = ? AND contract_id = ?
+       LIMIT 1`,
+      [signature.id, contractId],
+    );
+    const row = rows[0];
+    const absolutePath = row
+      ? await resolveReadableMyContractFile(row.official_file_path)
+      : null;
+    if (absolutePath) {
+      return {
+        filePath: absolutePath,
+        fileName: row.official_file_name,
+        mimeType: row.mime_type,
+        signature,
+      };
+    }
   }
 
+  const [renewalRows] = await db.query(
+    `SELECT cf.id, cf.file_path, cf.file_name, cf.mime_type, cf.version_no
+     FROM contracts c
+     INNER JOIN contract_files cf
+       ON (cf.contract_id = c.id OR (c.renewal_case_id IS NOT NULL AND cf.renewal_case_id = c.renewal_case_id))
+      AND cf.file_category IN ('RENEWAL_SIGNED', 'CONTRACT_OFFICIAL', 'RENEWAL_DRAFT')
+     WHERE c.id = ?
+     ORDER BY FIELD(cf.file_category, 'RENEWAL_SIGNED', 'CONTRACT_OFFICIAL', 'RENEWAL_DRAFT'), cf.version_no DESC, cf.id DESC
+     LIMIT 1`,
+    [contractId],
+  );
+  const renewalFile = renewalRows[0];
+  if (!renewalFile) return { missingFile: true };
+  const resolved = await resolveReadableMyContractFile(renewalFile.file_path);
+  if (!resolved) return { missingFile: true };
+
   return {
-    filePath: absolutePath,
-    fileName: row.official_file_name,
-    mimeType: row.mime_type,
-    signature,
+    filePath: resolved,
+    fileName: renewalFile.file_name,
+    mimeType: renewalFile.mime_type,
+    signature: signature || {
+      id: Number(renewalFile.id),
+      version_no: Number(renewalFile.version_no || 1),
+    },
   };
 };
 
@@ -2426,6 +2544,24 @@ export const getContractSignPreviewPdf = async (user, contractId) => {
 
 const resolveSelfEmployeeId = (user) => parsePositiveInt(user?.employee_id);
 
+const resolveReadableMyContractFile = async (storedPath) => {
+  if (!storedPath) return null;
+  const candidates = [
+    resolveExistingPathWithinRoots(CONTRACT_OFFICIAL_ROOT, storedPath),
+    resolveExistingPathWithinRoots(UPLOADS_ROOT, storedPath),
+    resolveExistingPathWithinRoots(CONTRACT_FILE_ROOT, storedPath),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      await fs.promises.access(candidate, fs.constants.R_OK);
+      return candidate;
+    } catch {
+      // try next root
+    }
+  }
+  return null;
+};
+
 export const getMyOfficialContracts = async (user) => {
   const employeeId = resolveSelfEmployeeId(user);
   if (!employeeId) return { missingEmployee: true };
@@ -2440,70 +2576,155 @@ export const getMyOfficialContracts = async (user) => {
       c.signed_salary,
       c.insurance_salary,
       c.status,
+      CASE WHEN ${IS_SUPERSEDED_CONTRACT_SQL} THEN 1 ELSE 0 END AS is_superseded,
+      DATE_FORMAT(c.superseded_at, '%Y-%m-%d %H:%i:%s') AS superseded_at,
+      ${RENEWED_TO_SELECT_SQL},
       c.approval_status,
       c.note,
+      c.renewal_case_id,
+      cr_new.case_code AS renewal_case_code,
+      c.previous_contract_id,
+      prev_c.contract_code AS previous_contract_code,
+      DATE_FORMAT(c.effective_date, '%Y-%m-%d') AS effective_date,
+      DATE_FORMAT(c.signed_at, '%Y-%m-%d %H:%i:%s') AS contract_signed_at,
+      c.signed_by_company_name,
       e.employee_code,
-      e.full_name,
-      cs.id AS official_signature_id,
-      cs.official_file_path,
-      cs.official_file_name,
-      cs.mime_type AS official_mime_type,
-      cs.version_no AS official_version_no,
-      DATE_FORMAT(cs.signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
-      cs.signer_name,
-      cs.signature_method
+      e.full_name
     FROM contracts c
     INNER JOIN employees e ON e.id = c.employee_id
-    INNER JOIN contract_signatures cs ON cs.contract_id = c.id
+    LEFT JOIN contracts prev_c ON prev_c.id = c.previous_contract_id
+    LEFT JOIN contract_renewals cr_new ON cr_new.id = c.renewal_case_id
     WHERE c.employee_id = ?
-      AND cs.result = 'SUCCESS'
-      AND cs.official_file_path IS NOT NULL
-      AND cs.official_file_name IS NOT NULL
-      AND cs.id = (
-        SELECT MAX(cs2.id)
-        FROM contract_signatures cs2
-        WHERE cs2.contract_id = c.id
-          AND cs2.result = 'SUCCESS'
-          AND cs2.official_file_path IS NOT NULL
-          AND cs2.official_file_name IS NOT NULL
+      AND (
+        EXISTS (
+          SELECT 1 FROM contract_signatures cs2
+           WHERE cs2.contract_id = c.id
+             AND cs2.result = 'SUCCESS'
+             AND cs2.official_file_path IS NOT NULL
+             AND cs2.official_file_name IS NOT NULL
+        )
+        OR (c.approval_status = 'SIGNED' AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'SIGNED'))
       )
-    ORDER BY cs.signed_at DESC, c.id DESC`,
+    ORDER BY
+      is_superseded ASC,
+      COALESCE(c.signed_at, c.created_at) DESC,
+      c.id DESC`,
     [employeeId],
   );
+  if (!rows.length) return { contracts: [] };
+
+  const contractIds = rows.map((r) => Number(r.id));
+  const renewalCaseIds = [
+    ...new Set(rows.map((r) => Number(r.renewal_case_id || 0)).filter(Boolean)),
+  ];
+  const [sigRows] = await db.query(
+    `SELECT cs.id AS official_signature_id, cs.contract_id,
+            cs.official_file_path, cs.official_file_name,
+            cs.mime_type AS official_mime_type, cs.version_no AS official_version_no,
+            DATE_FORMAT(cs.signed_at, '%Y-%m-%d %H:%i:%s') AS signature_signed_at,
+            cs.signer_name, cs.signature_method
+       FROM contract_signatures cs
+      WHERE cs.contract_id IN (${contractIds.map(() => "?").join(", ")})
+        AND cs.result = 'SUCCESS'
+        AND cs.official_file_path IS NOT NULL
+        AND cs.official_file_name IS NOT NULL
+      ORDER BY cs.id DESC`,
+    contractIds,
+  );
+  const sigByContract = new Map();
+  for (const s of sigRows) {
+    const cid = Number(s.contract_id);
+    if (!sigByContract.has(cid)) sigByContract.set(cid, s);
+  }
+
+  const fileWhereParts = [`cf.contract_id IN (${contractIds.map(() => "?").join(", ")})`];
+  const fileParams = [...contractIds];
+  if (renewalCaseIds.length) {
+    fileWhereParts.push(`cf.renewal_case_id IN (${renewalCaseIds.map(() => "?").join(", ")})`);
+    fileParams.push(...renewalCaseIds);
+  }
+  const [fileRows] = await db.query(
+    `SELECT cf.id AS renewal_file_id, cf.contract_id, cf.renewal_case_id,
+            cf.file_path AS renewal_file_path, cf.file_name AS renewal_file_name,
+            cf.mime_type AS renewal_mime_type, cf.version_no AS renewal_version_no,
+            cf.file_category
+       FROM contract_files cf
+      WHERE (${fileWhereParts.join(" OR ")})
+        AND cf.file_category IN ('RENEWAL_SIGNED', 'CONTRACT_OFFICIAL', 'RENEWAL_DRAFT')
+      ORDER BY FIELD(cf.file_category, 'RENEWAL_SIGNED', 'CONTRACT_OFFICIAL', 'RENEWAL_DRAFT'), cf.version_no DESC, cf.id DESC`,
+    fileParams,
+  );
+  const fileByContract = new Map();
+  const fileByCase = new Map();
+  for (const f of fileRows) {
+    const cid = Number(f.contract_id || 0);
+    const caseId = Number(f.renewal_case_id || 0);
+    if (cid && !fileByContract.has(cid)) fileByContract.set(cid, f);
+    if (caseId && !fileByCase.has(caseId)) fileByCase.set(caseId, f);
+  }
 
   const contracts = await Promise.all(
     rows.map(async (row) => {
-      const filePath = resolveOfficialFilePath(row.official_file_path);
-      if (!filePath) return null;
-
-      try {
-        await fs.promises.access(filePath, fs.constants.R_OK);
-      } catch {
+      const cid = Number(row.id);
+      const sig = sigByContract.get(cid) || null;
+      const cf =
+        fileByContract.get(cid) ||
+        (row.renewal_case_id ? fileByCase.get(Number(row.renewal_case_id)) : null) ||
+        null;
+      const hasSigFile = Boolean(sig?.official_signature_id && sig?.official_file_path);
+      const storedPath = hasSigFile ? sig.official_file_path : cf?.renewal_file_path;
+      const readablePath = await resolveReadableMyContractFile(storedPath);
+      if (hasSigFile && !readablePath && row.approval_status !== "SIGNED") {
         return null;
       }
+      const signedAt = sig?.signature_signed_at || row.contract_signed_at || null;
+      const official = readablePath
+        ? {
+            signature_id: sig?.official_signature_id
+              ? Number(sig.official_signature_id)
+              : cf?.renewal_file_id
+                ? Number(cf.renewal_file_id)
+                : null,
+            file_name: hasSigFile ? sig.official_file_name : cf.renewal_file_name,
+            mime_type: hasSigFile ? sig.official_mime_type : cf.renewal_mime_type,
+            version_no: Number(
+              (hasSigFile ? sig.official_version_no : cf?.renewal_version_no) || 1,
+            ),
+            signed_at: signedAt,
+            signer_name: sig?.signer_name || row.signed_by_company_name || null,
+            signature_method: sig?.signature_method || "RENEWAL_ARCHIVE",
+          }
+        : null;
 
       return {
-        id: Number(row.id),
+        id: cid,
         contract_code: row.contract_code,
         employee_code: row.employee_code,
         full_name: row.full_name,
         contract_type: row.contract_type,
         start_date: row.start_date,
         end_date: row.end_date,
+        effective_date: row.effective_date || null,
         signed_salary: row.signed_salary,
         insurance_salary: row.insurance_salary,
         status: row.status,
         approval_status: row.approval_status,
+        is_superseded: Boolean(Number(row.is_superseded) || row.superseded_at),
+        superseded_at: row.superseded_at || null,
+        renewed_to_contract_id: row.renewed_to_contract_id
+          ? Number(row.renewed_to_contract_id)
+          : null,
+        renewed_to_contract_code: row.renewed_to_contract_code || null,
+        previous_contract_id: row.previous_contract_id
+          ? Number(row.previous_contract_id)
+          : null,
+        previous_contract_code: row.previous_contract_code || null,
+        renewal_case_id: row.renewal_case_id ? Number(row.renewal_case_id) : null,
+        renewal_case_code: row.renewal_case_code || null,
+        is_renewed_contract: Boolean(row.previous_contract_id || row.renewal_case_id),
         note: row.note,
-        official: {
-          signature_id: Number(row.official_signature_id),
-          file_name: row.official_file_name,
-          mime_type: row.official_mime_type,
-          version_no: Number(row.official_version_no || 0),
-          signed_at: row.signed_at,
-          signer_name: row.signer_name,
-          signature_method: row.signature_method,
-        },
+        signed_at: signedAt,
+        official,
       };
     }),
   );
@@ -2522,64 +2743,75 @@ export const getMyOfficialContractFile = async (
   const contractPk = parsePositiveInt(contractId);
   if (!contractPk) return { notFound: true };
 
-  const conditions = [
-    "c.id = ?",
-    "c.employee_id = ?",
-    "cs.result = 'SUCCESS'",
-    "cs.official_file_path IS NOT NULL",
-    "cs.official_file_name IS NOT NULL",
-  ];
-  const params = [contractPk, employeeId];
-  const requestedSignatureId = parsePositiveInt(signatureId);
-
-  if (requestedSignatureId) {
-    conditions.push("cs.id = ?");
-    params.push(requestedSignatureId);
-  }
-
-  const [rows] = await db.query(
-    `SELECT
-      c.id AS contract_id,
-      c.contract_code,
-      cs.id AS signature_id,
-      cs.official_file_path,
-      cs.official_file_name,
-      cs.mime_type,
-      cs.version_no,
-      cs.signed_at,
-      cs.signer_name,
-      cs.signature_method
-    FROM contracts c
-    INNER JOIN contract_signatures cs ON cs.contract_id = c.id
-    WHERE ${conditions.join(" AND ")}
-    ORDER BY cs.id DESC
-    LIMIT 1`,
-    params,
+  const [contractRows] = await db.query(
+    `SELECT c.id AS contract_id, c.contract_code, c.renewal_case_id,
+            DATE_FORMAT(c.signed_at, '%Y-%m-%d %H:%i:%s') AS contract_signed_at,
+            c.signed_by_company_name
+       FROM contracts c
+      WHERE c.id = ? AND c.employee_id = ?
+      LIMIT 1`,
+    [contractPk, employeeId],
   );
-  const row = rows[0];
+  const row = contractRows[0];
   if (!row) return { notFound: true };
 
-  const filePath = resolveOfficialFilePath(row.official_file_path);
-  if (!filePath) return { missingFile: true };
+  const requestedSignatureId = parsePositiveInt(signatureId);
+  const [sigRows] = await db.query(
+    `SELECT id AS signature_id, official_file_path, official_file_name,
+            mime_type, version_no, signed_at, signer_name, signature_method
+       FROM contract_signatures
+      WHERE contract_id = ?
+        AND result = 'SUCCESS'
+        AND official_file_path IS NOT NULL
+        AND official_file_name IS NOT NULL
+        ${requestedSignatureId ? "AND id = ?" : ""}
+      ORDER BY id DESC
+      LIMIT 1`,
+    requestedSignatureId ? [contractPk, requestedSignatureId] : [contractPk],
+  );
+  const sig = sigRows[0] || null;
 
-  try {
-    await fs.promises.access(filePath, fs.constants.R_OK);
-  } catch {
-    return { missingFile: true };
+  let cf = null;
+  if (!sig) {
+    const fileParams = [contractPk];
+    let caseClause = "";
+    if (row.renewal_case_id) {
+      caseClause = " OR cf.renewal_case_id = ?";
+      fileParams.push(Number(row.renewal_case_id));
+    }
+    const [fileRows] = await db.query(
+      `SELECT cf.id AS renewal_file_id, cf.file_path AS renewal_file_path,
+              cf.file_name AS renewal_file_name, cf.mime_type AS renewal_mime_type,
+              cf.version_no AS renewal_version_no
+         FROM contract_files cf
+        WHERE (cf.contract_id = ?${caseClause})
+          AND cf.file_category IN ('RENEWAL_SIGNED', 'CONTRACT_OFFICIAL', 'RENEWAL_DRAFT')
+        ORDER BY FIELD(cf.file_category, 'RENEWAL_SIGNED', 'CONTRACT_OFFICIAL', 'RENEWAL_DRAFT'), cf.version_no DESC, cf.id DESC
+        LIMIT 1`,
+      fileParams,
+    );
+    cf = fileRows[0] || null;
   }
+
+  if (!sig && !cf) return { notFound: true };
+
+  const hasSigFile = Boolean(sig?.signature_id && sig?.official_file_path);
+  const storedPath = hasSigFile ? sig.official_file_path : cf?.renewal_file_path;
+  const filePath = await resolveReadableMyContractFile(storedPath);
+  if (!filePath) return { missingFile: true };
 
   return {
     filePath,
-    fileName: row.official_file_name,
-    mimeType: row.mime_type,
+    fileName: hasSigFile ? sig.official_file_name : cf.renewal_file_name,
+    mimeType: hasSigFile ? sig.mime_type : cf.renewal_mime_type,
     contractId: Number(row.contract_id),
     contractCode: row.contract_code,
     signature: {
-      id: Number(row.signature_id),
-      version_no: Number(row.version_no || 0),
-      signed_at: row.signed_at,
-      signer_name: row.signer_name,
-      signature_method: row.signature_method,
+      id: Number(sig?.signature_id || cf?.renewal_file_id),
+      version_no: Number((hasSigFile ? sig.version_no : cf?.renewal_version_no) || 1),
+      signed_at: sig?.signed_at || row.contract_signed_at || null,
+      signer_name: sig?.signer_name || row.signed_by_company_name || null,
+      signature_method: sig?.signature_method || "RENEWAL_ARCHIVE",
     },
   };
 };
@@ -3966,9 +4198,9 @@ export const getContractSummary = async (user, filters = {}) => {
   const [rows] = await db.query(
     `SELECT
       COUNT(*) AS total_count,
-      SUM(CASE WHEN c.status = 'ACTIVE' THEN 1 ELSE 0 END) AS active_count,
-      SUM(CASE WHEN c.status = 'EXPIRING_SOON' THEN 1 ELSE 0 END) AS expiring_count,
-      SUM(CASE WHEN c.status = 'EXPIRED' THEN 1 ELSE 0 END) AS expired_count,
+      SUM(CASE WHEN c.status = 'ACTIVE' AND ${NOT_RENEWED_EXPIRING_SQL} THEN 1 ELSE 0 END) AS active_count,
+      SUM(CASE WHEN c.status = 'EXPIRING_SOON' AND ${NOT_RENEWED_EXPIRING_SQL} THEN 1 ELSE 0 END) AS expiring_count,
+      SUM(CASE WHEN c.status = 'EXPIRED' AND ${NOT_RENEWED_EXPIRING_SQL} THEN 1 ELSE 0 END) AS expired_count,
       SUM(CASE
         WHEN c.status = 'TERMINATED'
           AND EXISTS (
@@ -4066,7 +4298,7 @@ export const getContractFilterOptions = async (user, canManage) => {
         c.status
       FROM contracts c
       INNER JOIN employees e ON e.id = c.employee_id
-      WHERE ${scope.clause} AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')
+      WHERE ${scope.clause} AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED') AND ${NOT_RENEWED_EXPIRING_SQL}
       ORDER BY c.end_date IS NULL ASC, c.end_date ASC, e.employee_code ASC`,
       scope.params,
     );

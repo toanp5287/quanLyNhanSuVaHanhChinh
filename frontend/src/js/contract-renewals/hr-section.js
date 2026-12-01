@@ -2,8 +2,14 @@ export const renderContractRenewalSection = () => `
 <section id="contractRenewalSection" class="bg-surface-container-lowest rounded-lg shadow-sm overflow-hidden border border-surface-variant">
   <div class="px-space-md py-space-md border-b border-surface-variant flex flex-col lg:flex-row lg:items-center justify-between gap-space-sm">
     <div>
-      <h2 class="font-headline-sm text-headline-sm text-on-surface font-bold">Quản lý tái ký hợp đồng</h2>
-      <p class="font-body-sm text-body-sm text-on-surface-variant">Ứng viên tái ký từ HĐ xác định thời hạn trong khoảng lọc. Chọn một hợp đồng để mở trang tái ký riêng và xử lý các bước tiếp theo.</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 class="font-headline-sm text-headline-sm text-on-surface font-bold">Quản lý tái ký hợp đồng</h2>
+        <button id="crOpenHistoryBtn" type="button" class="inline-flex items-center gap-1 h-8 px-3 rounded border border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm font-semibold transition-colors">
+          <span class="material-symbols-outlined text-[16px]">history</span>
+          <span>Lịch sử tái ký</span>
+        </button>
+      </div>
+      <p class="font-body-sm text-body-sm text-on-surface-variant mt-1">Ứng viên tái ký từ HĐ xác định thời hạn trong khoảng lọc. Chọn một hợp đồng để mở trang tái ký riêng và xử lý các bước tiếp theo.</p>
       <p id="crStatNote" class="font-label-sm text-label-sm text-on-surface-variant mt-1"></p>
     </div>
     <div class="grid grid-cols-2 md:grid-cols-4 gap-2 min-w-[320px]">
@@ -27,9 +33,16 @@ export const renderContractRenewalSection = () => `
     </div>
   </div>
   <div class="overflow-x-auto">
-    <table class="w-full text-left border-collapse">
-      <thead><tr class="bg-surface-container-high text-on-surface font-label-md text-label-md uppercase tracking-wider">
-        <th class="min-w-[120px] px-3 py-2.5">Mã HĐ</th><th class="min-w-[180px] px-3 py-2.5">Nhân viên</th><th class="min-w-[140px] px-3 py-2.5">Phòng ban</th><th class="min-w-[170px] px-3 py-2.5">Loại HĐ</th><th class="min-w-[130px] px-3 py-2.5">Ngày hết hạn</th><th class="min-w-[110px] px-3 py-2.5">Trạng thái</th><th class="min-w-[90px] px-3 py-2.5 text-center">Số lần ký</th><th class="min-w-[120px] px-3 py-2.5 text-right">Lương ký</th><th class="min-w-[220px] px-3 py-2.5 text-center">Thao tác</th>
+    <table class="w-full text-left border-collapse table-auto">
+      <thead><tr class="bg-surface-container-high text-on-surface font-label-sm text-label-sm uppercase tracking-wide">
+        <th class="px-2.5 py-2 whitespace-nowrap">Mã HĐ</th>
+        <th class="px-2.5 py-2 whitespace-nowrap">Nhân viên / Phòng ban</th>
+        <th class="px-2.5 py-2 whitespace-nowrap">Loại HĐ</th>
+        <th class="px-2.5 py-2 whitespace-nowrap">Hết hạn</th>
+        <th class="px-2.5 py-2 whitespace-nowrap">Trạng thái</th>
+        <th class="px-2 py-2 text-center whitespace-nowrap">Lần ký</th>
+        <th class="px-2.5 py-2 text-right whitespace-nowrap">Lương ký</th>
+        <th class="sticky right-0 bg-surface-container-high border-l border-surface-variant/60 px-2.5 py-2 text-center whitespace-nowrap w-[92px]">Thao tác</th>
       </tr></thead>
       <tbody id="crBody" class="font-body-sm text-body-sm divide-y divide-surface-container-high"></tbody>
     </table>

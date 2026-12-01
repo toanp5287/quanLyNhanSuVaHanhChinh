@@ -13,6 +13,7 @@ import {
   resetContractRenewalSectionState,
 } from "./contract-renewals-ui.js";
 import { openRenewalListModal } from "./contract-renewal-modal.js";
+import { canManageContractRenewals } from "./contract-renewals/permissions.js";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
@@ -77,6 +78,7 @@ const STATUS_BADGES = {
   EXPIRING_SOON: { label: "Sắp hết hạn", badge: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
   EXPIRED: { label: "Quá hạn", badge: "bg-red-50 text-red-700", dot: "bg-red-500" },
   TERMINATED: { label: "Đã chấm dứt", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
+  SUPERSEDED: { label: "Đã tái ký (HĐ cũ)", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
 };
 
 const APPROVAL_ACTION_META = {
@@ -152,6 +154,7 @@ const state = {
   options: { departments: [], contract_types: [], employees: [], renewable_contracts: [] },
   contracts: [],
   canManage: false,
+  canRenew: false,
   canApprove: false,
   canSign: false,
   currentUser: null,
@@ -520,7 +523,7 @@ const renderPermissionControls = () => {
 
   buttons.forEach((id) => {
     const button = document.getElementById(id);
-    if (button) button.hidden = !state.canManage;
+    if (button) button.hidden = id === "btnRenewContract" ? !state.canRenew : !state.canManage;
   });
 
   const pendingCard = document.getElementById("contractPendingCard");
@@ -585,19 +588,24 @@ const renderRows = () => {
   tbody.innerHTML = state.contracts
     .map((contract) => {
       const approvalStatus = contract.approval_status || "DRAFT";
+      const isSuperseded = Boolean(Number(contract.is_superseded) || contract.superseded_at);
       const isPending = approvalStatus === "PENDING_APPROVAL";
       const isPendingSign = approvalStatus === "APPROVED";
       const isSigned = approvalStatus === "SIGNED";
-      const statusKey = ["PENDING_APPROVAL", "REJECTED", "APPROVED", "SIGNED"].includes(
-        approvalStatus,
-      )
-        ? approvalStatus
-        : contract.status;
+      const statusKey = isSuperseded
+        ? "SUPERSEDED"
+        : ["PENDING_APPROVAL", "REJECTED", "APPROVED", "SIGNED"].includes(approvalStatus)
+          ? approvalStatus
+          : contract.status;
       const status = STATUS_BADGES[statusKey] || STATUS_BADGES.TERMINATED;
       const isRejected = approvalStatus === "REJECTED";
       const note = contract.note
         ? `<span title="${escapeHtml(contract.note)}">${escapeHtml(truncate(contract.note))}</span>`
         : '<span class="text-on-surface-variant">—</span>';
+      const supersededNote =
+        isSuperseded && contract.renewed_to_contract_code
+          ? `<div class="mt-1 font-label-sm text-label-sm text-primary">Đã chuyển sang ${escapeHtml(contract.renewed_to_contract_code)}</div>`
+          : "";
       const rejectionNote = isRejected
         ? `<div class="mt-1 text-error font-label-sm text-label-sm" title="${escapeHtml(contract.rejection_reason || "")}">Lý do: ${escapeHtml(truncate(contract.rejection_reason || "—"))}</div>
            ${contract.revision_request ? `<div class="mt-0.5 text-amber-700 font-label-sm text-label-sm" title="${escapeHtml(contract.revision_request)}">Yêu cầu: ${escapeHtml(truncate(contract.revision_request))}</div>` : ""}`
@@ -614,7 +622,7 @@ const renderRows = () => {
             : '<span class="text-on-surface-variant">—</span>';
 
       const manageActions =
-        state.canManage && contract.status !== "TERMINATED"
+        state.canManage && !isSuperseded && contract.status !== "TERMINATED"
           ? `<button type="button" class="w-8 h-8 rounded hover:bg-surface-container-high text-primary flex items-center justify-center" data-contract-action="renew" data-contract-id="${escapeHtml(contract.id)}" title="Gia hạn / Tái ký">
               <span class="material-symbols-outlined text-[18px]">autorenew</span>
             </button>`
@@ -671,7 +679,7 @@ const renderRows = () => {
               ${status.label}
             </span>
           </td>
-          <td class="px-3 py-3 text-on-surface-variant max-w-[220px]">${note}${rejectionNote}</td>
+          <td class="px-3 py-3 text-on-surface-variant max-w-[220px]">${note}${supersededNote}${rejectionNote}</td>
           <td class="px-3 py-3 text-center">${actions}</td>
         </tr>
       `;
@@ -1795,6 +1803,13 @@ const getDurationText = (startDate, endDate) => {
 };
 
 const getRemainingText = (contract) => {
+  if (Number(contract.is_superseded) || contract.superseded_at) {
+    return {
+      label: "Đã tái ký (HĐ cũ)",
+      className: "text-on-surface-variant",
+    };
+  }
+
   if (contract.status === "TERMINATED") {
     return {
       label: "Đã chấm dứt",
@@ -1837,7 +1852,10 @@ const renderDetailTabs = () => {
 };
 
 const renderDetailInfoTab = (contract) => {
-  const status = STATUS_BADGES[contract.status] || STATUS_BADGES.TERMINATED;
+  const isSuperseded = Boolean(Number(contract.is_superseded) || contract.superseded_at);
+  const status = isSuperseded
+    ? STATUS_BADGES.SUPERSEDED
+    : STATUS_BADGES[contract.status] || STATUS_BADGES.TERMINATED;
   const remaining = getRemainingText(contract);
   const employeeMeta = [contract.position_title, contract.department_name]
     .filter(Boolean)
@@ -1849,9 +1867,20 @@ const renderDetailInfoTab = (contract) => {
     state.detailApproval?.submitted_by_name || latestSubmission?.submitted_by_name;
   const versionId =
     state.detailApproval?.version_id || latestSubmission?.version_id;
+  const supersededBanner = isSuperseded
+    ? `
+      <div class="rounded-lg border border-primary/25 bg-primary-fixed/30 px-space-md py-space-sm flex flex-wrap items-center justify-between gap-space-sm">
+        <div class="font-body-sm text-body-sm text-on-surface">
+          <span class="font-semibold">Hợp đồng cũ đã được tái ký:</span>
+          ${contract.renewed_to_contract_code ? `đã thay thế bởi hợp đồng mới <span class="font-semibold text-primary">${escapeHtml(contract.renewed_to_contract_code)}</span>.` : "hồ sơ cũ và lịch sử vẫn được lưu giữ để tra cứu."}
+        </div>
+        ${contract.renewed_to_contract_id ? `<button type="button" class="h-8 px-3 rounded bg-primary text-on-primary font-label-sm text-label-sm font-semibold hover:opacity-90" data-open-contract-id="${escapeHtml(contract.renewed_to_contract_id)}">Xem hợp đồng mới</button>` : ""}
+      </div>`
+    : "";
 
   return `
     <div class="flex flex-col gap-space-md">
+      ${supersededBanner}
       <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
         <div class="flex items-center gap-space-md min-w-0">
           <span class="w-12 h-12 rounded-full bg-primary-fixed text-on-primary-fixed flex items-center justify-center font-headline-sm text-headline-sm font-bold shrink-0">${escapeHtml(getInitials(contract.full_name))}</span>
@@ -2514,7 +2543,11 @@ const renderContractDetail = () => {
   }
 
   const canAct =
-    Boolean(contract) && state.canManage && contract.status !== "TERMINATED";
+    Boolean(contract) &&
+    state.canManage &&
+    contract.status !== "TERMINATED" &&
+    !Number(contract.is_superseded) &&
+    !contract.superseded_at;
   const renewButton = document.getElementById("contractDetailRenew");
 
   if (renewButton) {
@@ -3756,6 +3789,7 @@ const loadContracts = async (user) => {
       Boolean(payload.can_manage) &&
       hasPermission("HR.CONTRACT_MANAGE", user) &&
       hasPermission("HR.PROFILE_MANAGE", user);
+    state.canRenew = canManageContractRenewals(user);
     state.canApprove = Boolean(payload.can_approve);
   state.canSign =
     Boolean(payload.can_sign) &&
@@ -4342,6 +4376,13 @@ const bindEvents = (user) => {
     ?.addEventListener("click", (event) => {
       if (event.target.closest("[data-detail-retry]")) {
         refreshContractDetail();
+        return;
+      }
+
+      const openReplacementBtn = event.target.closest("[data-open-contract-id]");
+      if (openReplacementBtn) {
+        const nextId = Number(openReplacementBtn.dataset.openContractId);
+        if (nextId > 0) openContractDetail(nextId, "info");
         return;
       }
 

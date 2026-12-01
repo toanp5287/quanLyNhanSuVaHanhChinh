@@ -169,6 +169,16 @@ export const ensureNotificationSchema = async () => {
 
 const streams = new Map();
 
+const parsePayload = (raw) => {
+  if (!raw) return {};
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw) || {};
+  } catch {
+    return {};
+  }
+};
+
 const normalizeNotification = (row) => ({
   id: row.id,
   title: row.title,
@@ -183,10 +193,12 @@ const normalizeNotification = (row) => ({
         : "INDIVIDUAL",
   target_department_id: row.target_department_id ?? null,
   target_role_id: row.target_role_id ?? null,
+  target_type: row.target_type || null,
+  target_id: row.target_id ?? null,
   priority: row.priority,
   priority_rank: Number(row.priority_rank ?? PRIORITY_RANK[row.priority] ?? 2),
   display_mode: row.display_mode || DISPLAY_MODE[row.priority] || "TOAST",
-  payload: row.payload || {},
+  payload: parsePayload(row.payload),
   action_url: row.action_url || null,
   action_label: row.action_label || null,
   require_action: Boolean(row.require_action),
@@ -541,26 +553,39 @@ export const getBootstrap = async (user) => {
 
   const [rows] = await db.query(
     `SELECT * FROM notifications
-      WHERE recipient_user_id = ? AND is_read = 0 AND is_resolved = 0
+      WHERE recipient_user_id = ?
         AND (expires_at IS NULL OR expires_at > NOW())
-      ORDER BY priority_rank DESC, created_at DESC
-      LIMIT 100`,
+      ORDER BY (is_resolved = 0 AND require_action = 1) DESC,
+               is_read ASC,
+               priority_rank DESC,
+               created_at DESC
+      LIMIT 50`,
     [user.user_id],
   );
-  const unread = rows.map(normalizeNotification);
-  for (const item of unread) {
-    if (item.priority === "CRITICAL") blockingAlerts.push(item);
+  const allNotifications = rows.map(normalizeNotification);
+  for (const item of allNotifications) {
+    if (item.priority === "CRITICAL" && !item.is_resolved) {
+      blockingAlerts.push(item);
+    }
   }
   const [countRows] = await db.query(
     `SELECT COUNT(*) AS total FROM notifications
-      WHERE recipient_user_id = ? AND is_read = 0 AND is_resolved = 0
+      WHERE recipient_user_id = ?
+        AND (is_read = 0 OR (require_action = 1 AND is_resolved = 0))
         AND (expires_at IS NULL OR expires_at > NOW())`,
     [user.user_id],
   );
+  const pendingReminders = allNotifications.filter(
+    (item) =>
+      item.priority !== "CRITICAL" &&
+      !item.is_resolved &&
+      (item.require_action || (!item.is_read && item.display_mode === "MODAL")),
+  );
   return {
     blocking_alerts: blockingAlerts,
-    startup_popup: unread.find((item) => item.display_mode === "MODAL") || null,
-    notifications: unread,
+    startup_popup: pendingReminders[0] || null,
+    pending_reminders: pendingReminders.slice(0, 3),
+    notifications: allNotifications,
     unread_count: Number(countRows[0]?.total || 0) + (blockingAlerts.length ? 1 : 0),
   };
 };
@@ -569,15 +594,24 @@ export const listNotifications = async (user, filters = {}) => {
   await ensureNotificationSchema();
   const params = [user.user_id];
   let condition = "recipient_user_id = ?";
-  if (filters.unread === "true" || filters.unread === true) condition += " AND is_read = 0";
+  if (filters.unread === "true" || filters.unread === true) {
+    condition += " AND (is_read = 0 OR (require_action = 1 AND is_resolved = 0))";
+  }
   const [rows] = await db.query(
     `SELECT * FROM notifications WHERE ${condition}
-      ORDER BY priority_rank DESC, created_at DESC LIMIT 200`,
+      ORDER BY (is_resolved = 0 AND require_action = 1) DESC,
+               is_read ASC,
+               priority_rank DESC,
+               created_at DESC
+      LIMIT 200`,
     params,
   );
   const [countRows] = await db.query(
-    `SELECT COUNT(*) AS total FROM notifications WHERE ${condition}`,
-    params,
+    `SELECT COUNT(*) AS total
+       FROM notifications
+      WHERE recipient_user_id = ?
+        AND (is_read = 0 OR (require_action = 1 AND is_resolved = 0))`,
+    [user.user_id],
   );
   return { notifications: rows.map(normalizeNotification), unread_count: Number(countRows[0]?.total || 0) };
 };

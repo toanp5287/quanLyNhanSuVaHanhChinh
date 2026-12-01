@@ -1,9 +1,5 @@
 import homeHtml from "../../pages/home.html?raw";
-import {
-  getToken,
-  getCurrentUser,
-  hasPermission,
-} from "../../services/auth.service.js";
+import { getToken, getCurrentUser } from "../../services/auth.service.js";
 import { setupShell } from "../home.js";
 import { mountBell } from "../notifications.js";
 import { initContractRenewalPage } from "../contract-renewal-page.js";
@@ -13,6 +9,7 @@ import {
   openRenewalModal,
 } from "../contract-renewal-modal.js";
 import { getContractRenewalRoute } from "./route.js";
+import { canManageContractRenewals } from "../contract-renewals-ui.js";
 
 let lastHandledHash = "";
 let lastContractId = null;
@@ -31,13 +28,13 @@ const mountShell = () => {
   return true;
 };
 
-const handleRenewalRoute = (route) => {
+const handleRenewalRoute = (route, force = false) => {
   const hash = window.location.hash;
-  if (lastHandledHash === hash) return;
+  if (!force && lastHandledHash === hash) return;
   lastHandledHash = hash;
   const user = getCurrentUser();
-  if (!user || !hasPermission("HR.CONTRACT_MANAGE", user)) {
-    window.location.hash = "#/hop-dong";
+  if (!canManageContractRenewals(user)) {
+    window.location.hash = user?.data_scope === "SELF" ? "#/ho-so-ca-nhan" : "#/hop-dong";
     return;
   }
   if (!mountShell()) return;
@@ -64,6 +61,11 @@ window.addEventListener(
   },
   true,
 );
+
+window.addEventListener("hrm:renewal-route-refresh", () => {
+  const route = getContractRenewalRoute(window.location.hash);
+  if (route) handleRenewalRoute(route, true);
+});
 
 window.addEventListener(
   "hrm:open-contract",

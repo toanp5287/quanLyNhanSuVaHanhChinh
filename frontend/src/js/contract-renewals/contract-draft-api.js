@@ -7,8 +7,26 @@ const key = (prefix) =>
 export const fetchContractDraft = (caseId) =>
   api.get(`/contract-renewals/drafts/${encodeURIComponent(caseId)}`);
 
+export const fetchEmployeeContractDraft = (caseId) =>
+  api.get(`/contract-renewals/me/drafts/${encodeURIComponent(caseId)}`);
+
 export const fetchContractDraftHistory = (caseId) =>
   api.get(`/contract-renewals/drafts/${encodeURIComponent(caseId)}/history`);
+
+export const downloadContractDraftFile = async (caseId, fileId, fileName = "hop-dong-tai-ky.pdf") => {
+  const res = await api.get(
+    `/contract-renewals/drafts/${encodeURIComponent(caseId)}/files/${encodeURIComponent(fileId)}/download`,
+    { responseType: "blob" },
+  );
+  const url = URL.createObjectURL(res.data);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 
 const postAction = (caseId, path, payload, prefix) => {
   const idempotencyKey = payload.idempotency_key || key(prefix);
@@ -25,16 +43,32 @@ export const assignDraftWriter = (caseId, payload) =>
 export const respondDraftAssignment = (caseId, payload) =>
   postAction(caseId, "assignment-response", payload, "cr-draft-response");
 
-export const saveDraftVersion = (caseId, payload, file) => {
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("change_note", payload.change_note || "");
-  formData.append("expected_updated_at", payload.expected_updated_at || "");
-  formData.append("idempotency_key", payload.idempotency_key || key("cr-draft-file"));
+export const saveDraftVersion = (caseId, payload, file = null) => {
+  const idempotencyKey = payload.idempotency_key || key("cr-draft-file");
+  const fields = {
+    contract_type: payload.contract_type || "",
+    start_date: payload.start_date || "",
+    end_date: payload.end_date || "",
+    signed_salary: payload.signed_salary ?? "",
+    insurance_salary: payload.insurance_salary ?? "",
+    change_note: payload.change_note || "",
+    expected_updated_at: payload.expected_updated_at || "",
+    idempotency_key: idempotencyKey,
+  };
+  if (file) {
+    const formData = new FormData();
+    formData.append("file", file);
+    Object.entries(fields).forEach(([k, v]) => formData.append(k, String(v)));
+    return api.post(
+      `/contract-renewals/drafts/${encodeURIComponent(caseId)}/version`,
+      formData,
+      { headers: { "X-Idempotency-Key": idempotencyKey } },
+    );
+  }
   return api.post(
     `/contract-renewals/drafts/${encodeURIComponent(caseId)}/version`,
-    formData,
-    { headers: { "X-Idempotency-Key": formData.get("idempotency_key") } },
+    fields,
+    { headers: { "X-Idempotency-Key": idempotencyKey } },
   );
 };
 
@@ -52,3 +86,34 @@ export const markSigningReady = (caseId, payload) =>
 
 export const recordSignatureReference = (caseId, payload) =>
   postAction(caseId, "signature", payload, "cr-signature");
+
+export const completeRenewalSigning = (caseId, payload, file = null) => {
+  const idempotencyKey = payload.idempotency_key || key("cr-complete-signing");
+  const fields = {
+    contract_type: payload.contract_type || "",
+    start_date: payload.start_date || "",
+    end_date: payload.end_date || "",
+    signed_salary: payload.signed_salary ?? "",
+    insurance_salary: payload.insurance_salary ?? "",
+    company_signer_user_id: payload.company_signer_user_id || "",
+    signed_at: payload.signed_at || "",
+    note: payload.note || "",
+    expected_updated_at: payload.expected_updated_at || "",
+    idempotency_key: idempotencyKey,
+  };
+  if (file) {
+    const formData = new FormData();
+    formData.append("file", file);
+    Object.entries(fields).forEach(([k, v]) => formData.append(k, String(v)));
+    return api.post(
+      `/contract-renewals/drafts/${encodeURIComponent(caseId)}/complete-signing`,
+      formData,
+      { headers: { "X-Idempotency-Key": idempotencyKey } },
+    );
+  }
+  return api.post(
+    `/contract-renewals/drafts/${encodeURIComponent(caseId)}/complete-signing`,
+    fields,
+    { headers: { "X-Idempotency-Key": idempotencyKey } },
+  );
+};

@@ -65,13 +65,16 @@ export const buildAttendanceSection = async (context, permissions) => {
 export const buildEvaluationSection = async (context, permissions) => {
   if (!permissions.view_evaluation) return unavailable();
   const logs = await safeRead(
-    `SELECT action_code,
-            DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS evaluated_at,
-            payload_after
-       FROM contract_renewal_logs
-      WHERE renewal_case_id = ?
-        AND action_code IN (?, ?)
-      ORDER BY created_at DESC, id DESC
+    `SELECT l.action_code,
+            DATE_FORMAT(l.created_at, '%Y-%m-%d %H:%i:%s') AS evaluated_at,
+            l.payload_after,
+            COALESCE(ev.full_name, u.username) AS evaluator_name
+       FROM contract_renewal_logs l
+       LEFT JOIN users u ON u.id = l.actor_user_id
+       LEFT JOIN employees ev ON ev.id = u.employee_id
+      WHERE l.renewal_case_id = ?
+        AND l.action_code IN (?, ?)
+      ORDER BY l.created_at DESC, l.id DESC
       LIMIT 20`,
     [
       context.caseId,
@@ -83,6 +86,7 @@ export const buildEvaluationSection = async (context, permissions) => {
   return mapSection(logs, (row) => ({
     action_code: row.action_code,
     evaluated_at: row.evaluated_at,
+    evaluator_name: row.evaluator_name || null,
     result: parseJson(row.payload_after),
   }));
 };
@@ -132,14 +136,26 @@ export const buildCurrentCaseSection = async (context) => {
     case_status: row.case_status,
     current_stage: row.current_stage,
     proposal_status: row.proposal_status,
+    cb_review_status: row.cb_review_status,
+    approval_status: row.approval_status,
     draft_status: row.draft_status,
     employee_review_status: row.employee_review_status,
     sign_status: row.sign_status,
     completion_status: row.completion_status,
+    result_code: row.result_code,
+    closed_reason: row.closed_reason,
     employee_intent: row.employee_intent,
     employee_intent_note: row.employee_intent_note,
     employee_responded_at: row.employee_responded_at,
     response_due_at: row.response_due_at,
+    manager_recommendation: row.manager_recommendation,
+    manager_reason: row.manager_reason,
+    manager_evaluated_at: row.manager_evaluated_at,
+    manager_employee_id_snapshot: row.manager_employee_id_snapshot,
+    manager_code: row.manager_code,
+    manager_name: row.manager_name,
+    manager_user_id: row.manager_user_id,
+    manager_username: row.manager_username,
     new_contract_id: row.new_contract_id,
     completed_at: row.completed_at,
     updated_at: row.case_updated_at,
@@ -154,6 +170,9 @@ export const buildCurrentCaseSection = async (context) => {
       .at(-1);
     summary.intent_request_sent_at = intentLog?.created_at || null;
     summary.intent_requester_name = intentLog?.actor_name || null;
+    summary.intent_recipient_name = intentLog?.recipient_name || null;
+    summary.intent_request_content = intentLog?.request_content || null;
+    summary.intent_log_id = intentLog?.log_id || null;
     summary.employee_responder_name = responseLog?.actor_name || null;
     summary.employee_responder_user_id = responseLog?.actor_user_id || null;
     summary.employee_responder_employee_id =
