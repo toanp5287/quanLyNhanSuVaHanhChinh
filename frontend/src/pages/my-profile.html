@@ -749,6 +749,26 @@
                   >
                 </summary>
                 <div
+                  class="hidden mb-space-sm rounded-lg border border-amber-300 bg-amber-50 px-space-md py-space-sm flex flex-wrap items-center justify-between gap-space-sm"
+                  id="myContractsPendingBanner"
+                >
+                  <div class="flex items-start gap-2.5 text-amber-950">
+                    <span class="material-symbols-outlined text-[20px] text-amber-700 mt-0.5">edit_document</span>
+                    <div>
+                      <p class="font-label-md text-label-md font-bold" id="myContractsPendingTitle">Bạn có hợp đồng mới chờ xem xét & ký xác nhận</p>
+                      <p class="font-body-sm text-body-sm text-amber-900" id="myContractsPendingDesc">Vui lòng kiểm tra nội dung hợp đồng, ký xác nhận hoặc gửi yêu cầu chỉnh sửa/bổ sung cho HR.</p>
+                    </div>
+                  </div>
+                  <button
+                    class="h-8 px-space-md rounded bg-amber-600 text-white hover:bg-amber-700 font-label-md text-label-md inline-flex items-center gap-1.5"
+                    id="btnQuickSignMyContract"
+                    type="button"
+                  >
+                    <span class="material-symbols-outlined text-[16px]">draw</span>
+                    <span>Xem &amp; Ký ngay</span>
+                  </button>
+                </div>
+                <div
                   class="mb-space-md overflow-x-auto rounded border border-surface-variant"
                 >
                   <table class="w-full text-left">
@@ -1193,6 +1213,171 @@
               </button>
             </div>
           </form>
+        </div>
+      </div>
+    </div>
+
+    <div
+      class="hidden fixed inset-0 z-[145] items-center justify-center bg-black/50 p-4"
+      id="modal-my-contract-sign"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="myContractSignTitle"
+    >
+      <div class="w-full max-w-5xl rounded-xl bg-surface-container-lowest shadow-2xl max-h-[95vh] overflow-hidden flex flex-col">
+        <div class="flex items-start justify-between gap-space-md px-space-lg py-space-md border-b border-surface-variant">
+          <div>
+            <h3 class="font-headline-sm text-headline-sm font-bold text-on-surface" id="myContractSignTitle">Xem xét &amp; Ký hợp đồng lao động</h3>
+            <p class="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">Xác nhận nội bộ dành cho Người lao động (Bên B)</p>
+          </div>
+          <button class="w-8 h-8 rounded hover:bg-surface-container text-on-surface-variant flex items-center justify-center" id="btnCloseMyContractSign" type="button" title="Đóng">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <div class="p-space-lg flex flex-col gap-space-md overflow-y-auto">
+          <div class="rounded-lg bg-surface-container-low p-space-md grid grid-cols-1 sm:grid-cols-3 gap-space-sm">
+            <div>
+              <span class="block font-label-sm text-label-sm text-on-surface-variant">Mã hợp đồng</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="myContractSignCode">—</span>
+            </div>
+            <div>
+              <span class="block font-label-sm text-label-sm text-on-surface-variant">Loại hợp đồng</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="myContractSignType">—</span>
+            </div>
+            <div>
+              <span class="block font-label-sm text-label-sm text-on-surface-variant">Phiên bản gửi ký</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="myContractSignVersion">—</span>
+            </div>
+          </div>
+          <div class="rounded-lg border border-sky-300 bg-sky-50 p-space-md font-body-sm text-body-sm text-sky-900" id="myContractSignGuideBanner">
+            Hệ thống sẽ tự động đặt chữ ký vào phần dưới mục <strong>BÊN B (Người lao động)</strong> trong file PDF hợp đồng. Bạn có thể kéo chỉnh vị trí nếu cần, hoặc bấm <strong>Yêu cầu bổ sung</strong> nếu phát hiện sai sót.
+          </div>
+          <div id="myContractSignErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-md"></div>
+          <div class="flex flex-col gap-space-sm">
+            <div class="flex items-center justify-between gap-space-sm flex-wrap">
+              <span class="font-label-md text-label-md font-semibold text-on-surface">Bản xem trước PDF hợp đồng</span>
+              <div class="flex items-center gap-1 flex-wrap justify-end">
+                <button class="h-8 px-2.5 rounded border border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1" id="btnSnapMySignPartyB" type="button" title="Đặt tự động dưới mục Bên B">
+                  <span class="material-symbols-outlined text-[15px]">my_location</span>
+                  <span>Dưới mục Bên B</span>
+                </button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnMySignPrevPage" type="button">Trước</button>
+                <span class="font-body-sm text-body-sm text-on-surface-variant min-w-[72px] text-center" id="mySignPageInfo">Trang -/-</span>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnMySignNextPage" type="button">Sau</button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnMySignZoomOut" type="button">-</button>
+                <span class="font-body-sm text-body-sm text-on-surface-variant min-w-[52px] text-center" id="mySignZoomInfo">100%</span>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnMySignZoomIn" type="button">+</button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnMySignFitWidth" type="button">Fit</button>
+              </div>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2 overflow-auto max-h-[45vh]" id="mySignPreviewViewport">
+              <div class="relative mx-auto w-fit" id="mySignPreviewStage">
+                <canvas id="mySignPdfCanvas" class="block bg-white shadow-sm"></canvas>
+                <div id="mySignPlacement" class="absolute border-2 border-sky-600 bg-sky-200/20 cursor-move hidden" style="left:0;top:0;width:160px;height:68px;">
+                  <img id="mySignPlacementImg" alt="Chữ ký của tôi" class="w-full h-full object-contain pointer-events-none select-none" />
+                  <div id="mySignPlacementHandle" class="absolute -right-1.5 -bottom-1.5 w-3 h-3 bg-sky-600 border border-white cursor-se-resize"></div>
+                </div>
+              </div>
+            </div>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">Chữ ký được tự động đặt dưới mục <strong>BÊN B</strong>. Bạn có thể kéo để tinh chỉnh vị trí hoặc kéo góc để đổi kích thước.</p>
+          </div>
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-space-sm flex-wrap">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-label-md text-label-md font-semibold text-on-surface">Chữ ký của bạn (Bên B) <span class="text-error">*</span></span>
+                <span class="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant" id="mySignModeBadge">Đang kiểm tra chữ ký mẫu...</span>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button class="hidden h-8 px-space-sm rounded border border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1" id="btnUseMySavedSignature" type="button">
+                  <span class="material-symbols-outlined text-[16px]">verified</span>
+                  <span>Dùng chữ ký mẫu</span>
+                </button>
+                <button class="h-8 px-space-sm rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1" id="btnApplyMySignature" type="button">
+                  <span class="material-symbols-outlined text-[16px]">check_circle</span>
+                  <span>Xác nhận chữ ký</span>
+                </button>
+                <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" id="btnClearMySignature" type="button">
+                  <span class="material-symbols-outlined text-[16px]">ink_eraser</span>
+                  <span>Xóa chữ ký</span>
+                </button>
+              </div>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2">
+              <canvas id="mySignatureCanvas" class="block w-full h-40 rounded bg-white touch-none cursor-crosshair" style="touch-action:none;"></canvas>
+            </div>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="font-body-sm text-body-sm text-on-surface-variant" id="mySignModeHint">Ký trực tiếp vào khung rồi bấm <strong>Xác nhận chữ ký</strong> để chèn vào dưới mục <strong>BÊN B (Người lao động)</strong> trong file PDF.</p>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer font-body-sm text-body-sm text-on-surface" id="mySaveSignatureTemplateWrap">
+                <input class="w-4 h-4 accent-primary" id="mySaveSignatureTemplateCheck" type="checkbox" />
+                <span>Lưu làm chữ ký mẫu</span>
+              </label>
+            </div>
+          </div>
+          <label class="flex items-start gap-2 cursor-pointer">
+            <input class="mt-0.5 w-4 h-4 accent-primary" id="myConfirmSignCheck" type="checkbox" />
+            <span class="font-body-sm text-body-sm text-on-surface">Tôi xác nhận đã đọc kỹ nội dung, các điều khoản của hợp đồng lao động và đồng ý ký xác nhận với tư cách Người lao động (Bên B).</span>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label-md text-label-md font-semibold text-on-surface">Ghi chú / Mã tham chiếu <span class="font-body-sm text-body-sm text-on-surface-variant">(không bắt buộc)</span></span>
+            <input class="w-full h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-space-sm font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" id="mySignTransactionRef" maxlength="100" placeholder="Nhập ghi chú nếu có" type="text" />
+          </label>
+        </div>
+        <div class="px-space-lg py-space-md border-t border-surface-variant flex items-center justify-between gap-space-sm flex-wrap">
+          <button class="h-9 px-space-md rounded border border-error/40 bg-error-container/20 text-error hover:bg-error-container/40 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnOpenMyContractRevision" type="button">
+            <span class="material-symbols-outlined text-[18px]">edit_note</span>
+            <span>Yêu cầu bổ sung / Chỉnh sửa</span>
+          </button>
+          <div class="flex items-center gap-space-sm">
+            <button class="h-9 px-space-md rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md" id="btnCancelMyContractSign" type="button">Đóng</button>
+            <button class="h-9 px-space-md rounded bg-emerald-700 text-on-primary hover:opacity-90 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnConfirmMyContractSign" type="button">
+              <span class="material-symbols-outlined text-[18px]">draw</span>
+              <span>Xác nhận ký hợp đồng</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      class="hidden fixed inset-0 z-[155] items-center justify-center bg-black/50 p-4"
+      id="modal-my-contract-revision"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="myContractRevisionTitle"
+    >
+      <div class="w-full max-w-lg rounded-xl bg-surface-container-lowest shadow-2xl">
+        <div class="flex items-start justify-between gap-space-md px-space-lg py-space-md border-b border-surface-variant">
+          <div>
+            <h3 class="font-headline-sm text-headline-sm font-bold text-on-surface" id="myContractRevisionTitle">Yêu cầu bổ sung / chỉnh sửa hợp đồng</h3>
+            <p class="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">Hợp đồng sẽ được chuyển lại cho Phòng Nhân sự (HR) cập nhật theo ghi chú của bạn</p>
+          </div>
+          <button class="w-8 h-8 rounded hover:bg-surface-container text-on-surface-variant flex items-center justify-center" id="btnCloseMyContractRevision" type="button" title="Đóng">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <div class="p-space-lg flex flex-col gap-space-md">
+          <div class="rounded-lg bg-surface-container-low p-space-md space-y-1.5">
+            <div class="flex items-center justify-between gap-space-md">
+              <span class="font-body-sm text-body-sm text-on-surface-variant">Mã hợp đồng</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="myContractRevisionCode">—</span>
+            </div>
+            <div class="flex items-center justify-between gap-space-md">
+              <span class="font-body-sm text-body-sm text-on-surface-variant">Loại hợp đồng</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="myContractRevisionType">—</span>
+            </div>
+          </div>
+          <div id="myContractRevisionErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-md"></div>
+          <label class="flex flex-col gap-1">
+            <span class="font-label-md text-label-md font-semibold text-on-surface">Nội dung cần HR chỉnh sửa / bổ sung <span class="text-error">*</span></span>
+            <textarea class="w-full rounded-lg border border-outline-variant bg-surface-container-lowest p-space-sm font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-error" id="myContractRevisionNote" rows="4" maxlength="1000" placeholder="Ví dụ: Sai số CCCD, điều chỉnh lại mức lương hoặc ngày bắt đầu..."></textarea>
+          </label>
+        </div>
+        <div class="px-space-lg py-space-md border-t border-surface-variant flex items-center justify-end gap-space-sm">
+          <button class="h-9 px-space-md rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md" id="btnCancelMyContractRevision" type="button">Hủy</button>
+          <button class="h-9 px-space-md rounded bg-error text-on-error hover:opacity-90 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnConfirmMyContractRevision" type="button">
+            <span class="material-symbols-outlined text-[18px]">send</span>
+            <span>Gửi yêu cầu cho HR</span>
+          </button>
         </div>
       </div>
     </div>

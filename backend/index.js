@@ -30,6 +30,7 @@ import { startLateExplanationSlaJobs } from "./src/jobs/lateExplanationSla.job.j
 import connectMysql from "./src/config/database.js";
 import { ensureAttendancePayrollMonthSchema } from "./src/utils/monthLock.js";
 import { ensureRbacSchema } from "./src/services/permissions/permissions.service.js";
+import { ensureContractWorkflowSchema } from "./src/services/contracts/contracts.service.js";
 import { closeAllNotificationStreams } from "./src/services/notifications/notification.service.js";
 
 dotenv.config();
@@ -107,6 +108,11 @@ const startServer = async () => {
     console.warn("Cảnh báo ensureAttendancePayrollMonthSchema:", error?.message || error);
   }
   await ensureRbacSchema();
+  try {
+    await ensureContractWorkflowSchema();
+  } catch (error) {
+    console.warn("Cảnh báo ensureContractWorkflowSchema:", error?.message || error);
+  }
   startLateExplanationSlaJobs();
   server = app.listen(port, () => {
     console.log(`Server đang chạy ở http://localhost:${port}`);

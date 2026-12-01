@@ -22,6 +22,7 @@ import {
   getContractFileByTokenHandler,
   getContractSignPreviewHandler,
   getMyOfficialContractEditorConfigHandler,
+  getMyContractSignPreviewHandler,
   listContractTemplatesHandler,
   listContractSignaturesHandler,
   listContractVersionsHandler,
@@ -31,7 +32,10 @@ import {
   previewContractTemplateHandler,
   rejectContractApprovalHandler,
   requestContractSigningRevisionHandler,
+  requestMyContractRevisionHandler,
+  sendContractToEmployeeHandler,
   signContractHandler,
+  signMyContractHandler,
   submitContractApprovalHandler,
   terminateContractHandler,
   downloadMyOfficialContractFileHandler,
@@ -324,6 +328,24 @@ routerContracts.get(
 );
 
 routerContracts.get(
+  "/mine/:id/sign-preview",
+  verifyToken,
+  getMyContractSignPreviewHandler,
+);
+
+routerContracts.post(
+  "/mine/:id/sign",
+  verifyToken,
+  signMyContractHandler,
+);
+
+routerContracts.post(
+  "/mine/:id/request-revision",
+  verifyToken,
+  requestMyContractRevisionHandler,
+);
+
+routerContracts.get(
   "/mine/:id/editor-config",
   verifyToken,
   getMyOfficialContractEditorConfigHandler,
@@ -390,6 +412,13 @@ routerContracts.post(
   requireContractManager,
   handleContractFileUpload,
   uploadContractFileHandler,
+);
+
+routerContracts.post(
+  "/:id/send-to-employee",
+  verifyToken,
+  requireContractManager,
+  sendContractToEmployeeHandler,
 );
 
 routerContracts.post(
