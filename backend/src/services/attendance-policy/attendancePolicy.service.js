@@ -83,7 +83,10 @@ const DEFAULT_RULES = {
   explain_deadline_days: 3,
 };
 
-anti_smile_gate: true,
+const DEFAULT_AI_CONFIG = {
+  match_threshold: 0.55,
+  min_face_size: 80,
+  anti_smile_gate: true,
   liveness_enabled: true,
 };
 const DEFAULT_NETWORK_CONFIG = {

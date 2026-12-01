@@ -167,12 +167,14 @@ export const getPermissionMatrix = async () => {
   );
 
   const [permissionRows] = await db.query(
+    `SELECT id, module_code, permission_code, name, action, COALESCE(is_ess, 0) AS is_ess
+       FROM permissions
+      ORDER BY module_code, id`,
+  );
 
-    `SELECT id, module_code, permission_code, name, action, COALESCE(is_ess, 0) AS is_ess 
-    `SELECT id, module_code, permission_code, name, action
   const [mappingRows] = await db.query(
-      `SELECT role_id, permission_id FROM role_permissions`,
-    );
+    `SELECT role_id, permission_id FROM role_permissions`,
+  );
 
   const matrix = {};
   roleRows.forEach((role) => {
