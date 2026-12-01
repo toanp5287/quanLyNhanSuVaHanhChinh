@@ -424,11 +424,10 @@ const renderTabBar = () => {
           : "";
       return `
         <button type="button" data-le-action="tab" data-tab="${tab.id}"
-          class="inline-flex items-center rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${
-            active
-              ? "bg-primary text-on-primary shadow-sm"
-              : "bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
-          }">
+          class="inline-flex items-center rounded-xl px-4 py-2 text-sm font-semibold transition-colors ${active
+          ? "bg-primary text-on-primary shadow-sm"
+          : "bg-surface-container-low text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+        }">
           ${escapeHtml(tab.label)}${pill}
         </button>
       `;
@@ -499,21 +498,20 @@ const renderContent = () => {
     state.tab === "hr"
       ? `<div class="flex flex-wrap items-center gap-1.5 border-b border-outline-variant/60 px-5 py-3 bg-surface-container-low/50">
           ${[
-            ["ALL", "Tất cả"],
-            ["PENDING_HR", "Chờ HR ghi nhận"],
-            ["RECORDED", "Đã ghi nhận"],
-            ["INVALID_SUBMISSION", "Không hợp lệ"],
-            ["ESCALATED", "Leo thang Cấp 2-3"],
-          ]
-            .map(
-              ([val, label]) =>
-                `<button type="button" data-le-action="hr-filter" data-value="${val}" class="rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                  state.hrFilter === val
-                    ? "border-primary bg-primary text-on-primary"
-                    : "border-outline-variant bg-white text-on-surface-variant hover:bg-surface-container"
-                }">${label}</button>`,
-            )
-            .join("")}
+        ["ALL", "Tất cả"],
+        ["PENDING_HR", "Chờ HR ghi nhận"],
+        ["RECORDED", "Đã ghi nhận"],
+        ["INVALID_SUBMISSION", "Không hợp lệ"],
+        ["ESCALATED", "Leo thang Cấp 2-3"],
+      ]
+        .map(
+          ([val, label]) =>
+            `<button type="button" data-le-action="hr-filter" data-value="${val}" class="rounded-full border px-3 py-1 text-xs font-medium transition-colors ${state.hrFilter === val
+              ? "border-primary bg-primary text-on-primary"
+              : "border-outline-variant bg-white text-on-surface-variant hover:bg-surface-container"
+            }">${label}</button>`,
+        )
+        .join("")}
         </div>`
       : "";
 
@@ -564,20 +562,19 @@ const renderContent = () => {
           </thead>
           <tbody class="divide-y divide-outline-variant/50">
             ${rows
-              .map((row) => {
-                const isDelegated =
-                  state.tab === "approve" &&
-                  row.delegated_approver_id &&
-                  Number(row.delegated_approver_id) === Number(state.user?.employee_id);
-                const deadline =
-                  row.submission_status === "PENDING_SUBMIT"
-                    ? countdownInfo(row.submit_deadline_at)
-                    : null;
-                return `
+      .map((row) => {
+        const isDelegated =
+          state.tab === "approve" &&
+          row.delegated_approver_id &&
+          Number(row.delegated_approver_id) === Number(state.user?.employee_id);
+        const deadline =
+          row.submission_status === "PENDING_SUBMIT"
+            ? countdownInfo(row.submit_deadline_at)
+            : null;
+        return `
                   <tr class="hover:bg-surface-container-low/60 transition-colors">
-                    ${
-                      showEmployeeCol
-                        ? `<td class="px-4 py-3">
+                    ${showEmployeeCol
+            ? `<td class="px-4 py-3">
                             <div class="font-semibold text-on-surface">${escapeHtml(row.full_name || `NV #${row.employee_id}`)}</div>
                             <div class="text-xs text-on-surface-variant flex items-center gap-1.5">
                               <span>${escapeHtml(row.employee_code || `#${row.employee_id}`)}</span>
@@ -585,8 +582,8 @@ const renderContent = () => {
                               ${isDelegated ? '<span class="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-700">Ủy quyền</span>' : ""}
                             </div>
                           </td>`
-                        : ""
-                    }
+            : ""
+          }
                     <td class="px-4 py-3">
                       <div class="font-semibold text-on-surface tabular-nums">${escapeHtml(formatDate(row.work_date))}</div>
                       <div class="text-xs text-on-surface-variant tabular-nums">
@@ -599,13 +596,12 @@ const renderContent = () => {
                     <td class="px-3 py-3">
                       <div class="flex flex-col gap-1 items-start">
                         ${badge(SUBMISSION_BADGE, row.submission_status)}
-                        ${
-                          deadline
-                            ? `<span class="text-[11px] tabular-nums ${deadline.cls}" data-le-deadline="${escapeHtml(row.submit_deadline_at)}">${escapeHtml(deadline.text)}</span>`
-                            : row.submitted_at
-                              ? `<span class="text-[11px] text-outline tabular-nums">${escapeHtml(formatDateTime(row.submitted_at))}</span>`
-                              : ""
-                        }
+                        ${deadline
+            ? `<span class="text-[11px] tabular-nums ${deadline.cls}" data-le-deadline="${escapeHtml(row.submit_deadline_at)}">${escapeHtml(deadline.text)}</span>`
+            : row.submitted_at
+              ? `<span class="text-[11px] text-outline tabular-nums">${escapeHtml(formatDateTime(row.submitted_at))}</span>`
+              : ""
+          }
                       </div>
                     </td>
                     <td class="px-3 py-3">
@@ -622,8 +618,8 @@ const renderContent = () => {
                     </td>
                   </tr>
                 `;
-              })
-              .join("")}
+      })
+      .join("")}
           </tbody>
         </table>
       </div>
@@ -683,29 +679,25 @@ const openDetailModal = (row) => {
           ${infoRow("Loại lý do", escapeHtml(REASON_LABELS[row.reason_category] || "Chưa nộp"))}
           ${infoRow("Báo trước", row.pre_notified ? `Có (${escapeHtml(formatDateTime(row.pre_notified_at))})` : "Không")}
         </div>
-        ${
-          row.reason_detail
-            ? `<div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 text-xs">
+        ${row.reason_detail
+      ? `<div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 text-xs">
                 <p class="font-semibold text-on-surface-variant mb-1">Nội dung giải trình</p>
                 <p class="text-on-surface whitespace-pre-wrap">${escapeHtml(row.reason_detail)}</p>
               </div>`
-            : ""
-        }
-        ${
-          row.evidence_url
-            ? `<div class="text-xs"><a href="${escapeHtml(row.evidence_url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline">${icon("attachment", "text-[16px]")} Xem ảnh minh chứng đính kèm</a></div>`
-            : ""
-        }
-        ${
-          row.approver_note
-            ? `<div class="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs"><p class="font-semibold text-primary mb-1">Ghi chú người duyệt</p><p>${escapeHtml(row.approver_note)}</p></div>`
-            : ""
-        }
-        ${
-          row.hr_note
-            ? `<div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 text-xs"><p class="font-semibold text-on-surface-variant mb-1">Ghi chú HR</p><p>${escapeHtml(row.hr_note)}</p></div>`
-            : ""
-        }
+      : ""
+    }
+        ${row.evidence_url
+      ? `<div class="text-xs"><a href="${escapeHtml(row.evidence_url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline">${icon("attachment", "text-[16px]")} Xem ảnh minh chứng đính kèm</a></div>`
+      : ""
+    }
+        ${row.approver_note
+      ? `<div class="rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs"><p class="font-semibold text-primary mb-1">Ghi chú người duyệt</p><p>${escapeHtml(row.approver_note)}</p></div>`
+      : ""
+    }
+        ${row.hr_note
+      ? `<div class="rounded-xl border border-outline-variant/60 bg-surface-container-low p-3 text-xs"><p class="font-semibold text-on-surface-variant mb-1">Ghi chú HR</p><p>${escapeHtml(row.hr_note)}</p></div>`
+      : ""
+    }
         <div class="flex justify-end pt-2">
           <button type="button" data-le-action="close-modal" class="rounded-xl border border-outline-variant px-4 py-2 text-xs font-semibold hover:bg-surface-container">Đóng</button>
         </div>
@@ -845,21 +837,20 @@ const openDelegationModal = async () => {
 
   const createdList = (state.delegations.created || []).length
     ? state.delegations.created
-        .map(
-          (d) => `
+      .map(
+        (d) => `
           <div class="flex items-center justify-between gap-2 rounded-xl border border-outline-variant/60 bg-surface-container-low p-2.5 text-xs">
             <div>
               <p class="font-semibold text-on-surface">${escapeHtml(d.delegate_name || `NV #${d.delegate_id}`)}</p>
               <p class="text-[11px] text-on-surface-variant">${escapeHtml(formatDateTime(d.start_at))} → ${escapeHtml(formatDateTime(d.end_at))}</p>
             </div>
-            ${
-              Number(d.is_active)
-                ? `<button type="button" data-le-action="revoke-delegation" data-id="${d.id}" class="rounded-lg border border-error/30 bg-error-container px-2.5 py-1 text-[11px] font-semibold text-on-error-container hover:opacity-90">Thu hồi</button>`
-                : '<span class="text-[11px] text-outline">Đã thu hồi</span>'
-            }
+            ${Number(d.is_active)
+            ? `<button type="button" data-le-action="revoke-delegation" data-id="${d.id}" class="rounded-lg border border-error/30 bg-error-container px-2.5 py-1 text-[11px] font-semibold text-on-error-container hover:opacity-90">Thu hồi</button>`
+            : '<span class="text-[11px] text-outline">Đã thu hồi</span>'
+          }
           </div>`,
-        )
-        .join("")
+      )
+      .join("")
     : '<p class="text-xs text-outline">Chưa có ủy quyền nào được tạo.</p>';
 
   openModal(
@@ -919,24 +910,21 @@ const renderShell = () => {
               <span class="rounded-full bg-primary-fixed px-2.5 py-0.5 text-[11px] font-semibold text-on-primary-fixed">Quy chế v1.3</span>
             </div>
             <p class="mt-1 text-xs text-on-surface-variant">
-              ${
-                access.isEmployeeRole
-                  ? "Theo dõi lượt ân hạn đi muộn, nộp giải trình đúng hạn trong 24 giờ và xem trạng thái phê duyệt."
-                  : "Duyệt giải trình đi muộn của nhân viên, theo dõi SLA 24h/48h và ghi nhận công theo quy chế."
-              }
+              ${access.isEmployeeRole
+      ? "Theo dõi lượt ân hạn đi muộn, nộp giải trình đúng hạn trong 24 giờ và xem trạng thái phê duyệt."
+      : "Duyệt giải trình đi muộn của nhân viên, theo dõi SLA 24h/48h và ghi nhận công theo quy chế."
+    }
             </p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            ${
-              access.canDelegate
-                ? `<button type="button" data-le-action="open-delegation" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("supervisor_account", "text-[17px]")} Ủy quyền</button>`
-                : ""
-            }
-            ${
-              access.canConfigPolicy
-                ? `<button type="button" data-le-action="open-policy" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("tune", "text-[17px]")} Quy chế</button>`
-                : ""
-            }
+            ${access.canDelegate
+      ? `<button type="button" data-le-action="open-delegation" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("supervisor_account", "text-[17px]")} Ủy quyền</button>`
+      : ""
+    }
+            ${access.canConfigPolicy
+      ? `<button type="button" data-le-action="open-policy" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("tune", "text-[17px]")} Quy chế</button>`
+      : ""
+    }
             <a href="#/lich-su-cham-cong" class="inline-flex h-9 items-center gap-1.5 rounded-xl border border-outline-variant bg-white px-3 text-xs font-semibold text-on-surface hover:bg-surface-container transition-colors">${icon("calendar_month", "text-[17px]")} Lịch sử công</a>
           </div>
         </div>

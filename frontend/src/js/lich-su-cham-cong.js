@@ -282,7 +282,7 @@ export function initLichSuChamCong() {
       state.selected = daysInMonth(state.month).includes(preferred)
         ? preferred
         : daysInMonth(state.month).find((date) => buildDay(date, state.data).attendance?.check_in) ||
-          daysInMonth(state.month)[0];
+        daysInMonth(state.month)[0];
     }
     renderDetail(buildDay(state.selected, state.data));
     markSelected();
@@ -310,7 +310,7 @@ export function initLichSuChamCong() {
       state.loading = false;
       notice(
         error.response?.data?.message ||
-          "Không thể tải lịch sử chấm công. Vui lòng thử lại.",
+        "Không thể tải lịch sử chấm công. Vui lòng thử lại.",
         true,
       );
       render();
@@ -359,7 +359,7 @@ export function initLichSuChamCong() {
   };
 
   const connectRealtime = () => {
-    if (!state.active) return () => {};
+    if (!state.active) return () => { };
     return subscribeNotificationEvents((event) => {
       if (event?.type !== "attendance:updated") return;
       const payload = event.data || {};

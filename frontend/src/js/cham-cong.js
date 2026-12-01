@@ -63,7 +63,7 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       ["Nhân sự", rows.length], ["Có mặt", rows.filter(row => row.log_id && Number(row.work_unit) > 0 && row.source !== "LEAVE_SYNC").length],
       ["Đi muộn", rows.filter(row => Number(row.late_minutes) > 0).length], ["Tiền phạt tạm", `${money(rows.reduce((sum, row) => sum + Number(row.penalty_amount || 0), 0))}đ`], ["Chưa điểm danh", rows.filter(row => dailyStatus(row) === "UNMARKED").length],
     ] : [["Nhân sự", rows.length], ["Công thực tế", rows.reduce((sum, row) => sum + Number(row.actual_work_days || 0), 0)],
-      ["Công tính lương", rows.reduce((sum, row) => sum + Number(row.total_payable_days || 0), 0)], ["Tổng phạt muộn", `${money(rows.reduce((sum, row) => sum + Number(row.total_late_penalty || 0), 0))}đ`], ["Đã khóa", rows.filter(row => row.status === "LOCKED").length]];
+    ["Công tính lương", rows.reduce((sum, row) => sum + Number(row.total_payable_days || 0), 0)], ["Tổng phạt muộn", `${money(rows.reduce((sum, row) => sum + Number(row.total_late_penalty || 0), 0))}đ`], ["Đã khóa", rows.filter(row => row.status === "LOCKED").length]];
     el("Metrics").innerHTML = metrics.map(([label, value]) => `<div class="bg-white rounded-xl p-4 shadow-sm"><p class="text-sm text-on-surface-variant">${label}</p><p class="text-2xl font-bold text-primary mt-2">${state.loading || state.failed ? "—" : typeof value === "number" ? number(value) : escapeHtml(value)}</p></div>`).join("");
     const columns = daily ? ["Mã NV", "Họ tên", "Phòng ban", "Ca / Giờ vào – ra", "Muộn / Sớm (phút)", "Công thực nhận", "Tiền phạt tạm", "Ghi chú phạt", "Trạng thái", "Nguồn", "Thao tác"]
       : ["Mã NV", "Họ tên", "Phòng ban", "Công chuẩn", "Thực tế", "Nghỉ có lương", "Nghỉ không lương", "Công tính lương", "Muộn (lần / phút)", "Tổng phạt muộn", "OT 150% / 200% / 300%", "Trạng thái"];
@@ -73,7 +73,7 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       if (daily) {
         const status = dailyStatus(row);
         const actions = canMark && status === "UNMARKED" && row.month_status !== "LOCKED" && el("Date").value <= today()
-          ? [ ["PRESENT", "Đủ công"], ["HALF", "Nửa ngày"], ["ABSENT", "Vắng"] ].map(([type, label]) => `<button data-mark="${type}" data-employee="${Number(row.employee_id)}" class="border rounded px-2 py-1 mr-1 hover:bg-surface-container-low">${label}</button>`).join("")
+          ? [["PRESENT", "Đủ công"], ["HALF", "Nửa ngày"], ["ABSENT", "Vắng"]].map(([type, label]) => `<button data-mark="${type}" data-employee="${Number(row.employee_id)}" class="border rounded px-2 py-1 mr-1 hover:bg-surface-container-low">${label}</button>`).join("")
           : row.month_status === "LOCKED" ? badge("LOCKED") : "—";
         const finalWorkday = row.final_workday ?? row.work_unit ?? row.work_day;
         const baseWorkday = row.base_workday ?? row.total_workday ?? finalWorkday;
@@ -134,8 +134,8 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
     try {
       const message = action === "lock" ? `Khóa bảng công ${month} cho ${department ? "phòng ban đang chọn" : "toàn bộ phạm vi quản lý"}? Sau khi khóa, không thể sửa công trong kỳ.`
         : action === "mark-all" ? `Ghi nhận đủ công ngày ${date} cho tất cả nhân viên chưa chấm thuộc ${department ? "phòng ban đang chọn" : "phạm vi quản lý"}? Thao tác áp dụng cả nhân viên ngoài trang hiện tại; bỏ qua người có đơn nghỉ đã duyệt.`
-        : action === "mark" ? `Điểm danh ${type === "PRESENT" ? "đủ công" : type === "HALF" ? "nửa ngày" : "vắng không phép"} ngày ${date} cho ${state.rows.find(row => Number(row.employee_id) === employeeId)?.full_name || "nhân viên"}?`
-        : `Tổng hợp lại công, nghỉ phép và OT tháng ${month}?`;
+          : action === "mark" ? `Điểm danh ${type === "PRESENT" ? "đủ công" : type === "HALF" ? "nửa ngày" : "vắng không phép"} ngày ${date} cho ${state.rows.find(row => Number(row.employee_id) === employeeId)?.full_name || "nhân viên"}?`
+            : `Tổng hợp lại công, nghỉ phép và OT tháng ${month}?`;
       if (!await confirmAction(message) || !root.isConnected) return;
       const path = action === "mark" ? "/attendance/quick-mark" : action === "mark-all" ? "/attendance/quick-mark-all" : `/timesheets/${action}`;
       const response = await api.post(path, { date, month, department_id: department || null, employee_id: employeeId, type });

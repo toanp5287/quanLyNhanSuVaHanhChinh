@@ -362,9 +362,8 @@ const buildEmployeeSummaryHtml = (payload) => {
       ([label, value]) =>
         `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value || "—")}</td></tr>`,
     )
-    .join("")}</tbody></table>${
-    payload.note ? `<p><strong>Ghi chú:</strong> ${escapeHtml(payload.note)}</p>` : ""
-  }`;
+    .join("")}</tbody></table>${payload.note ? `<p><strong>Ghi chú:</strong> ${escapeHtml(payload.note)}</p>` : ""
+    }`;
 };
 
 const resolveTemplatePath = (templateFilePath) => {
@@ -696,7 +695,7 @@ const getInternshipTemplateBlock = async (contractType) => {
     const filePath = resolveTemplatePath(template.template_file_path);
     const stats = await fs.promises.stat(filePath);
     if (stats.isFile()) return null;
-  } catch {}
+  } catch { }
 
   return {
     internshipTemplateUnavailable: true,
@@ -826,11 +825,11 @@ export const getContractTemplateEditorConfig = async (
   });
   const editToken = canEdit
     ? buildCallbackToken({
-        purpose: "onlyoffice_template_edit",
-        templateId,
-        documentKey,
-        ...tokenPayload,
-      })
+      purpose: "onlyoffice_template_edit",
+      templateId,
+      documentKey,
+      ...tokenPayload,
+    })
     : null;
 
   const config = {
@@ -863,8 +862,8 @@ export const getContractTemplateEditorConfig = async (
       },
       ...(canEdit
         ? {
-            callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
-          }
+          callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
+        }
         : {}),
     },
   };
@@ -891,7 +890,7 @@ export const saveContractTemplate = async (user, payload = {}, file = null) => {
 
   const templateBuffer = await fs.promises.readFile(file.path).catch(() => null);
   if (!validateTemplateDocxBuffer(templateBuffer).valid) {
-    await fs.promises.unlink(file.path).catch(() => {});
+    await fs.promises.unlink(file.path).catch(() => { });
     return { invalidFile: true };
   }
 
@@ -929,7 +928,7 @@ export const saveContractTemplate = async (user, payload = {}, file = null) => {
           await fs.promises.unlink(
             resolveTemplatePath(existingTemplate.template_file_path),
           );
-        } catch {}
+        } catch { }
       }
 
       return {
@@ -1032,7 +1031,7 @@ export const createDraftContract = async (user, payload, file = null) => {
 
   if (!(await isActiveContractActor(createdBy))) {
     if (generatedFile?.absolutePath) {
-      await fs.promises.unlink(generatedFile.absolutePath).catch(() => {});
+      await fs.promises.unlink(generatedFile.absolutePath).catch(() => { });
     }
     return {
       inactiveActor: true,
@@ -1042,28 +1041,28 @@ export const createDraftContract = async (user, payload, file = null) => {
 
   if (!createdBy) {
     if (generatedFile?.absolutePath) {
-      await fs.promises.unlink(generatedFile.absolutePath).catch(() => {});
+      await fs.promises.unlink(generatedFile.absolutePath).catch(() => { });
     }
     return { missingCreator: true };
   }
 
   const sourceFile = generatedFile
     ? {
-        absolutePath: generatedFile.absolutePath,
-        originalName: `${payload.contract_code || "contract"}.docx`,
-        mimeType:
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        size: generatedFile.size || (await fs.promises.stat(generatedFile.absolutePath)).size,
-      }
+      absolutePath: generatedFile.absolutePath,
+      originalName: `${payload.contract_code || "contract"}.docx`,
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      size: generatedFile.size || (await fs.promises.stat(generatedFile.absolutePath)).size,
+    }
     : file
       ? {
-          absolutePath: file.path,
-          originalName: file.originalname || path.basename(file.path),
-          mimeType:
-            file.mimetype ||
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          size: file.size || (await fs.promises.stat(file.path)).size,
-        }
+        absolutePath: file.path,
+        originalName: file.originalname || path.basename(file.path),
+        mimeType:
+          file.mimetype ||
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        size: file.size || (await fs.promises.stat(file.path)).size,
+      }
       : null;
 
   if (!sourceFile?.absolutePath) return { invalidFile: true };
@@ -1326,13 +1325,13 @@ const cleanupExpiredSignPreviews = async () => {
         const filePath = path.join(dir, file);
         const stat = await fs.promises.stat(filePath).catch(() => null);
         if (stat && now - stat.mtimeMs > CONTRACT_SIGN_PREVIEW_TTL_MS) {
-          await fs.promises.unlink(filePath).catch(() => {});
+          await fs.promises.unlink(filePath).catch(() => { });
         }
       }));
       const remaining = await fs.promises.readdir(dir).catch(() => []);
-      if (remaining.length === 0) await fs.promises.rmdir(dir).catch(() => {});
+      if (remaining.length === 0) await fs.promises.rmdir(dir).catch(() => { });
     }));
-  } catch {}
+  } catch { }
 };
 
 const getSignPreviewMetaPath = (pdfPath) => `${pdfPath}.json`;
@@ -1399,8 +1398,8 @@ const ONLYOFFICE_PUBLIC_URL = normalizeBaseUrl(
 );
 const CONTRACT_API_BASE_URL = normalizeBaseUrl(
   process.env.CONTRACT_API_BASE_URL ||
-    process.env.API_BASE_URL ||
-    "http://localhost:8080",
+  process.env.API_BASE_URL ||
+  "http://localhost:8080",
 );
 const CONTRACT_PUBLIC_API_URL = normalizeBaseUrl(
   process.env.CONTRACT_PUBLIC_API_URL || CONTRACT_API_BASE_URL,
@@ -1453,7 +1452,7 @@ const runInTransactionWithCleanup = async (work, getCleanupPaths) => {
     await connection.commit();
     return result;
   } catch (error) {
-    await connection.rollback().catch(() => {});
+    await connection.rollback().catch(() => { });
     const cleanupPaths =
       typeof getCleanupPaths === "function" ? await getCleanupPaths(result, error) : [];
     await cleanupFiles(cleanupPaths);
@@ -1470,13 +1469,8 @@ const CONTRACT_STATUS_SYNC = {
     approvalStatus: "PENDING_APPROVAL",
     legacyStatus: "PENDING_APPROVAL",
   },
-  APPROVED: {
-    contractStatus: null,
-    approvalStatus: "APPROVED",
-    legacyStatus: "APPROVED_WAITING_SIGN",
-  },
-  REJECTED: { contractStatus: null, approvalStatus: "REJECTED", legacyStatus: "REJECTED" },
-  SIGNED: { contractStatus: "ACTIVE", approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
+  contractStatus: null,
+  approvalStatus: "APPROVED",
   ACTIVE: { contractStatus: "ACTIVE", approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
   TERMINATED: { contractStatus: "TERMINATED", approvalStatus: null, legacyStatus: "TERMINATED" },
   EXPIRED: { contractStatus: "EXPIRED", approvalStatus: null, legacyStatus: "EXPIRED" },
@@ -2145,7 +2139,7 @@ export const getContractDetail = async (user, contractId) => {
     : null;
   const fileRow = pendingVersionId
     ? (await getContractFileVersionRow(contractId, pendingVersionId)) ||
-      (await getContractFileRow(contractId))
+    (await getContractFileRow(contractId))
     : await getContractFileRow(contractId);
 
   return {
@@ -2181,14 +2175,14 @@ export const getContractDetail = async (user, contractId) => {
       signatures: context.signatures,
       official_file: context.latestSignature
         ? {
-            id: context.latestSignature.id,
-            file_name: context.latestSignature.official_file_name,
-            mime_type: context.latestSignature.mime_type,
-            version_no: Number(context.latestSignature.version_no || 0),
-            signed_at: context.latestSignature.signed_at,
-            signer_name: context.latestSignature.signer_name,
-            signature_method: context.latestSignature.signature_method,
-          }
+          id: context.latestSignature.id,
+          file_name: context.latestSignature.official_file_name,
+          mime_type: context.latestSignature.mime_type,
+          version_no: Number(context.latestSignature.version_no || 0),
+          signed_at: context.latestSignature.signed_at,
+          signer_name: context.latestSignature.signer_name,
+          signature_method: context.latestSignature.signature_method,
+        }
         : null,
     },
   };
@@ -2207,7 +2201,7 @@ export const getContractFile = async (user, contractId) => {
       : null;
   const fileRow = pendingVersionId
     ? (await getContractFileVersionRow(contractId, pendingVersionId)) ||
-      (await getContractFileRow(contractId))
+    (await getContractFileRow(contractId))
     : await getContractFileRow(contractId);
   if (!fileRow) return { missingFile: true };
 
@@ -2343,87 +2337,87 @@ export const getContractSignPreviewPdf = async (user, contractId) => {
       };
     }
 
-  if (ext === "docx") {
-    const previewDir = path.join(CONTRACT_SIGN_PREVIEW_ROOT, `${Number(context.contract.id)}_${versionId}_${actorId}`);
-    await ensureDir(previewDir);
-    const sourceBuffer = await fs.promises.readFile(sourcePath);
-    const sourceDocHash = crypto.createHash("sha1").update(sourceBuffer).digest("hex");
-    const previewPdfPath = path.join(previewDir, `${sourceDocHash}.pdf`);
-    const existing = await readSignPreviewRecord(previewPdfPath);
-    if (existing && Date.now() - Number(existing.createdAtMs || 0) <= CONTRACT_SIGN_PREVIEW_TTL_MS) {
-      await validateA4PortraitPdf(existing.buffer);
+    if (ext === "docx") {
+      const previewDir = path.join(CONTRACT_SIGN_PREVIEW_ROOT, `${Number(context.contract.id)}_${versionId}_${actorId}`);
+      await ensureDir(previewDir);
+      const sourceBuffer = await fs.promises.readFile(sourcePath);
+      const sourceDocHash = crypto.createHash("sha1").update(sourceBuffer).digest("hex");
+      const previewPdfPath = path.join(previewDir, `${sourceDocHash}.pdf`);
+      const existing = await readSignPreviewRecord(previewPdfPath);
+      if (existing && Date.now() - Number(existing.createdAtMs || 0) <= CONTRACT_SIGN_PREVIEW_TTL_MS) {
+        await validateA4PortraitPdf(existing.buffer);
+        const previewPath = path
+          .relative(CONTRACT_SIGN_PREVIEW_ROOT, previewPdfPath)
+          .split(path.sep)
+          .join("/");
+        return {
+          buffer: existing.buffer,
+          fileName: `${normalizeText(context.contract.contract_code) || "hop-dong"}-preview.pdf`,
+          sourceHash: existing.sourceHash,
+          previewPath,
+          previewToken: buildSignPreviewToken({
+            contractId: context.contract.id,
+            versionId,
+            actorId,
+            sourceHash: existing.sourceHash,
+            previewPath,
+          }),
+          versionId,
+          contractId: Number(context.contract.id),
+        };
+      }
+
+      const fileToken = buildDocToken({
+        purpose: "contract_file",
+        contractId: Number(context.contract.id),
+        file_id: versionId,
+        user_id: user?.user_id || null,
+        employee_id: Number(user?.employee_id || 0) || null,
+        role_id: user?.role_id || "",
+        data_scope: "ALL",
+        permissions: Array.isArray(user?.permissions) ? user.permissions : [],
+      });
+      const sourceUrl = `${CONTRACT_PUBLIC_API_URL}/contracts/files/${fileToken}`;
+      const converted = await convertDocxToPdfWithOnlyOffice({
+        sourceUrl,
+        key: `contract-preview-${context.contract.id}-${versionId}-${sourceDocHash}`,
+      });
+      const previewBuffer = await normalizePdfPagesToA4Portrait(converted.buffer);
+      await validateA4PortraitPdf(previewBuffer);
+      const sourceHash = crypto.createHash("sha256").update(previewBuffer).digest("hex");
+      // Best-effort replace stale same-name preview
+      await fs.promises.unlink(previewPdfPath).catch(() => { });
+      await fs.promises.unlink(getSignPreviewMetaPath(previewPdfPath)).catch(() => { });
+      await writeSignPreviewRecord({
+        contractId: Number(context.contract.id),
+        versionId,
+        actorId,
+        sourceDocHash,
+        sourceHash,
+        createdAtMs: Date.now(),
+        pdfPath: previewPdfPath,
+        buffer: previewBuffer,
+      });
       const previewPath = path
         .relative(CONTRACT_SIGN_PREVIEW_ROOT, previewPdfPath)
         .split(path.sep)
         .join("/");
       return {
-        buffer: existing.buffer,
+        buffer: previewBuffer,
         fileName: `${normalizeText(context.contract.contract_code) || "hop-dong"}-preview.pdf`,
-        sourceHash: existing.sourceHash,
+        sourceHash,
         previewPath,
         previewToken: buildSignPreviewToken({
           contractId: context.contract.id,
           versionId,
           actorId,
-          sourceHash: existing.sourceHash,
+          sourceHash,
           previewPath,
         }),
         versionId,
         contractId: Number(context.contract.id),
       };
     }
-
-    const fileToken = buildDocToken({
-      purpose: "contract_file",
-      contractId: Number(context.contract.id),
-      file_id: versionId,
-      user_id: user?.user_id || null,
-      employee_id: Number(user?.employee_id || 0) || null,
-      role_id: user?.role_id || "",
-      data_scope: "ALL",
-      permissions: Array.isArray(user?.permissions) ? user.permissions : [],
-    });
-    const sourceUrl = `${CONTRACT_PUBLIC_API_URL}/contracts/files/${fileToken}`;
-    const converted = await convertDocxToPdfWithOnlyOffice({
-      sourceUrl,
-      key: `contract-preview-${context.contract.id}-${versionId}-${sourceDocHash}`,
-    });
-    const previewBuffer = await normalizePdfPagesToA4Portrait(converted.buffer);
-    await validateA4PortraitPdf(previewBuffer);
-    const sourceHash = crypto.createHash("sha256").update(previewBuffer).digest("hex");
-    // Best-effort replace stale same-name preview
-    await fs.promises.unlink(previewPdfPath).catch(() => {});
-    await fs.promises.unlink(getSignPreviewMetaPath(previewPdfPath)).catch(() => {});
-    await writeSignPreviewRecord({
-      contractId: Number(context.contract.id),
-      versionId,
-      actorId,
-      sourceDocHash,
-      sourceHash,
-      createdAtMs: Date.now(),
-      pdfPath: previewPdfPath,
-      buffer: previewBuffer,
-    });
-    const previewPath = path
-      .relative(CONTRACT_SIGN_PREVIEW_ROOT, previewPdfPath)
-      .split(path.sep)
-      .join("/");
-    return {
-      buffer: previewBuffer,
-      fileName: `${normalizeText(context.contract.contract_code) || "hop-dong"}-preview.pdf`,
-      sourceHash,
-      previewPath,
-      previewToken: buildSignPreviewToken({
-        contractId: context.contract.id,
-        versionId,
-        actorId,
-        sourceHash,
-        previewPath,
-      }),
-      versionId,
-      contractId: Number(context.contract.id),
-    };
-  }
 
     return { unsupported: true };
   } catch (error) {
@@ -2506,15 +2500,15 @@ export const getMyOfficialContracts = async (user) => {
         has_official_file: hasOfficialFile,
         official: row.official_signature_id
           ? {
-              signature_id: Number(row.official_signature_id),
-              file_name: row.official_file_name,
-              mime_type: row.official_mime_type,
-              version_no: Number(row.official_version_no || 0),
-              signed_at: row.signed_at,
-              signer_name: row.signer_name,
-              signature_method: row.signature_method,
-              has_file: hasOfficialFile,
-            }
+            signature_id: Number(row.official_signature_id),
+            file_name: row.official_file_name,
+            mime_type: row.official_mime_type,
+            version_no: Number(row.official_version_no || 0),
+            signed_at: row.signed_at,
+            signer_name: row.signer_name,
+            signature_method: row.signature_method,
+            has_file: hasOfficialFile,
+          }
           : null,
       };
     }),
@@ -2787,7 +2781,7 @@ export const signContract = async (user, contractId, payload = {}) => {
       const signSourceHash = crypto.createHash("sha256").update(sourceBuffer).digest("hex");
       if (previewHash !== signSourceHash) return { invalidPreview: true };
       await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
-      await fs.promises.chmod(signaturePath, 0o600).catch(() => {});
+      await fs.promises.chmod(signaturePath, 0o600).catch(() => { });
       signatureWritten = true;
       officialPdfBuffer = await stampSignatureOnPdf({
         pdfBuffer: sourceBuffer,
@@ -2809,7 +2803,7 @@ export const signContract = async (user, contractId, payload = {}) => {
       const previewBufferHash = crypto.createHash("sha256").update(preview.buffer).digest("hex");
       if (previewHash !== preview.sourceHash || previewHash !== previewBufferHash) return { invalidPreview: true };
       await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
-      await fs.promises.chmod(signaturePath, 0o600).catch(() => {});
+      await fs.promises.chmod(signaturePath, 0o600).catch(() => { });
       signatureWritten = true;
       officialPdfBuffer = await stampSignatureOnPdf({
         pdfBuffer: preview.buffer,
@@ -2823,7 +2817,7 @@ export const signContract = async (user, contractId, payload = {}) => {
     }
 
     await fs.promises.writeFile(officialPath, officialPdfBuffer, { flag: "wx", mode: 0o600 });
-    await fs.promises.chmod(officialPath, 0o600).catch(() => {});
+    await fs.promises.chmod(officialPath, 0o600).catch(() => { });
   } catch (error) {
     await cleanupFiles(generatedFiles);
     if (error?.code === "PDF_SIGN_NOT_IMPLEMENTED") return { officialPdfRequired: true };
@@ -3172,17 +3166,17 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
     .readFile(uploadedFile?.path)
     .catch(() => null);
   if (!isAllowedUploadBuffer(uploadedBuffer, extension)) {
-    await fs.promises.unlink(uploadedFile?.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile?.path).catch(() => { });
     return { invalidFile: true };
   }
 
   const context = await getContractAccessContext(user, contractId);
   if (context.notFound) {
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     return { notFound: true };
   }
   if (!context.permissions.canEdit) {
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     return { forbidden: true };
   }
 
@@ -3190,7 +3184,7 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
   const relativePath = toStoredRelativePath(uploadedFile.path);
   const actorId = context.actorEmployeeId;
   if (!actorId) {
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     return {
       missingActor: true,
       reason: "Tài khoản chưa liên kết hồ sơ nhân sự để lưu file hợp đồng",
@@ -3268,7 +3262,7 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
     };
   } catch (error) {
     await connection.rollback();
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     throw error;
   } finally {
     connection.release();
@@ -3625,11 +3619,11 @@ export const reviewContractApproval = async (
 
     const decisionNote = isApprove
       ? normalizeText(payload.note).slice(0, 1000) ||
-        "Giám đốc đã phê duyệt hợp đồng"
+      "Giám đốc đã phê duyệt hợp đồng"
       : `Lý do từ chối: ${rejectionReason}. Yêu cầu chỉnh sửa: ${revisionRequest}`.slice(
-          0,
-          1000,
-        );
+        0,
+        1000,
+      );
 
     await connection.query(
       `INSERT INTO contract_approval_logs
@@ -3735,11 +3729,11 @@ export const getContractEditorConfig = async (
   });
   const editToken = canEdit
     ? buildCallbackToken({
-        purpose: "onlyoffice_edit",
-        contractId,
-        file_id: fileRow.id,
-        ...tokenPayload,
-      })
+      purpose: "onlyoffice_edit",
+      contractId,
+      file_id: fileRow.id,
+      ...tokenPayload,
+    })
     : null;
   const documentKey = crypto
     .createHash("sha1")
@@ -3776,8 +3770,8 @@ export const getContractEditorConfig = async (
       },
       ...(canEdit
         ? {
-            callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
-          }
+          callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
+        }
         : {}),
     },
   };
@@ -3853,10 +3847,10 @@ export const getContractFileForToken = async (token) => {
   }
   const file = requestedFileId
     ? await getContractFileVersion(
-        user,
-        Number(payload.contractId),
-        requestedFileId,
-      )
+      user,
+      Number(payload.contractId),
+      requestedFileId,
+    )
     : await getContractFile(user, Number(payload.contractId));
 
   if (file.notFound || file.forbidden || file.missingFile) return file;
@@ -3918,7 +3912,7 @@ export const saveOnlyOfficeCallbackFile = async (payload, body = {}) => {
   try {
     return await saveContractFile(user, contractId, uploadedFile);
   } catch (error) {
-    await fs.promises.unlink(savedPath).catch(() => {});
+    await fs.promises.unlink(savedPath).catch(() => { });
     throw error;
   }
 };
@@ -3981,12 +3975,12 @@ export const saveOnlyOfficeTemplateCallbackFile = async (payload, body = {}) => 
       try {
         const previousPath = resolveTemplatePath(template.template_file_path);
         if (previousPath !== savedPath) {
-          await fs.promises.unlink(previousPath).catch(() => {});
+          await fs.promises.unlink(previousPath).catch(() => { });
         }
-      } catch {}
+      } catch { }
     }
   } catch (error) {
-    await fs.promises.unlink(savedPath).catch(() => {});
+    await fs.promises.unlink(savedPath).catch(() => { });
     throw error;
   }
 

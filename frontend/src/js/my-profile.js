@@ -4,7 +4,6 @@ import {
   getCurrentUser,
   hasAnyPermission,
   hasPermission,
-  updateCurrentUser,
 } from "../services/auth.service.js";
 import { hasMinScope } from "../utils/rbac.js";
 import {
@@ -146,11 +145,10 @@ const showToast = (message, type = "success") => {
 
   const toast = document.createElement("div");
   toast.id = "hrmToast";
-  toast.className = `fixed bottom-5 right-5 z-[200] max-w-sm rounded-lg px-4 py-3 font-body-sm text-body-sm shadow-lg ${
-    type === "error"
-      ? "bg-error text-on-error"
-      : "bg-inverse-surface text-inverse-on-surface"
-  }`;
+  toast.className = `fixed bottom-5 right-5 z-[200] max-w-sm rounded-lg px-4 py-3 font-body-sm text-body-sm shadow-lg ${type === "error"
+    ? "bg-error text-on-error"
+    : "bg-inverse-surface text-inverse-on-surface"
+    }`;
   toast.textContent = message;
   document.body.appendChild(toast);
 
@@ -269,11 +267,11 @@ const renderContracts = (rows) => {
 
   body.innerHTML = rows.length
     ? rows
-        .map((row) => {
-          const contractId = Number(row.id);
-          const signedAt = formatDate(row.official?.signed_at);
+      .map((row) => {
+        const contractId = Number(row.id);
+        const signedAt = formatDate(row.official?.signed_at);
 
-          return `
+        return `
             <tr class="hover:bg-surface-container-low align-top">
               <td class="px-space-sm py-2 font-mono whitespace-nowrap">${escapeHtml(row.contract_code)}</td>
               <td class="px-space-sm py-2">${escapeHtml(row.contract_type)}</td>
@@ -308,8 +306,8 @@ const renderContracts = (rows) => {
               </td>
             </tr>
           `;
-        })
-        .join("")
+      })
+      .join("")
     : emptyRow(9);
 };
 
@@ -347,7 +345,7 @@ const destroyMyContractViewer = () => {
   if (viewer.editor?.destroyEditor) {
     try {
       viewer.editor.destroyEditor();
-    } catch {}
+    } catch { }
   }
 
   if (viewer.objectUrl) {
@@ -648,18 +646,18 @@ const renderWorkHistories = (rows) => {
 
   body.innerHTML = rows.length
     ? rows
-        .map((row) => {
-          const department =
-            row.from_department_name && row.to_department_name && row.from_department_name !== row.to_department_name
-              ? `${escapeHtml(row.from_department_name)} → ${escapeHtml(row.to_department_name)}`
-              : escapeHtml(row.to_department_name || row.from_department_name || "—");
+      .map((row) => {
+        const department =
+          row.from_department_name && row.to_department_name && row.from_department_name !== row.to_department_name
+            ? `${escapeHtml(row.from_department_name)} → ${escapeHtml(row.to_department_name)}`
+            : escapeHtml(row.to_department_name || row.from_department_name || "—");
 
-          const position =
-            row.from_position_title && row.to_position_title && row.from_position_title !== row.to_position_title
-              ? `${escapeHtml(row.from_position_title)} → ${escapeHtml(row.to_position_title)}`
-              : escapeHtml(row.to_position_title || row.from_position_title || "—");
+        const position =
+          row.from_position_title && row.to_position_title && row.from_position_title !== row.to_position_title
+            ? `${escapeHtml(row.from_position_title)} → ${escapeHtml(row.to_position_title)}`
+            : escapeHtml(row.to_position_title || row.from_position_title || "—");
 
-          return `
+        return `
             <tr class="hover:bg-surface-container-low align-top">
               <td class="px-space-sm py-2 font-mono whitespace-nowrap">${escapeHtml(row.decision_code)}</td>
               <td class="px-space-sm py-2 whitespace-nowrap">${escapeHtml(ACTION_TYPE[row.action_type] || row.action_type || "—")}</td>
@@ -670,8 +668,8 @@ const renderWorkHistories = (rows) => {
               <td class="px-space-sm py-2 min-w-[180px]">${escapeHtml(row.note || "—")}</td>
             </tr>
           `;
-        })
-        .join("")
+      })
+      .join("")
     : emptyRow(7);
 };
 
@@ -681,8 +679,8 @@ const renderDependents = (rows) => {
 
   body.innerHTML = rows.length
     ? rows
-        .map(
-          (row) => `
+      .map(
+        (row) => `
             <tr class="hover:bg-surface-container-low align-top">
               <td class="px-space-sm py-2 font-semibold whitespace-nowrap">${escapeHtml(row.full_name)}</td>
               <td class="px-space-sm py-2 whitespace-nowrap">${escapeHtml(row.relationship || "—")}</td>
@@ -694,8 +692,8 @@ const renderDependents = (rows) => {
               <td class="px-space-sm py-2 whitespace-nowrap">${statusBadge(RECORD_STATUS, row.status)}</td>
             </tr>
           `,
-        )
-        .join("")
+      )
+      .join("")
     : emptyRow(8);
 };
 
@@ -705,11 +703,11 @@ const renderRewards = (rows) => {
 
   body.innerHTML = rows.length
     ? rows
-        .map((row) => {
-          const amount = Number(row.amount);
-          const amountClass = amount < 0 ? "text-red-700" : "text-emerald-700";
+      .map((row) => {
+        const amount = Number(row.amount);
+        const amountClass = amount < 0 ? "text-red-700" : "text-emerald-700";
 
-          return `
+        return `
             <tr class="hover:bg-surface-container-low align-top">
               <td class="px-space-sm py-2 font-mono whitespace-nowrap">${escapeHtml(row.decision_code)}</td>
               <td class="px-space-sm py-2 whitespace-nowrap">${statusBadge(RECORD_TYPE, row.record_type)}</td>
@@ -723,8 +721,8 @@ const renderRewards = (rows) => {
               <td class="px-space-sm py-2 whitespace-nowrap">${statusBadge(RECORD_STATUS, row.status)}</td>
             </tr>
           `;
-        })
-        .join("")
+      })
+      .join("")
     : emptyRow(7);
 };
 
@@ -785,11 +783,10 @@ const setModalTab = (tab) => {
 
   modal.querySelectorAll("[data-tab]").forEach((button) => {
     const active = button.getAttribute("data-tab") === tab;
-    button.className = `h-9 px-space-md rounded font-label-lg text-label-lg transition-colors ${
-      active
-        ? "bg-primary text-on-primary"
-        : "text-on-surface-variant hover:bg-surface-container-high"
-    }`;
+    button.className = `h-9 px-space-md rounded font-label-lg text-label-lg transition-colors ${active
+      ? "bg-primary text-on-primary"
+      : "text-on-surface-variant hover:bg-surface-container-high"
+      }`;
   });
 
   document
@@ -989,9 +986,8 @@ const updateFaceButtonState = (user = getCurrentUser()) => {
     ? `Kích hoạt ${formatDateTime(user?.face_enrolled_at)}. Muốn đổi liên hệ Admin/HR.`
     : "Đăng ký để điểm danh";
   if (badge) {
-    badge.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded font-label-sm text-label-sm font-semibold ${
-      active ? "bg-emerald-50 text-emerald-800" : "bg-surface-container-high text-on-surface-variant"
-    }`;
+    badge.className = `inline-flex items-center gap-1 px-2 py-0.5 rounded font-label-sm text-label-sm font-semibold ${active ? "bg-emerald-50 text-emerald-800" : "bg-surface-container-high text-on-surface-variant"
+      }`;
     badge.innerHTML = active
       ? `<span class="material-symbols-outlined text-[14px]">verified</span>FaceID · ${formatDate(user?.face_enrolled_at)}`
       : `<span class="material-symbols-outlined text-[14px]">face_retouching_natural</span>FaceID: chưa đăng ký`;

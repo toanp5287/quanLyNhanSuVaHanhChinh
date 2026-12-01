@@ -129,39 +129,39 @@ const buildSalaryBreakdown = async (
     amount: roundMoney(row.amount),
   }));
 
-    return buildPayrollBreakdown(
-      {
-        base_salary: baseSalary,
-        insurance_salary: employee.insurance_salary ?? baseSalary,
-        contract_type: resolveContractType(
-          context.sourceContractType || employee.work_status,
-          { contract: context.contract, month },
-        ),
-        source_contract_type: context.sourceContractType || employee.work_status || "",
-        contract: context.contract,
-        law_config: context.law,
-        payroll_month: month,
-        insurance_region: context.insuranceRegion,
-        withholding_exempt: context.withholdingExempt,
-        meal_cash_allowance:
-          Number(context.mealCashAllowance ?? 0) > 0
-            ? context.mealCashAllowance
-            : Number(employee.meal_fuel_allowance ?? 0),
-        fuel_allowance: context.fuelAllowance,
-        meal_fuel_allowance: employee.meal_fuel_allowance,
-        position_allowance: employee.position_allowance,
-        other_allowance: context.otherAllowance,
-        dependents_count: context.dependentsCount,
-        dependent_details: context.dependents,
-        standard_days: aggregates.standard_days,
-        total_payable_days: aggregates.payable,
-        ot_hours_150: aggregates.ot.WEEKDAY,
-        ot_hours_200: aggregates.ot.WEEKEND,
-        ot_hours_300: aggregates.ot.HOLIDAY,
-        night_hours: aggregates.nightHours,
-        late_penalty: aggregates.latePenalty,
-        bonus: bonuses.reduce((sum, item) => sum + item.amount, 0),
-      },
+  return buildPayrollBreakdown(
+    {
+      base_salary: baseSalary,
+      insurance_salary: employee.insurance_salary ?? baseSalary,
+      contract_type: resolveContractType(
+        context.sourceContractType || employee.work_status,
+        { contract: context.contract, month },
+      ),
+      source_contract_type: context.sourceContractType || employee.work_status || "",
+      contract: context.contract,
+      law_config: context.law,
+      payroll_month: month,
+      insurance_region: context.insuranceRegion,
+      withholding_exempt: context.withholdingExempt,
+      meal_cash_allowance:
+        Number(context.mealCashAllowance ?? 0) > 0
+          ? context.mealCashAllowance
+          : Number(employee.meal_fuel_allowance ?? 0),
+      fuel_allowance: context.fuelAllowance,
+      meal_fuel_allowance: employee.meal_fuel_allowance,
+      position_allowance: employee.position_allowance,
+      other_allowance: context.otherAllowance,
+      dependents_count: context.dependentsCount,
+      dependent_details: context.dependents,
+      standard_days: aggregates.standard_days,
+      total_payable_days: aggregates.payable,
+      ot_hours_150: aggregates.ot.WEEKDAY,
+      ot_hours_200: aggregates.ot.WEEKEND,
+      ot_hours_300: aggregates.ot.HOLIDAY,
+      night_hours: aggregates.nightHours,
+      late_penalty: aggregates.latePenalty,
+      bonus: bonuses.reduce((sum, item) => sum + item.amount, 0),
+    },
     {
       actualWorkdays: aggregates.actual,
       bonuses,
@@ -187,7 +187,7 @@ export const recalculateEmployeeMonth = async (
   if (["LOCKED", "PAID"].includes(existing[0]?.status))
     throw fail("Bảng công tháng này đã khóa", 403, "MONTH_LOCKED");
   const [logs] = await connection.query(
-      `SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date,
+    `SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date,
       base_workday, final_workday, penalty_amount, total_workday, paid_leave_workday, late_minutes,
       COALESCE(night_hours, 0) AS night_hours
       FROM attendances WHERE employee_id = ? AND payroll_month_year = ?`,

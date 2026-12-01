@@ -78,16 +78,12 @@ const DEFAULT_RULES = {
   grace_early_minutes: 0,
   late_penalty_rules: DEFAULT_LATE_PENALTY_RULES,
   late_penalty: { enabled: false, tiers: DEFAULT_LATE_PENALTY_TIERS },
-  clamp_early_in: true,
   clamp_late_out: true,
   missing_checkout_action: "ZERO_WAIT_EXPLAIN",
   explain_deadline_days: 3,
 };
 
-const DEFAULT_AI_CONFIG = {
-  similarity_threshold: 0.65,
-  voting_frames: 3,
-  anti_smile_gate: true,
+anti_smile_gate: true,
   liveness_enabled: true,
 };
 const DEFAULT_NETWORK_CONFIG = {
@@ -623,12 +619,12 @@ export const normalizeRules = (value) => {
   rules.pro_rata = { ...DEFAULT_RULES.pro_rata, ...(raw.pro_rata || {}) };
   rules.tiers = Array.isArray(raw.tiers)
     ? raw.tiers
-        .map((tier) => ({
-          min_hours: toNumber(tier.min_hours, 0),
-          work_day: toNumber(tier.work_day, 0),
-          label: tier.label || "",
-        }))
-        .sort((a, b) => b.min_hours - a.min_hours)
+      .map((tier) => ({
+        min_hours: toNumber(tier.min_hours, 0),
+        work_day: toNumber(tier.work_day, 0),
+        label: tier.label || "",
+      }))
+      .sort((a, b) => b.min_hours - a.min_hours)
     : DEFAULT_RULES.tiers;
   rules.max_work_day = toNumber(rules.max_work_day, 1);
   rules.grace_minutes = toNumber(raw.grace_minutes ?? raw.grace_late_minutes, 5);
@@ -640,14 +636,14 @@ export const normalizeRules = (value) => {
     enabled: Boolean(raw.early_penalty?.enabled),
     tiers: Array.isArray(raw.early_penalty?.tiers)
       ? raw.early_penalty.tiers.map((tier) => ({
-          from_minute: toNumber(tier?.from_minute, 0),
-          to_minute:
-            tier?.to_minute == null || tier?.to_minute === ""
-              ? null
-              : toNumber(tier.to_minute, 0),
-          amount: roundMoney(tier?.amount),
-          label: String(tier?.label || "").trim(),
-        }))
+        from_minute: toNumber(tier?.from_minute, 0),
+        to_minute:
+          tier?.to_minute == null || tier?.to_minute === ""
+            ? null
+            : toNumber(tier.to_minute, 0),
+        amount: roundMoney(tier?.amount),
+        label: String(tier?.label || "").trim(),
+      }))
       : [],
   };
   rules.clamp_early_in = rules.clamp_early_in !== false;
@@ -660,11 +656,11 @@ export const normalizeRules = (value) => {
 const normalizePolicy = (row) =>
   row
     ? {
-        ...row,
-        is_default: Number(row.is_default) ? 1 : 0,
-        rules: normalizeRules(row.rules_json),
-        rules_json: normalizeRules(row.rules_json),
-      }
+      ...row,
+      is_default: Number(row.is_default) ? 1 : 0,
+      rules: normalizeRules(row.rules_json),
+      rules_json: normalizeRules(row.rules_json),
+    }
     : null;
 
 export const listPolicies = async () => {

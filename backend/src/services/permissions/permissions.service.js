@@ -88,7 +88,6 @@ export const ensureRbacSchema = async (connection = db) => {
         id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
         actor_id INT NULL,
         target_role_id VARCHAR(30) NOT NULL,
-        action VARCHAR(50) NOT NULL,
         before_json LONGTEXT NULL,
         after_json LONGTEXT NULL,
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -168,14 +167,12 @@ export const getPermissionMatrix = async () => {
   );
 
   const [permissionRows] = await db.query(
-    `SELECT id, module_code, permission_code, name, action, COALESCE(is_ess, 0) AS is_ess
-       FROM permissions
-      ORDER BY module_code ASC, id ASC`,
-  );
 
+    `SELECT id, module_code, permission_code, name, action, COALESCE(is_ess, 0) AS is_ess 
+    `SELECT id, module_code, permission_code, name, action
   const [mappingRows] = await db.query(
-    `SELECT role_id, permission_id FROM role_permissions`,
-  );
+      `SELECT role_id, permission_id FROM role_permissions`,
+    );
 
   const matrix = {};
   roleRows.forEach((role) => {

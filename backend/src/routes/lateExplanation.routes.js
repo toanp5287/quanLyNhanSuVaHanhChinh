@@ -61,14 +61,10 @@ router.patch(
   approveExplanation,
 );
 
-router.get("/hr-queue", requireAnyPermission(hrPermissions), hrQueue);
 router.patch("/:id/hr-verify", requireAnyPermission(hrPermissions), hrVerify);
 router.get("/stats/monthly", requireAnyPermission(hrPermissions), monthlyStats);
 
-delegationRouter.use(verifyToken);
-delegationRouter.post(
-  "/",
-  requireAnyPermission(["ATT.LATE_EXPLAIN_APPROVE", "LEAVE.APPROVE", "ATT.SHIFT_OT_MANAGE", "ESS.SELF_PROFILE"]),
+delegationRouter.use((verifyToken),
   createDelegationHandler,
 );
 delegationRouter.get("/my", listDelegationsHandler);

@@ -509,8 +509,8 @@ const syncViolationToPayroll = async (connection, explanation, clearLate) => {
     await connection.query(
       `UPDATE monthly_timesheets
           SET late_count = GREATEST(late_count - 1, 0),
-              total_late_minutes = GREATEST(total_late_minutes - ?, 0)
-        WHERE employee_id = ? AND month_year = ? AND status NOT IN ('LOCKED', 'PAID')`,
+    total_late_minutes = GREATEST(total_late_minutes - ?, 0)
+        WHERE employee_id = ? AND month_year = ? AND status NOT IN('LOCKED', 'PAID')`,
       [lateMinutes, explanation.employee_id, month],
     );
   }
@@ -866,7 +866,7 @@ export const submitLateExplanation = async (id, payload, user) => {
     await connection.commit();
     return normalizeExplanationRow({ ...submitted, ...counters });
   } catch (error) {
-    if (transactionStarted) await connection.rollback().catch(() => {});
+    if (transactionStarted) await connection.rollback().catch(() => { });
     throw error;
   } finally {
     connection.release();
@@ -968,7 +968,7 @@ export const approveLateExplanation = async (id, payload, user) => {
     await connection.commit();
     return normalizeExplanationRow({ ...approved, ...counters });
   } catch (error) {
-    if (transactionStarted) await connection.rollback().catch(() => {});
+    if (transactionStarted) await connection.rollback().catch(() => { });
     throw error;
   } finally {
     connection.release();
@@ -1121,7 +1121,7 @@ export const hrVerifyLateExplanation = async (id, payload, user) => {
     await connection.commit();
     return normalizeExplanationRow({ ...verified, ...counters });
   } catch (error) {
-    if (transactionStarted) await connection.rollback().catch(() => {});
+    if (transactionStarted) await connection.rollback().catch(() => { });
     throw error;
   } finally {
     connection.release();
@@ -1248,7 +1248,7 @@ export const markApprovalReminder = async (id, kind) => {
     await connection.commit();
     return row;
   } catch (error) {
-    if (transactionStarted) await connection.rollback().catch(() => {});
+    if (transactionStarted) await connection.rollback().catch(() => { });
     throw error;
   } finally {
     connection.release();

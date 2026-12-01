@@ -281,11 +281,10 @@ const renderDocumentList = () => {
       <button
         type="button"
         data-document-id="${doc.id}"
-        class="w-full text-left rounded-lg p-space-sm border transition-colors ${
-          doc.id === selectedDocumentId
-            ? "bg-primary/5 border-primary-container"
-            : "bg-transparent border-transparent hover:bg-surface-container-low"
-        }"
+        class="w-full text-left rounded-lg p-space-sm border transition-colors ${doc.id === selectedDocumentId
+        ? "bg-primary/5 border-primary-container"
+        : "bg-transparent border-transparent hover:bg-surface-container-low"
+      }"
       >
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">${doc.code}</span>
@@ -307,8 +306,8 @@ const renderDocumentDetail = () => {
   const doc = DOCUMENTS.find((item) => item.id === selectedDocumentId) || DOCUMENTS[0];
   const chapters = doc.chapters?.length
     ? doc.chapters
-        .map(
-          (chapter) => `
+      .map(
+        (chapter) => `
             <div class="rounded-lg bg-surface p-space-md">
               <div class="flex flex-wrap items-center justify-between gap-space-xs">
                 <span class="font-label-lg text-label-lg font-semibold text-primary">${escapeHtml(chapter.title)}</span>
@@ -316,8 +315,8 @@ const renderDocumentDetail = () => {
               </div>
               <p class="mt-1 text-body-sm font-body-sm text-on-surface">${escapeHtml(chapter.body)}</p>
             </div>`,
-        )
-        .join("")
+      )
+      .join("")
     : `<div class="rounded-lg bg-surface p-space-md text-body-sm font-body-sm text-on-surface">${escapeHtml(doc.summary)}</div>`;
 
   container.innerHTML = `
@@ -330,16 +329,15 @@ const renderDocumentDetail = () => {
     <h2 class="mt-space-md font-headline-sm text-headline-sm text-on-surface font-bold">${escapeHtml(doc.detailTitle)}</h2>
     <p class="mt-1 text-body-sm font-body-sm text-on-surface-variant">${escapeHtml(doc.detailMeta)}</p>
 
-    ${
-      doc.verification
-        ? `<div class="mt-space-md rounded-lg bg-emerald-50 p-space-md flex items-start gap-space-sm">
+    ${doc.verification
+      ? `<div class="mt-space-md rounded-lg bg-emerald-50 p-space-md flex items-start gap-space-sm">
             <span class="material-symbols-outlined text-emerald-600 text-[22px]">verified_user</span>
             <div>
               <p class="font-label-lg text-label-lg font-semibold text-emerald-900">Xác thực tuân thủ: ĐÃ HOÀN TẤT</p>
               <p class="mt-0.5 text-body-sm font-body-sm text-emerald-800">${escapeHtml(doc.verification)}</p>
             </div>
           </div>`
-        : ""
+      : ""
     }
 
     <div class="mt-space-md">

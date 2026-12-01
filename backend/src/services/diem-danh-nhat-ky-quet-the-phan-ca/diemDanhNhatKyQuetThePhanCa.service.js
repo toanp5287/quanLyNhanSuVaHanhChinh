@@ -19,10 +19,9 @@ import {
   publishNotificationRow,
 } from "../notifications/notification.service.js";
 import {
-  ensureLateExplanationSchema,
   handleLateCheckinHook,
-  isLateExplanationSubjectRole,
   resolveEmployeeRoleId,
+
 } from "../late-explanation/lateExplanation.service.js";
 
 export const attendanceError = (message, status = 400) =>
@@ -1019,11 +1018,11 @@ const getLatestValidCheckOut = async (
     fallbackMinutes === null
       ? null
       : {
-          minutes: fallbackMinutes,
-          time: /^\d{1,2}:\d{2}:\d{2}$/.test(String(fallbackTime || ""))
-            ? String(fallbackTime).slice(0, 8)
-            : formatTimeWithSeconds(fallbackMinutes),
-        };
+        minutes: fallbackMinutes,
+        time: /^\d{1,2}:\d{2}:\d{2}$/.test(String(fallbackTime || ""))
+          ? String(fallbackTime).slice(0, 8)
+          : formatTimeWithSeconds(fallbackMinutes),
+      };
   if (row.scan_type !== "CHECK_OUT") return fallback;
   const scanTime = row.scan_time;
   if (!scanTime) return fallback;
@@ -1418,9 +1417,9 @@ export const recalculateDailyAttendance = async (
         const overlap =
           breakStart !== null && breakEnd !== null
             ? Math.max(
-                0,
-                Math.min(workEnd, breakEnd) - Math.max(clampIn, breakStart),
-              )
+              0,
+              Math.min(workEnd, breakEnd) - Math.max(clampIn, breakStart),
+            )
             : 0;
         netWorkMinutes = Math.max(0, workEnd - clampIn - overlap);
         actualWorkHours = round2(netWorkMinutes / 60);
@@ -1908,12 +1907,12 @@ const recordSelfAttendance = async (
     : verification
       ? verification.samples
       : validateBiometricCapture(
-          meta.embeddings,
-          meta.blink_verified,
-          0.8,
-          meta.capture,
-          aiConfig,
-        );
+        meta.embeddings,
+        meta.blink_verified,
+        0.8,
+        meta.capture,
+        aiConfig,
+      );
   const connection = await db.getConnection();
   try {
     await connection.beginTransaction();
@@ -2153,10 +2152,10 @@ export const getTodayStatus = async (employeeId) => {
     employee: employees[0] || null,
     account: employees[0]?.user_id
       ? {
-          user_id: employees[0].user_id,
-          username: employees[0].username,
-          is_active: employees[0].account_active,
-        }
+        user_id: employees[0].user_id,
+        username: employees[0].username,
+        is_active: employees[0].account_active,
+      }
       : null,
   };
 };
@@ -2241,31 +2240,31 @@ export const getMyAttendanceHistory = async (user, monthValue) => {
 
   const [attendances] = await db.query(
     `SELECT DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date, a.payroll_month_year,
-            TIME_FORMAT(a.check_in, '%H:%i') AS check_in,
-            TIME_FORMAT(a.check_out, '%H:%i') AS check_out,
-             a.check_in_ip, a.status, a.actual_work_hours, a.base_workday,
-             a.final_workday, a.penalty_amount, a.penalty_note,
-             a.paid_leave_workday, a.total_workday, a.late_minutes,
-            a.early_leave_minutes, a.raw_ot_minutes, a.approved_ot_hours,
-            a.ot_rate, a.note,
-            ws.code AS shift_code,
-            TIME_FORMAT(ws.start_time, '%H:%i') AS start_time,
-            TIME_FORMAT(ws.end_time, '%H:%i') AS end_time
+    TIME_FORMAT(a.check_in, '%H:%i') AS check_in,
+    TIME_FORMAT(a.check_out, '%H:%i') AS check_out,
+    a.check_in_ip, a.status, a.actual_work_hours, a.base_workday,
+    a.final_workday, a.penalty_amount, a.penalty_note,
+    a.paid_leave_workday, a.total_workday, a.late_minutes,
+    a.early_leave_minutes, a.raw_ot_minutes, a.approved_ot_hours,
+    a.ot_rate, a.note,
+    ws.code AS shift_code,
+    TIME_FORMAT(ws.start_time, '%H:%i') AS start_time,
+    TIME_FORMAT(ws.end_time, '%H:%i') AS end_time
        FROM attendances a
        LEFT JOIN work_shifts ws ON ws.id = a.shift_id
        WHERE a.employee_id = ? AND a.payroll_month_year = ?
-      ORDER BY a.work_date`,
+    ORDER BY a.work_date`,
     [employeeId, month],
   );
 
   const [leaves] = await db.query(
     `SELECT DATE_FORMAT(lr.work_date, '%Y-%m-%d') AS work_date,
-            lr.leave_type, lr.reason, lr.paid_workday, lr.exempt_minutes
+    lr.leave_type, lr.reason, lr.paid_workday, lr.exempt_minutes
        FROM leave_requests lr
        LEFT JOIN attendances a ON a.employee_id = lr.employee_id AND a.work_date = lr.work_date
       WHERE lr.employee_id = ? AND lr.status = 'APPROVED'
         AND COALESCE(a.payroll_month_year, DATE_FORMAT(lr.work_date, '%Y-%m')) = ?
-      ORDER BY work_date`,
+    ORDER BY work_date`,
     [employeeId, month],
   );
 
@@ -2296,11 +2295,11 @@ const assertAttendanceEmployeeScope = async (
   const scope = buildEmployeeScope(user);
   const [rows] = await connection.query(
     `SELECT e.id, e.employee_code, e.full_name,
-            COALESCE(d.department_name, d.name) AS department_name
+    COALESCE(d.department_name, d.name) AS department_name
        FROM employees e
        LEFT JOIN departments d ON d.id = e.department_id
        ${scope.clause || "WHERE 1 = 1"} AND e.id = ?
-       LIMIT 1${lock ? " FOR UPDATE" : ""}`,
+    LIMIT 1${lock ? " FOR UPDATE" : ""}`,
     [...scope.params, Number(employeeId)],
   );
   if (!rows.length) throw attendanceError("Nhân viên ngoài phạm vi quản lý", 403);
@@ -2314,28 +2313,28 @@ export const getAttendanceDetail = async (employeeId, dateValue, user) => {
   await reconcileMissingCheckout(employee.id, targetDate);
   const [attendanceRows] = await db.query(
     `SELECT a.*, s.code AS shift_code, s.name AS shift_name,
-            s.start_time, s.end_time, s.checkin_start, s.checkin_end,
-            s.checkout_start, s.checkout_end, s.break_start, s.break_end,
-            s.grace_period_minutes, s.grace_period, s.standard_hours, s.workday_value
+    s.start_time, s.end_time, s.checkin_start, s.checkin_end,
+    s.checkout_start, s.checkout_end, s.break_start, s.break_end,
+    s.grace_period_minutes, s.grace_period, s.standard_hours, s.workday_value
        FROM attendances a
        LEFT JOIN work_shifts s ON s.id = a.shift_id
       WHERE a.employee_id = ? AND a.work_date = ?
-      LIMIT 1`,
+    LIMIT 1`,
     [employee.id, targetDate],
   );
   const attendance = attendanceRows[0] || null;
   const [scans] = await db.query(
     `SELECT id, DATE_FORMAT(scan_time, '%Y-%m-%d %H:%i:%s') AS scan_time,
-            scan_type, face_score, ip_address, device_info, is_valid,
-            reject_reason, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+    scan_type, face_score, ip_address, device_info, is_valid,
+    reject_reason, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
        FROM attendance_logs
       WHERE employee_id = ? AND DATE(scan_time) = ?
-      ORDER BY scan_time, id`,
+    ORDER BY scan_time, id`,
     [employee.id, targetDate],
   );
   const [leaves] = await db.query(
     `SELECT id, leave_type, paid_workday, exempt_minutes, reason, status,
-            DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
+    DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
        FROM leave_requests
       WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
       ORDER BY id`,
@@ -2343,7 +2342,7 @@ export const getAttendanceDetail = async (employeeId, dateValue, user) => {
   );
   const [overtimes] = await db.query(
     `SELECT id, start_time, end_time, ot_type, ot_rate, reason, status,
-            DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
+    DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
        FROM overtime_requests
       WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
       ORDER BY id`,
@@ -2351,12 +2350,12 @@ export const getAttendanceDetail = async (employeeId, dateValue, user) => {
   );
   const [monthlyRows] = await db.query(
     `SELECT id, month_year, standard_days, actual_work_days, paid_leave_days,
-            unpaid_leave_days, total_payable_days, late_count,
-            total_late_minutes, ot_hours_150, ot_hours_200, ot_hours_300,
-            status, locked_at
+    unpaid_leave_days, total_payable_days, late_count,
+    total_late_minutes, ot_hours_150, ot_hours_200, ot_hours_300,
+    status, locked_at
        FROM monthly_timesheets
        WHERE employee_id = ? AND month_year = ?
-      LIMIT 1`,
+    LIMIT 1`,
     [
       employee.id,
       attendance?.payroll_month_year || targetDate.slice(0, 7),
@@ -2766,13 +2765,13 @@ export const validateShiftPayload = (payload = {}) => {
   );
   const checkinCloseAfter =
     payload.checkin_close_after_min === null ||
-    payload.checkin_close_after_min === undefined ||
-    payload.checkin_close_after_min === ""
+      payload.checkin_close_after_min === undefined ||
+      payload.checkin_close_after_min === ""
       ? null
       : Math.max(
-          0,
-          Math.min(720, Math.round(toNumber(payload.checkin_close_after_min, 120))),
-        );
+        0,
+        Math.min(720, Math.round(toNumber(payload.checkin_close_after_min, 120))),
+      );
   let workingDays = null;
   if (Array.isArray(payload.working_days)) {
     workingDays = JSON.stringify(payload.working_days);
@@ -2870,7 +2869,7 @@ export const createWorkShift = async (payload) => {
        standard_work_hours, checkin_open_before_min, checkin_close_after_min,
        allow_checkout_anytime, working_days, policy_id)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-     [
+    [
       payload.code,
       payload.name,
       payload.start_time,
@@ -3269,14 +3268,14 @@ export const submitExplanation = async (user, payload = {}) => {
       reject_reason: null,
       original: attendance
         ? {
-            check_in: attendance.check_in,
-            check_out: attendance.check_out,
-            late_minutes: attendance.late_minutes,
-            early_leave_minutes: attendance.early_leave_minutes,
-            base_workday: attendance.base_workday,
-            total_workday: attendance.total_workday,
-            status: attendance.status,
-          }
+          check_in: attendance.check_in,
+          check_out: attendance.check_out,
+          late_minutes: attendance.late_minutes,
+          early_leave_minutes: attendance.early_leave_minutes,
+          base_workday: attendance.base_workday,
+          total_workday: attendance.total_workday,
+          status: attendance.status,
+        }
         : null,
     };
 

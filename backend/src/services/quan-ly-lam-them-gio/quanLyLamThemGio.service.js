@@ -181,7 +181,7 @@ export const createOvertimeRequest = async (user, payload = {}) => {
 
   const requestedType = payload.ot_type
     ? LEGACY_OT_TYPES[String(payload.ot_type).toUpperCase()] ||
-      String(payload.ot_type).toUpperCase()
+    String(payload.ot_type).toUpperCase()
     : null;
   if (requestedType && !OT_TYPES[requestedType])
     throw fail("Loại OT không hợp lệ (WEEKDAY, WEEKEND, HOLIDAY)");
@@ -303,11 +303,11 @@ export const approveOvertimeRequest = async (user, id, payload = {}) => {
       (overtime.ot_type && overtime.ot_type !== suggestion.ot_type);
     const rateAdjustReason = rateAdjusted
       ? String(
-          payload.ot_rate_adjust_reason ||
-            payload.adjust_reason ||
-            payload.reason ||
-            "Duyệt điều chỉnh hệ số OT theo ngày thực tế",
-        ).slice(0, 255)
+        payload.ot_rate_adjust_reason ||
+        payload.adjust_reason ||
+        payload.reason ||
+        "Duyệt điều chỉnh hệ số OT theo ngày thực tế",
+      ).slice(0, 255)
       : null;
     await connection.query(
       `UPDATE overtime_requests

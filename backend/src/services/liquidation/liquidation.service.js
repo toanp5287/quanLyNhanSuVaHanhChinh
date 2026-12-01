@@ -663,9 +663,9 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
     const comment =
       action === "REJECT"
         ? parseText(payload.reject_reason || payload.reason, "lý do từ chối", {
-            required: true,
-            max: 5000,
-          })
+          required: true,
+          max: 5000,
+        })
         : parseText(payload.note, "ghi chú", { max: 1000 });
 
     await connection.query(
@@ -788,9 +788,8 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
             nextStatus === "COMPLETED"
               ? "Thanh lý hợp đồng đã hoàn tất"
               : "Đề xuất thanh lý bị từ chối",
-          message: `Đề xuất thanh lý ${current.code} đã ${
-            nextStatus === "COMPLETED" ? "hoàn tất" : "bị từ chối"
-          }.`,
+          message: `Đề xuất thanh lý ${current.code} đã ${nextStatus === "COMPLETED" ? "hoàn tất" : "bị từ chối"
+            }.`,
           priority: "MEDIUM",
           action_url: "#/ho-so-ca-nhan",
           action_label: "Xem hồ sơ cá nhân",

@@ -421,7 +421,7 @@ export const initFaceKiosk = () => {
         return;
       }
       if (!challengeCache || challengeCache.expiresAt - Date.now() < 6000)
-        fetchChallenge().catch(() => {});
+        fetchChallenge().catch(() => { });
     };
     refresh();
     challengeTimer = setInterval(refresh, 5000);
@@ -638,7 +638,7 @@ export const initFaceKiosk = () => {
       const spoof = /^(SPOOF|CHALLENGE|VIRTUAL_CAMERA|MULTIPLE_FACES)/.test(String(code)) || error.state === "SPOOF_BLOCKED";
       if (/^CHALLENGE_(EXPIRED|INVALID)$/.test(String(code))) {
         invalidateChallenge();
-        fetchChallenge().catch(() => {});
+        fetchChallenge().catch(() => { });
       }
       if (active() && current === session) {
         setScanState(spoof ? "SPOOF_BLOCKED" : "ERROR", message);
@@ -758,10 +758,10 @@ export const initFaceKiosk = () => {
 
 const tbody = document.getElementById("attendanceLogsBody");
 
-  const loadLogs = async () => {
-    if (!tbody) return;
-    try {
-      const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
+const loadLogs = async () => {
+  if (!tbody) return;
+  try {
+    const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
     const res = await api.get("/attendance/logs", { params: { date } });
     const rows = res.data?.data?.rows || [];
     if (!rows.length) {

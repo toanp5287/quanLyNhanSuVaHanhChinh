@@ -41,7 +41,7 @@ const HR_ROLES = ["HR_ADMIN", "SUPER_ADMIN"];
 const TEMPORARY_LEAVE_DIRECTOR_AFTER_DAYS = Math.max(
   1,
   Number.parseInt(process.env.TEMPORARY_LEAVE_DIRECTOR_AFTER_DAYS || "3", 10) ||
-    3,
+  3,
 );
 const REQUEST_ATTACHMENT_MAX_FILES = 5;
 const REQUEST_ATTACHMENT_MAX_SIZE = 10 * 1024 * 1024;
@@ -182,8 +182,8 @@ const appendSignaturesToDocument = (html, signatures = []) => {
         "Người duyệt";
       const time = signature.signed_at
         ? new Date(
-            String(signature.signed_at).replace(" ", "T"),
-          ).toLocaleString("vi-VN")
+          String(signature.signed_at).replace(" ", "T"),
+        ).toLocaleString("vi-VN")
         : "";
       const signatureCell = validSource
         ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}" style="max-width:180px;max-height:70px;object-fit:contain;">`
@@ -368,8 +368,8 @@ export const createEmployeeRequest = async (
     : null;
   const documentTemplateCode = payload.document_template_code
     ? parseText(payload.document_template_code, "mẫu văn bản", {
-        max: 50,
-      }).toLowerCase()
+      max: 50,
+    }).toLowerCase()
     : null;
   let documentContentJson = null;
   let documentContentHtml = null;
@@ -804,9 +804,9 @@ export const processEmployeeRequest = async (
     const comment =
       action === "reject"
         ? parseText(payload.reject_reason || payload.reason, "lý do từ chối", {
-            required: true,
-            max: 5000,
-          })
+          required: true,
+          max: 5000,
+        })
         : parseText(payload.note, "ghi chú", { max: 1000 });
 
     await connection.query(

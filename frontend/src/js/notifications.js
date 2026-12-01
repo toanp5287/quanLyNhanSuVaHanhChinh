@@ -333,11 +333,10 @@ const renderDropdown = () => {
       ${state.unread > 0 ? '<button type="button" data-mark-all class="text-xs font-semibold text-primary hover:underline">Đánh dấu đã đọc</button>' : ""}
     </div>
     <div class="max-h-[420px] overflow-y-auto">
-      ${
-        items.length
-          ? items
-              .map(
-                (item) => `
+      ${items.length
+      ? items
+        .map(
+          (item) => `
         <div class="px-4 py-3 border-b border-outline-variant/60 hover:bg-surface-container-low cursor-pointer ${item.is_read ? "opacity-75" : "bg-primary/5"}" data-notif-id="${escapeHtml(item.id)}">
           <div class="flex items-center gap-2">
             ${item.is_read ? "" : '<span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>'}
@@ -347,10 +346,10 @@ const renderDropdown = () => {
           </div>
           <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">${escapeHtml(item.message)}</p>
         </div>`,
-              )
-              .join("")
-          : '<div class="px-4 py-8 text-center text-sm text-on-surface-variant">Chưa có thông báo nào.</div>'
-      }
+        )
+        .join("")
+      : '<div class="px-4 py-8 text-center text-sm text-on-surface-variant">Chưa có thông báo nào.</div>'
+    }
     </div>
   `;
   dropdown
@@ -498,7 +497,7 @@ const handleResolved = (payload) => {
 };
 
 export const subscribeNotificationEvents = (handler) => {
-  if (typeof handler !== "function") return () => {};
+  if (typeof handler !== "function") return () => { };
   subscribers.add(handler);
   return () => subscribers.delete(handler);
 };
@@ -509,7 +508,7 @@ export const stopNotificationStream = () => {
   state.reconnectTimer = null;
   try {
     state.source?.close();
-  } catch {}
+  } catch { }
   state.source = null;
 };
 
@@ -580,7 +579,7 @@ const dispatchStreamEvent = (type, event) => {
   for (const subscriber of subscribers) {
     try {
       subscriber({ type, data });
-    } catch {}
+    } catch { }
   }
 };
 
@@ -600,7 +599,7 @@ const connectStream = () => {
     const failedStream = stream;
     try {
       failedStream.close();
-    } catch {}
+    } catch { }
     if (state.source === failedStream) state.source = null;
     if (!state.active) return;
     window.clearTimeout(state.reconnectTimer);

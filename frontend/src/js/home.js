@@ -529,9 +529,11 @@ const ENROLL_RECOGNIZE_CONFIG = {
 const human = new Human({
   modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human/models/",
   cacheSensitivity: 0,
-  face: { enabled: true, detector: { maxDetected: 2, rotation: true }, mesh: { enabled: true },
+  face: {
+    enabled: true, detector: { maxDetected: 2, rotation: true }, mesh: { enabled: true },
     iris: { enabled: true }, description: { enabled: true, skipFrames: 0, skipTime: 0 }, antispoof: { enabled: true, skipFrames: 0, skipTime: 0 }, liveness: { enabled: true, skipFrames: 0, skipTime: 0 },
-    emotion: { enabled: false } },
+    emotion: { enabled: false }
+  },
   body: { enabled: false }, hand: { enabled: false }, object: { enabled: false }, gesture: { enabled: true },
 });
 let faceModelPromise;
@@ -954,7 +956,7 @@ const buildCaptureMetadata = (state) => {
   };
 };
 
-const runFaceCapture = async (video, { onProgress = () => {}, onStage = () => {}, isActive = () => true, probeOnly = false, timeoutMs = 25000, enrollmentMode = false, initialBaseline = null }) => {
+const runFaceCapture = async (video, { onProgress = () => { }, onStage = () => { }, isActive = () => true, probeOnly = false, timeoutMs = 25000, enrollmentMode = false, initialBaseline = null }) => {
   if (enrollmentMode) await ensureEnrollFaceModels();
   else await ensureFaceModels();
   const host = video.parentElement;
@@ -1131,10 +1133,10 @@ const runFaceCapture = async (video, { onProgress = () => {}, onStage = () => {}
   }
 };
 
-export const captureFaceSamples = async (video, onProgress = () => {}, isActive = () => true, onStage = () => {}, options = {}) =>
+export const captureFaceSamples = async (video, onProgress = () => { }, isActive = () => true, onStage = () => { }, options = {}) =>
   runFaceCapture(video, { onProgress, onStage, isActive, probeOnly: false, timeoutMs: 25000, ...options });
 
-const captureFaceProbe = async (video, isActive = () => true, onStage = () => {}) =>
+const captureFaceProbe = async (video, isActive = () => true, onStage = () => { }) =>
   runFaceCapture(video, { onStage, isActive, probeOnly: true, timeoutMs: 25000, enrollmentMode: true });
 
 
@@ -1242,7 +1244,7 @@ const enableFaceEnrollCamera = async () => {
   video?.classList.remove("hidden");
   setFaceEnrollStatus("Đang mở camera...", "Cho phép trình duyệt sử dụng webcam nếu được hỏi.");
   if (startBtn) startBtn.disabled = true;
-  const deviceAllowed = await requireDevicePermission("face_enroll", async () => {});
+  const deviceAllowed = await requireDevicePermission("face_enroll", async () => { });
   if (!deviceAllowed) {
     setFaceEnrollStatus("Thiết bị chưa được cấp phép", "Máy này chưa được cấp quyền FaceID. Vui lòng liên hệ quản trị viên để được hỗ trợ.");
     if (startBtn) startBtn.disabled = false;
@@ -1302,7 +1304,7 @@ export const openFaceEnrollModal = async () => {
     showToast(`Tài khoản đã kích hoạt FaceID${enrolledAt}. Liên hệ Admin/HR nếu cần cấp lại.`, { duration: 5500 });
     return;
   }
-  const deviceAllowed = await requireDevicePermission("face_enroll", async () => {});
+  const deviceAllowed = await requireDevicePermission("face_enroll", async () => { });
   if (!deviceAllowed) return;
   void ensureEnrollFaceModels().catch(() => undefined);
 
@@ -1474,9 +1476,9 @@ const promptFaceEnrollmentIfMissing = (user) => {
 
 
 const bindActions = () => {
-    document.getElementById("logoutBtn")?.addEventListener("click", () => {
-      window.dispatchEvent(new CustomEvent("hrm:logout-request"));
-    });
+  document.getElementById("logoutBtn")?.addEventListener("click", () => {
+    window.dispatchEvent(new CustomEvent("hrm:logout-request"));
+  });
 
 };
 
@@ -1490,9 +1492,8 @@ const setSignatureNotice = (message, isError = false) => {
   const element = document.getElementById("signatureModalNotice");
   if (!element) return;
   element.textContent = message || "";
-  element.className = `font-label-sm text-label-sm ${
-    isError ? "text-red-600" : "text-on-surface-variant"
-  }`;
+  element.className = `font-label-sm text-label-sm ${isError ? "text-red-600" : "text-on-surface-variant"
+    }`;
 };
 
 const showSignaturePreview = (source) => {
@@ -1633,7 +1634,7 @@ const bindSignatureModal = () => {
       signatureCanvasState.lastPoint = null;
       try {
         canvas.releasePointerCapture(event.pointerId);
-      } catch {}
+      } catch { }
     };
 
     canvas.addEventListener("pointerup", finishDrawing);
@@ -1796,6 +1797,14 @@ const hydrateSelfServiceSalaryCard = async (user = getCurrentUser()) => {
   } catch {
     applySelfServiceSalaryCardUi(latestSalaryHistoryCache);
   }
+};
+
+export const applyUiPermissions = (user = getCurrentUser()) => {
+  if (!user) return;
+
+  ensurePermissionsNav(user);
+  applyNavPermissions(user);
+  applyCardPermissions(user);
 };
 
 export const initHome = (user = getCurrentUser()) => {

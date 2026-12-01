@@ -207,7 +207,7 @@ export const closeAllNotificationStreams = () => {
   for (const client of clients) {
     try {
       client.end();
-    } catch {}
+    } catch { }
   }
 };
 
@@ -232,7 +232,7 @@ export const publishAttendanceChanged = async (employeeIds = [], payload = {}) =
     for (const userId of userIds) {
       writeEvent(userId, "attendance:updated", payload);
     }
-  } catch {}
+  } catch { }
 };
 
 export const publishNotificationRow = (row) => {

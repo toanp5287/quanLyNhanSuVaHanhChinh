@@ -48,13 +48,12 @@ const showNotice = (message, isError = false) => {
   const notice = document.getElementById("crpNotice");
   if (!notice) return;
   notice.textContent = message || "";
-  notice.className = `flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${
-    message
-      ? isError
-        ? "border-red-200 bg-red-50 text-red-700"
-        : "border-emerald-200 bg-emerald-50 text-emerald-700"
-      : "hidden"
-  }`;
+  notice.className = `flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${message
+    ? isError
+      ? "border-red-200 bg-red-50 text-red-700"
+      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+    : "hidden"
+    }`;
 };
 
 const hideNotice = () => showNotice("");
@@ -85,11 +84,11 @@ const buildItem = (data, contractId) => {
     },
     renewal_case: current.case_id
       ? {
-          id: current.case_id,
-          case_code: current.case_code,
-          employee_intent: current.employee_intent,
-          response_due_at: current.response_due_at || null,
-        }
+        id: current.case_id,
+        case_code: current.case_code,
+        employee_intent: current.employee_intent,
+        response_due_at: current.response_due_at || null,
+      }
       : null,
   };
 };
@@ -281,8 +280,8 @@ const loadPage = async (contractId, options = {}) => {
     setLoading(false);
     showNotice(
       error.response?.data?.message ||
-        error.message ||
-        "Không thể tải thông tin hợp đồng tái ký.",
+      error.message ||
+      "Không thể tải thông tin hợp đồng tái ký.",
       true,
     );
     return null;

@@ -37,7 +37,7 @@ export const resolve = handle(
 export const stream = (req, res) => {
   req.socket?.setTimeout(0);
 
-  let unregister = () => {};
+  let unregister = () => { };
   let cleaned = false;
   const cleanup = () => {
     if (cleaned) return;
@@ -77,6 +77,6 @@ export const stream = (req, res) => {
   unregister = service.registerNotificationStream(req.user.user_id, res);
   if (cleaned) {
     unregister();
-    unregister = () => {};
+    unregister = () => { };
   }
 };

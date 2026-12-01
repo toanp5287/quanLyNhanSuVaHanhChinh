@@ -54,10 +54,11 @@ export const updateRole = async (req, res) => {
   try {
     const data = await updateRolePermissions(
       req.params.roleId,
-      parsed.data.permission_ids,
+      parsed.data,
       req.user?.user_id || null,
     );
-    return res.status(200).json({
+
+    return res.json({
       success: true,
       message: "Cập nhật phân quyền thành công",
       data,

@@ -50,10 +50,7 @@ import { initGiaiTrinhDiMuon } from "./js/giai-trinh-di-muon.js";
 import { initDanhGiaNhanSu } from "./js/danh-gia-nhan-su.js";
 import {
   clearSession,
-  getCurrentUser,
   getMe,
-  getToken,
-  hasPermission,
   logout,
 } from "./services/auth.service.js";
 import { getUiAccess } from "./utils/uiAccess.js";
@@ -119,7 +116,7 @@ function showLoginIpBlocked() {
     wrap.className = "fixed inset-0 z-[220] flex items-center justify-center bg-slate-900/45 px-4";
     const raw = sessionStorage.getItem("hrm_login_ip_block");
     let detail = {};
-    try { detail = raw ? JSON.parse(raw) : {}; } catch {}
+    try { detail = raw ? JSON.parse(raw) : {}; } catch { }
     const ip = detail.clientIp || "";
     wrap.innerHTML = `
       <div class="w-full max-w-[460px] rounded-xl bg-white shadow-2xl ring-1 ring-black/5 overflow-hidden">
@@ -138,7 +135,7 @@ function showLoginIpBlocked() {
       </div>`;
     root.appendChild(wrap);
     wrap.querySelector("#blockedCopyIp")?.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(ip); } catch {}
+      try { await navigator.clipboard.writeText(ip); } catch { }
     });
   }
 }
@@ -569,14 +566,14 @@ document.addEventListener("click", (event) => {
   if (card && !event.target.closest("button")) {
     const title = card.getAttribute("data-title") || "";
     const cardRoutes = {
-       "Cổng thông tin cá nhân": "#/ho-so-ca-nhan",
-       "Hồ sơ cá nhân & JD": "#/ho-so-ca-nhan",
+      "Cổng thông tin cá nhân": "#/ho-so-ca-nhan",
+      "Hồ sơ cá nhân & JD": "#/ho-so-ca-nhan",
       "Dữ liệu máy chấm công": "#/diem-danh",
-       "Bảng chấm công tháng": "#/cham-cong/thang",
-       "Bảng tính lương tháng": "#/bang-luong",
-       "Phiếu lương (Payslip)": "#/phieu-luong",
-       "Lương của tôi": "#/phieu-luong",
-       "Quản lý ca làm việc": "#/quan-ly-ca-lam",
+      "Bảng chấm công tháng": "#/cham-cong/thang",
+      "Bảng tính lương tháng": "#/bang-luong",
+      "Phiếu lương (Payslip)": "#/phieu-luong",
+      "Lương của tôi": "#/phieu-luong",
+      "Quản lý ca làm việc": "#/quan-ly-ca-lam",
       "Phân ca làm việc": "#/quan-ly-ca-lam",
       "Làm thêm giờ (OT)": "#/lam-them-gio",
       "Lịch sử chấm công": "#/lich-su-cham-cong",
