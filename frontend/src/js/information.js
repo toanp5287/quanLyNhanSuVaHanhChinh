@@ -31,42 +31,6 @@ const TYPE_META = {
   PAYROLL: { icon: "payments", label: "Lương" },
 };
 
-const FALLBACK_BULLETINS = [
-  {
-    id: "demo-company",
-    title: "Cập nhật nội quy làm việc hybrid từ tháng 06/2026",
-    message:
-      "Ban Giám đốc phê duyệt chế độ 2 ngày WFH/tuần kèm xác thực GPS di động, áp dụng cho toàn thể nhân sự.",
-    type: "BULLETIN",
-    audience_scope: "COMPANY",
-    priority: "HIGH",
-    created_at: "2026-05-15T08:30:00",
-    is_read: false,
-  },
-  {
-    id: "demo-department",
-    title: "Kế hoạch sinh hoạt định kỳ của phòng ban",
-    message:
-      "Thông báo dành riêng cho nhân sự thuộc phòng ban: lịch họp, báo cáo tiến độ và hoạt động nội bộ tháng này.",
-    type: "BULLETIN",
-    audience_scope: "DEPARTMENT",
-    priority: "MEDIUM",
-    created_at: "2026-05-12T09:15:00",
-    is_read: false,
-  },
-  {
-    id: "demo-individual",
-    title: "Kiểm tra lại thông tin hồ sơ nhân sự",
-    message:
-      "Đây là thông báo cá nhân gửi trực tiếp đến tài khoản của bạn. Vui lòng rà soát thông tin trước ngày 30/05/2026.",
-    type: "HR",
-    audience_scope: "INDIVIDUAL",
-    priority: "LOW",
-    created_at: "2026-05-10T14:00:00",
-    is_read: true,
-  },
-];
-
 const CHAPTERS = [
   {
     title: "CHƯƠNG I: Thời giờ làm việc & Nghỉ ngơi",
@@ -254,13 +218,7 @@ const renderBulletins = () => {
   if (tabCount) tabCount.textContent = `${visible.length} thông báo`;
 
   if (!visible.length) {
-    list.innerHTML = `
-      <div class="lg:col-span-2 flex flex-col items-center justify-center py-space-xl text-center">
-        <span class="material-symbols-outlined text-outline text-[40px]">campaign</span>
-        <p class="mt-space-xs text-body-md font-body-md text-on-surface-variant">
-          Không có thông báo nào phù hợp với bộ lọc hiện tại.
-        </p>
-      </div>`;
+    list.innerHTML = "";
     return;
   }
 
@@ -305,9 +263,9 @@ const loadBulletins = async () => {
     const data = response?.data || {};
     const source =
       data.notifications || data.items || (Array.isArray(data) ? data : []);
-    bulletins = Array.isArray(source) && source.length ? source : FALLBACK_BULLETINS;
+    bulletins = Array.isArray(source) ? source : [];
   } catch (error) {
-    bulletins = FALLBACK_BULLETINS;
+    bulletins = [];
   }
 
   renderBulletins();
@@ -323,11 +281,10 @@ const renderDocumentList = () => {
       <button
         type="button"
         data-document-id="${doc.id}"
-        class="w-full text-left rounded-lg p-space-sm border transition-colors ${
-          doc.id === selectedDocumentId
-            ? "bg-primary/5 border-primary-container"
-            : "bg-transparent border-transparent hover:bg-surface-container-low"
-        }"
+        class="w-full text-left rounded-lg p-space-sm border transition-colors ${doc.id === selectedDocumentId
+        ? "bg-primary/5 border-primary-container"
+        : "bg-transparent border-transparent hover:bg-surface-container-low"
+      }"
       >
         <div class="flex flex-wrap items-center gap-1.5">
           <span class="px-1.5 py-0.5 rounded bg-surface-container-high text-on-surface-variant font-label-sm text-label-sm">${doc.code}</span>
@@ -349,8 +306,8 @@ const renderDocumentDetail = () => {
   const doc = DOCUMENTS.find((item) => item.id === selectedDocumentId) || DOCUMENTS[0];
   const chapters = doc.chapters?.length
     ? doc.chapters
-        .map(
-          (chapter) => `
+      .map(
+        (chapter) => `
             <div class="rounded-lg bg-surface p-space-md">
               <div class="flex flex-wrap items-center justify-between gap-space-xs">
                 <span class="font-label-lg text-label-lg font-semibold text-primary">${escapeHtml(chapter.title)}</span>
@@ -358,8 +315,8 @@ const renderDocumentDetail = () => {
               </div>
               <p class="mt-1 text-body-sm font-body-sm text-on-surface">${escapeHtml(chapter.body)}</p>
             </div>`,
-        )
-        .join("")
+      )
+      .join("")
     : `<div class="rounded-lg bg-surface p-space-md text-body-sm font-body-sm text-on-surface">${escapeHtml(doc.summary)}</div>`;
 
   container.innerHTML = `
@@ -372,16 +329,15 @@ const renderDocumentDetail = () => {
     <h2 class="mt-space-md font-headline-sm text-headline-sm text-on-surface font-bold">${escapeHtml(doc.detailTitle)}</h2>
     <p class="mt-1 text-body-sm font-body-sm text-on-surface-variant">${escapeHtml(doc.detailMeta)}</p>
 
-    ${
-      doc.verification
-        ? `<div class="mt-space-md rounded-lg bg-emerald-50 p-space-md flex items-start gap-space-sm">
+    ${doc.verification
+      ? `<div class="mt-space-md rounded-lg bg-emerald-50 p-space-md flex items-start gap-space-sm">
             <span class="material-symbols-outlined text-emerald-600 text-[22px]">verified_user</span>
             <div>
               <p class="font-label-lg text-label-lg font-semibold text-emerald-900">Xác thực tuân thủ: ĐÃ HOÀN TẤT</p>
               <p class="mt-0.5 text-body-sm font-body-sm text-emerald-800">${escapeHtml(doc.verification)}</p>
             </div>
           </div>`
-        : ""
+      : ""
     }
 
     <div class="mt-space-md">

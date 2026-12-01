@@ -10,6 +10,7 @@ import routerContracts from "./src/routes/contracts.router.js";
 import routerContractRenewals from "./src/routes/contract-renewals.router.js";
 import routerRewardsDiscipline from "./src/routes/rewardsDiscipline.router.js";
 import routerTongHopChotCong from "./src/routes/tongHopChotCong.router.js";
+import routerPayroll from "./src/routes/payroll.routes.js";
 import routerDiemDanhNhatKyQuetThePhanCa from "./src/routes/diemDanhNhatKyQuetThePhanCa.router.js";
 import routerQuanLyLamThemGio from "./src/routes/quanLyLamThemGio.router.js";
 import routerQuanLyNghiPhepVaQuyPhepNam from "./src/routes/quan-ly-nghi-phep-va-quy-phep-nam.service.js";
@@ -24,8 +25,12 @@ import routerAdminDevices from "./src/routes/adminDevices.router.js";
 import routerLateExplanation, {
   delegationRouter,
 } from "./src/routes/lateExplanation.routes.js";
+import routerEvaluation from "./src/routes/evaluation.router.js";
 import { startLateExplanationSlaJobs } from "./src/jobs/lateExplanationSla.job.js";
 import connectMysql from "./src/config/database.js";
+import { ensureAttendancePayrollMonthSchema } from "./src/utils/monthLock.js";
+import { ensureRbacSchema } from "./src/services/permissions/permissions.service.js";
+import { closeAllNotificationStreams } from "./src/services/notifications/notification.service.js";
 
 dotenv.config();
 
@@ -58,9 +63,11 @@ app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 app.use("/auth", routerAuth);
 app.use("/api/auth", routerAuth);
+app.use("/api/v1/auth", routerAuth);
 app.use("/permissions", routerPermissions);
 app.use("/rbac", routerPermissions);
 app.use("/api/rbac", routerPermissions);
+app.use("/api/v1/rbac", routerPermissions);
 app.use("/employees", routerEmployees);
 app.use("/organization", routerOrganization);
 app.use("/contracts", routerContracts);
@@ -73,6 +80,8 @@ app.use("/documents", routerDocuments);
 app.use("/notifications", routerNotifications);
 app.use("/attendance", routerDiemDanhNhatKyQuetThePhanCa);
 app.use("/timesheets", routerTongHopChotCong);
+app.use("/api/payroll", routerPayroll);
+app.use("/payroll", routerPayroll);
 app.use("/overtime", routerQuanLyLamThemGio);
 app.use("/api/v1/overtime-requests", routerQuanLyLamThemGio);
 app.use("/leave", routerQuanLyNghiPhepVaQuyPhepNam);
@@ -84,13 +93,41 @@ app.use("/attendance-late-explanations", routerLateExplanation);
 app.use("/approval-delegations", delegationRouter);
 app.use("/api/attendance-late-explanations", routerLateExplanation);
 app.use("/api/approval-delegations", delegationRouter);
+app.use("/evaluations", routerEvaluation);
+app.use("/api/evaluations", routerEvaluation);
+
+let server;
+let shuttingDown = false;
 
 const startServer = async () => {
   await connectMysql();
+  try {
+    await ensureAttendancePayrollMonthSchema();
+  } catch (error) {
+    console.warn("Cảnh báo ensureAttendancePayrollMonthSchema:", error?.message || error);
+  }
+  await ensureRbacSchema();
   startLateExplanationSlaJobs();
-  app.listen(port, () => {
+  server = app.listen(port, () => {
     console.log(`Server đang chạy ở http://localhost:${port}`);
   });
 };
+
+const shutdown = (signal) => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`Nhận ${signal}, đang đóng kết nối SSE...`);
+  closeAllNotificationStreams();
+  if (!server) {
+    process.exit(0);
+    return;
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+};
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGUSR2", () => shutdown("SIGUSR2"));
 
 startServer();

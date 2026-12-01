@@ -662,11 +662,11 @@ function renderSavedDocuments() {
   const documents = readSavedDocuments();
   select.innerHTML = documents.length
     ? documents
-        .map(
-          (document) =>
-            `<option value="${escapeHtml(document.id)}">${escapeHtml(document.title || "Văn bản chưa đặt tên")} — ${escapeHtml(formatSavedAt(document.updated_at || document.created_at))}</option>`,
-        )
-        .join("")
+      .map(
+        (document) =>
+          `<option value="${escapeHtml(document.id)}">${escapeHtml(document.title || "Văn bản chưa đặt tên")} — ${escapeHtml(formatSavedAt(document.updated_at || document.created_at))}</option>`,
+      )
+      .join("")
     : '<option value="">Chưa có văn bản đã lưu</option>';
   if (
     state.activeDocumentId &&
@@ -690,16 +690,16 @@ function renderDocumentVersions() {
 
   select.innerHTML = versions.length
     ? versions
-        .map(
-          (version) =>
-            `<option value="${escapeHtml(version.id)}">#${escapeHtml(version.version_number)} • ${escapeHtml(version.edited_by)} • ${escapeHtml(formatSavedAt(version.edited_at))}</option>`,
-        )
-        .join("")
+      .map(
+        (version) =>
+          `<option value="${escapeHtml(version.id)}">#${escapeHtml(version.version_number)} • ${escapeHtml(version.edited_by)} • ${escapeHtml(formatSavedAt(version.edited_at))}</option>`,
+      )
+      .join("")
     : '<option value="">Chưa có phiên bản</option>';
 
   const preferredId =
     state.activeVersionId &&
-    versions.some((version) => String(version.id) === String(state.activeVersionId))
+      versions.some((version) => String(version.id) === String(state.activeVersionId))
       ? state.activeVersionId
       : entry?.current_version_id || versions[0]?.id || "";
   if (preferredId) select.value = String(preferredId);
@@ -1395,10 +1395,18 @@ function setupRequestFlow(context) {
   }
 
   let initialContent = DEFAULT_CONTENT;
-  if (savedDraft?.content) {
+  if (context.read_only && savedDraft?.html) {
+    initialContent = savedDraft.html;
+    setDocumentMeta(savedDraft.meta || {});
+    setText("#documentEditorStatus", "Đang xem văn bản chính thức (bao gồm chữ ký nếu có).");
+  } else if (savedDraft?.content) {
     initialContent = savedDraft.content;
     setDocumentMeta(savedDraft.meta || {});
     setText("#documentEditorStatus", "Đã tải lại văn bản bạn soạn trước đó.");
+  } else if (savedDraft?.html) {
+    initialContent = savedDraft.html;
+    setDocumentMeta(savedDraft.meta || {});
+    setText("#documentEditorStatus", "Đã tải lại nội dung văn bản đã lưu.");
   } else {
     const template = DOCUMENT_TEMPLATES.find((item) => item.id === templateId);
     if (template) {
@@ -2278,9 +2286,8 @@ function renderValidationResult(result, label) {
     ...result.warnings.map((warning) => `<span>• Cảnh báo: ${escapeHtml(warning)}</span>`),
   ];
   if (result.valid && !result.warnings.length) lines.push("<span>Không phát hiện lỗi định dạng.</span>");
-  panel.className = `flex flex-col gap-1 rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${
-    result.valid ? "border-primary/30 bg-primary-fixed/60 text-on-primary-fixed" : "border-error/40 bg-error-container text-error"
-  }`;
+  panel.className = `flex flex-col gap-1 rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${result.valid ? "border-primary/30 bg-primary-fixed/60 text-on-primary-fixed" : "border-error/40 bg-error-container text-error"
+    }`;
   panel.innerHTML = lines.join("");
   panel.classList.remove("hidden");
 }
@@ -2575,11 +2582,11 @@ async function renderOfficialFiles() {
     const files = await listOfficialFiles();
     select.innerHTML = files.length
       ? files
-          .map(
-            (file) =>
-              `<option value="${escapeHtml(file.id)}">${escapeHtml(file.title || "Văn bản")} • ${escapeHtml(file.format)} • ${escapeHtml(formatSavedAt(file.created_at))}</option>`,
-          )
-          .join("")
+        .map(
+          (file) =>
+            `<option value="${escapeHtml(file.id)}">${escapeHtml(file.title || "Văn bản")} • ${escapeHtml(file.format)} • ${escapeHtml(formatSavedAt(file.created_at))}</option>`,
+        )
+        .join("")
       : '<option value="">Chưa có file chính thức</option>';
     if (
       state.selectedOfficialFileId &&

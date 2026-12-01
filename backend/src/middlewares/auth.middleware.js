@@ -16,14 +16,54 @@ const extractBearerToken = (req) => {
 const extractStreamToken = (req) =>
   extractBearerToken(req) || (req.query?.token ? String(req.query.token) : null);
 
+const sendAuthError = (res, status, message, code) =>
+  res
+    .status(status)
+    .json(code ? { success: false, code, message } : { success: false, message });
+
+export const SCOPE_RANK = {
+  SELF: 1,
+  DEPARTMENT: 2,
+  ALL: 3,
+};
+
+export const normalizeScope = (scope) => {
+  const upper = String(scope || "SELF").trim().toUpperCase();
+  return SCOPE_RANK[upper] ? upper : "SELF";
+};
+
+export const hasMinScope = (actualScope, minScope = "SELF") => {
+  if (!minScope) return true;
+  return (SCOPE_RANK[normalizeScope(actualScope)] || 1) >= (SCOPE_RANK[normalizeScope(minScope)] || 1);
+};
+
+export const buildScopeFilter = (user) => {
+  const scope = normalizeScope(user?.data_scope);
+  if (scope === "ALL") {
+    return { scope: "ALL" };
+  }
+  if (scope === "DEPARTMENT") {
+    return {
+      scope: "DEPARTMENT",
+      department_id: user?.department_id ? Number(user.department_id) : null,
+      employee_id: user?.employee_id ? Number(user.employee_id) : null,
+    };
+  }
+  return {
+    scope: "SELF",
+    employee_id: user?.employee_id ? Number(user.employee_id) : null,
+  };
+};
+
 const reloadAuthClaims = async (req) => {
   const userId = Number(req.user?.user_id ?? req.user?.id);
   if (!Number.isInteger(userId) || userId <= 0) return;
 
   const [rows] = await db.query(
     `SELECT u.id AS user_id, u.employee_id, u.role_id, u.is_active,
+            e.department_id,
             CASE WHEN u.role_id = 'SUPER_ADMIN' THEN 'ALL'
-                 ELSE COALESCE(e.data_scope, r.data_scope) END AS data_scope
+                 ELSE COALESCE(r.data_scope, e.data_scope, 'SELF') END AS data_scope
      FROM users u
      LEFT JOIN employees e ON e.id = u.employee_id
      LEFT JOIN roles r ON r.id = u.role_id
@@ -50,17 +90,19 @@ const reloadAuthClaims = async (req) => {
     ...req.user,
     user_id: Number(row.user_id),
     employee_id: row.employee_id ? Number(row.employee_id) : null,
+    department_id: row.department_id ? Number(row.department_id) : null,
     role_id: row.role_id,
-    data_scope: row.data_scope,
+    data_scope: normalizeScope(row.data_scope),
     permissions: permissionRows.map((permission) => permission.permission_code),
   };
+  req.scopeFilter = buildScopeFilter(req.user);
 };
 
 const authorizeRequest = async (
   req,
   res,
   next,
-  { allowQueryToken = false } = {},
+  { allowQueryToken = false, stream = false } = {},
 ) => {
   try {
     const token = allowQueryToken
@@ -68,10 +110,12 @@ const authorizeRequest = async (
       : extractBearerToken(req);
 
     if (!token) {
-      return res.status(401).json({
-        success: false,
-        message: "Bạn chưa đăng nhập",
-      });
+      return sendAuthError(
+        res,
+        401,
+        "Bạn chưa đăng nhập",
+        stream ? "UNAUTHORIZED" : undefined,
+      );
     }
 
     req.user = jwt.verify(token, process.env.JWT_SECRET);
@@ -81,26 +125,46 @@ const authorizeRequest = async (
     await reloadAuthClaims(req);
     return loginIpGuard(req, res, next);
   } catch (error) {
-    if (error.code === "AUTH_USER_INACTIVE") {
-      return res.status(401).json({
-        success: false,
-        message: "Tài khoản không còn hoạt động",
-      });
+    const jwtError = ["TokenExpiredError", "JsonWebTokenError", "NotBeforeError"].includes(
+      error.name,
+    );
+    if (stream && !jwtError && error.code !== "AUTH_USER_INACTIVE") {
+      console.error("Stream auth check failed", error);
+      return sendAuthError(
+        res,
+        500,
+        "Không thể kiểm tra phiên đăng nhập",
+        "AUTH_CHECK_FAILED",
+      );
     }
-    return res.status(401).json({
-      success: false,
-      message:
-        error.name === "TokenExpiredError"
-          ? "Token đã hết hạn, vui lòng đăng nhập lại"
-          : "Token không hợp lệ",
-    });
+    if (error.code === "AUTH_USER_INACTIVE") {
+      return sendAuthError(
+        res,
+        401,
+        "Tài khoản không còn hoạt động",
+        stream ? "UNAUTHORIZED" : undefined,
+      );
+    }
+    const code = stream
+      ? error.name === "TokenExpiredError"
+        ? "TOKEN_EXPIRED"
+        : "UNAUTHORIZED"
+      : undefined;
+    return sendAuthError(
+      res,
+      401,
+      error.name === "TokenExpiredError"
+        ? "Token đã hết hạn, vui lòng đăng nhập lại"
+        : "Token không hợp lệ",
+      code,
+    );
   }
 };
 
 export const verifyToken = (req, res, next) => authorizeRequest(req, res, next);
 
 export const verifyStreamToken = (req, res, next) =>
-  authorizeRequest(req, res, next, { allowQueryToken: true });
+  authorizeRequest(req, res, next, { allowQueryToken: true, stream: true });
 
 export const requireRole = (roleId) => {
   const expected = normalizeRoleId(roleId);
@@ -119,12 +183,33 @@ export const requireRole = (roleId) => {
 
 export const requireAdmin = requireRole("SUPER_ADMIN");
 
-export const requirePermission = (permissionCode) => {
+export const requireMinScope = (minScope = "DEPARTMENT") => {
+  return (req, res, next) => {
+    if (!hasMinScope(req.user?.data_scope, minScope)) {
+      return res.status(403).json({
+        success: false,
+        code: "INSUFFICIENT_SCOPE",
+        message: "Phạm vi dữ liệu của bạn không đủ để thực hiện chức năng này",
+      });
+    }
+    return next();
+  };
+};
+
+export const requirePermission = (permissionCode, options = {}) => {
   return (req, res, next) => {
     if (!hasPermission(req.user?.permissions, permissionCode)) {
       return res.status(403).json({
         success: false,
+        code: "FORBIDDEN",
         message: "Bạn không có quyền thực hiện chức năng này",
+      });
+    }
+    if (options.minScope && !hasMinScope(req.user?.data_scope, options.minScope)) {
+      return res.status(403).json({
+        success: false,
+        code: "INSUFFICIENT_SCOPE",
+        message: "Phạm vi dữ liệu của bạn không đủ để thực hiện chức năng này",
       });
     }
 
@@ -132,12 +217,20 @@ export const requirePermission = (permissionCode) => {
   };
 };
 
-export const requireAnyPermission = (permissionCodes = []) => {
+export const requireAnyPermission = (permissionCodes = [], options = {}) => {
   return (req, res, next) => {
     if (!hasAnyPermission(req.user?.permissions, permissionCodes)) {
       return res.status(403).json({
         success: false,
+        code: "FORBIDDEN",
         message: "Bạn không có quyền thực hiện chức năng này",
+      });
+    }
+    if (options.minScope && !hasMinScope(req.user?.data_scope, options.minScope)) {
+      return res.status(403).json({
+        success: false,
+        code: "INSUFFICIENT_SCOPE",
+        message: "Phạm vi dữ liệu của bạn không đủ để thực hiện chức năng này",
       });
     }
 

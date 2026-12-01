@@ -48,13 +48,12 @@ const showNotice = (message, isError = false) => {
   const notice = document.getElementById("crpNotice");
   if (!notice) return;
   notice.textContent = message || "";
-  notice.className = `flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${
-    message
-      ? isError
-        ? "border-red-200 bg-red-50 text-red-700"
-        : "border-emerald-200 bg-emerald-50 text-emerald-700"
-      : "hidden"
-  }`;
+  notice.className = `flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${message
+    ? isError
+      ? "border-red-200 bg-red-50 text-red-700"
+      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+    : "hidden"
+    }`;
 };
 
 const hideNotice = () => showNotice("");
@@ -85,11 +84,11 @@ const buildItem = (data, contractId) => {
     },
     renewal_case: current.case_id
       ? {
-          id: current.case_id,
-          case_code: current.case_code,
-          employee_intent: current.employee_intent,
-          response_due_at: current.response_due_at || null,
-        }
+        id: current.case_id,
+        case_code: current.case_code,
+        employee_intent: current.employee_intent,
+        response_due_at: current.response_due_at || null,
+      }
       : null,
   };
 };
@@ -109,15 +108,23 @@ const applyVisibility = (data) => {
     current.employee_responded_at || current.employee_intent,
   );
   const employeeAgreed = /đồng\s*ý/i.test(String(current.employee_intent || ""));
+  const canEvaluate =
+    canManage || hasPermission(user, "contract_renewal.evaluate") || String(user?.role_id || "").toUpperCase() === "MANAGER";
+  const canCbReview =
+    canManage || hasPermission(user, "PAY.RUN_PAYROLL") || String(user?.role_id || "").toUpperCase() === "CB_PAYROLL";
+  const canDirectorApprove =
+    canManage || hasPermission(user, "HR.CONTRACT_SIGN") || String(user?.role_id || "").toUpperCase() === "DIRECTOR";
+  const canViewCase = canManage || canEvaluate || canCbReview || canDirectorApprove;
+
   setWorkflowVisibility(data);
-  toggle("crCaseDetailSection", hasCase && canManage);
+  toggle("crCaseDetailSection", hasCase && canViewCase);
   toggle(
     "crManagerEvaluationSection",
-    hasCase && canManage && employeeResponded && step === 5,
+    hasCase && canEvaluate && employeeResponded && step === 5,
   );
-  toggle("crCbProposalSection", hasCase && canManage && step >= 7 && step <= 8);
-  toggle("crApprovalProposalSection", hasCase && canManage && step >= 8 && step <= 9);
-  toggle("crProposalHistorySection", hasCase && canManage);
+  toggle("crCbProposalSection", hasCase && canCbReview && step >= 7 && step <= 8);
+  toggle("crApprovalProposalSection", hasCase && canDirectorApprove && step >= 8 && step <= 9);
+  toggle("crProposalHistorySection", hasCase && canViewCase);
   toggle("crIntentPanel", false);
   const intentButton = document.getElementById("crpOpenIntent");
   if (intentButton) {
@@ -273,8 +280,8 @@ const loadPage = async (contractId, options = {}) => {
     setLoading(false);
     showNotice(
       error.response?.data?.message ||
-        error.message ||
-        "Không thể tải thông tin hợp đồng tái ký.",
+      error.message ||
+      "Không thể tải thông tin hợp đồng tái ký.",
       true,
     );
     return null;

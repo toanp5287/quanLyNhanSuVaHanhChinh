@@ -37,59 +37,6 @@ const hasIndex = async (connection, table, indexName) => {
   return Number(rows[0]?.total) > 0;
 };
 
-const seedScopeBulletins = async () => {
-  const seeds = [
-    {
-      key: "DEMO_BULLETIN_COMPANY_",
-      scope: "COMPANY",
-      departmentColumn: "NULL",
-      title: "Thông báo toàn công ty: Cập nhật nội quy nội bộ 2026",
-      message:
-        "Bản tin chung dành cho toàn thể nhân sự. Vui lòng đọc và tuân thủ các quy định mới có hiệu lực từ tháng 06/2026.",
-    },
-    {
-      key: "DEMO_BULLETIN_DEPARTMENT_",
-      scope: "DEPARTMENT",
-      departmentColumn: "e.department_id",
-      title: "Bản tin phòng ban: Kế hoạch sinh hoạt định kỳ",
-      message:
-        "Thông báo này chỉ hiển thị với nhân sự thuộc phòng ban của bạn. Kiểm tra lịch họp và hoạt động nội bộ mới nhất.",
-    },
-    {
-      key: "DEMO_BULLETIN_INDIVIDUAL_",
-      scope: "INDIVIDUAL",
-      departmentColumn: "NULL",
-      title: "Thông báo cá nhân: Kiểm tra hồ sơ nhân sự",
-      message:
-        "Đây là thông báo riêng gửi trực tiếp đến tài khoản của bạn. Vui lòng rà soát thông tin cá nhân trên cổng HRM.",
-    },
-  ];
-
-  for (const seed of seeds) {
-    try {
-      await db.query(
-        `INSERT INTO notifications
-           (recipient_user_id, recipient_employee_id, title, message, type,
-            priority, priority_rank, display_mode, payload, audience_scope,
-            target_department_id, dedupe_key, created_at)
-         SELECT u.id, u.employee_id, ?, ?, 'BULLETIN',
-                'LOW', 1, 'INBOX_ONLY', JSON_OBJECT('scope', ?), ?,
-                ${seed.departmentColumn}, CONCAT(?, u.id), NOW()
-           FROM users u
-           LEFT JOIN employees e ON e.id = u.employee_id
-          WHERE u.is_active = 1
-            AND NOT EXISTS (
-              SELECT 1 FROM notifications n
-               WHERE n.dedupe_key = CONCAT(?, u.id)
-            )`,
-        [seed.title, seed.message, seed.scope, seed.scope, seed.key, seed.key],
-      );
-    } catch (error) {
-      console.error("Không thể tạo bản tin mẫu theo đối tượng:", error.message);
-    }
-  }
-};
-
 export const ensureNotificationSchema = async () => {
   if (!schemaPromise) {
     schemaPromise = (async () => {
@@ -158,7 +105,6 @@ export const ensureNotificationSchema = async () => {
       for (const column of Object.keys(legacyColumns)) {
         legacyColumns[column] = await hasColumn(db, "notifications", column);
       }
-      await seedScopeBulletins();
     })().catch((error) => {
       schemaPromise = undefined;
       throw error;
@@ -168,6 +114,8 @@ export const ensureNotificationSchema = async () => {
 };
 
 const streams = new Map();
+const streamCleanups = new Set();
+const streamCleanupByClient = new WeakMap();
 
 const normalizeNotification = (row) => ({
   id: row.id,
@@ -199,35 +147,92 @@ export const registerNotificationStream = (userId, response) => {
   const key = String(userId);
   if (!streams.has(key)) streams.set(key, new Set());
   streams.get(key).add(response);
-  const heartbeat = setInterval(() => {
+  let heartbeat;
+  let cleaned = false;
+  const unregister = () => {
+    if (cleaned) return;
+    cleaned = true;
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = null;
+    const clients = streams.get(key);
+    clients?.delete(response);
+    streamCleanupByClient.delete(response);
+    if (clients && !clients.size) streams.delete(key);
+    streamCleanups.delete(unregister);
+  };
+  streamCleanupByClient.set(response, unregister);
+  streamCleanups.add(unregister);
+  heartbeat = setInterval(() => {
+    if (response.writableEnded || response.destroyed) {
+      unregister();
+      return;
+    }
     try {
       response.write(": ping\n\n");
     } catch {
-      clearInterval(heartbeat);
+      unregister();
     }
   }, 25000);
-  return () => {
-    clearInterval(heartbeat);
-    streams.get(key)?.delete(response);
-    if (!streams.get(key)?.size) streams.delete(key);
-  };
+  return unregister;
 };
 
 const writeEvent = (userId, eventName, payload) => {
   const clients = streams.get(String(userId));
   if (!clients?.size) return;
   const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+  const cleanupClient = (client) => {
+    const cleanup = streamCleanupByClient.get(client);
+    if (cleanup) cleanup();
+    else clients.delete(client);
+  };
   for (const client of clients) {
+    if (client.writableEnded || client.destroyed) {
+      cleanupClient(client);
+      continue;
+    }
     try {
       client.write(chunk);
     } catch {
-      clients.delete(client);
+      cleanupClient(client);
     }
+  }
+};
+
+export const closeAllNotificationStreams = () => {
+  const clients = [];
+  for (const group of streams.values()) {
+    clients.push(...group);
+  }
+  for (const cleanup of [...streamCleanups]) cleanup();
+  for (const client of clients) {
+    try {
+      client.end();
+    } catch { }
   }
 };
 
 export const publishNotificationEvent = (userId, eventName, payload) => {
   if (userId != null) writeEvent(userId, eventName, payload);
+};
+
+export const broadcastRbacUpdated = (payload = {}) => {
+  const eventPayload = {
+    type: "RBAC_UPDATED",
+    timestamp: new Date().toISOString(),
+    ...payload,
+  };
+  for (const userId of streams.keys()) {
+    writeEvent(userId, "RBAC_UPDATED", eventPayload);
+  }
+};
+
+export const publishAttendanceChanged = async (employeeIds = [], payload = {}) => {
+  try {
+    const userIds = await resolveUserIdsByEmployees(db, employeeIds);
+    for (const userId of userIds) {
+      writeEvent(userId, "attendance:updated", payload);
+    }
+  } catch { }
 };
 
 export const publishNotificationRow = (row) => {
@@ -284,6 +289,8 @@ export const createNotification = async (connection, data = {}) => {
     if (existing.length) return null;
   }
 
+  if (!String(data.title || "").trim())
+    throw new Error("Tiêu đề thông báo là bắt buộc");
   const message = String(data.message || "");
   const notificationType = String(data.type || "GENERAL").slice(0, 50);
   const columns = [
@@ -309,7 +316,7 @@ export const createNotification = async (connection, data = {}) => {
   const values = [
     data.recipient_user_id ?? null,
     data.recipient_employee_id ?? null,
-    String(data.title || "Thông báo").slice(0, 255),
+    String(data.title).slice(0, 255),
     message,
     notificationType,
     AUDIENCE_SCOPES.includes(String(data.audience_scope || "").toUpperCase())
@@ -509,48 +516,16 @@ export const resolveLiquidationStageNotifications = async (
 
 export const getBootstrap = async (user) => {
   await ensureNotificationSchema();
-  const [employees] = await db.query(
-    `SELECT id, face_status,
-            (face_descriptor IS NOT NULL AND TRIM(face_descriptor) <> '') AS has_face_descriptor
-       FROM employees WHERE id = ? LIMIT 1`,
-    [user?.employee_id],
-  );
-  const employee = employees[0];
-  const blockingAlerts = [];
-  if (
-    employee &&
-    (employee.face_status !== "ACTIVE" || !Number(employee.has_face_descriptor))
-  ) {
-    blockingAlerts.push({
-      id: `FACE_ENROLLMENT_REQUIRED:${employee.id}`,
-      type: "FACE_ENROLLMENT_REQUIRED",
-      title: "Cần kích hoạt FaceID",
-      message: "Tài khoản chưa có khuôn mặt hợp lệ. Vui lòng đăng ký FaceID để điểm danh.",
-      priority: "CRITICAL",
-      priority_rank: 4,
-      display_mode: "MODAL",
-      action_url: "#/ho-so-ca-nhan",
-      action_label: "Đăng ký ngay",
-      require_action: true,
-      is_resolved: false,
-      is_read: false,
-      created_at: new Date().toISOString(),
-      payload: { employee_id: employee.id },
-    });
-  }
-
-  const [rows] = await db.query(
+  const [recentRows] = await db.query(
     `SELECT * FROM notifications
-      WHERE recipient_user_id = ? AND is_read = 0 AND is_resolved = 0
+      WHERE recipient_user_id = ? AND is_resolved = 0
         AND (expires_at IS NULL OR expires_at > NOW())
-      ORDER BY priority_rank DESC, created_at DESC
-      LIMIT 100`,
+      ORDER BY is_read ASC, priority_rank DESC, created_at DESC
+      LIMIT 50`,
     [user.user_id],
   );
-  const unread = rows.map(normalizeNotification);
-  for (const item of unread) {
-    if (item.priority === "CRITICAL") blockingAlerts.push(item);
-  }
+  const notifications = recentRows.map(normalizeNotification);
+  const unread = notifications.filter((item) => !item.is_read);
   const [countRows] = await db.query(
     `SELECT COUNT(*) AS total FROM notifications
       WHERE recipient_user_id = ? AND is_read = 0 AND is_resolved = 0
@@ -558,10 +533,10 @@ export const getBootstrap = async (user) => {
     [user.user_id],
   );
   return {
-    blocking_alerts: blockingAlerts,
+    blocking_alerts: unread.filter((item) => item.priority === "CRITICAL"),
     startup_popup: unread.find((item) => item.display_mode === "MODAL") || null,
-    notifications: unread,
-    unread_count: Number(countRows[0]?.total || 0) + (blockingAlerts.length ? 1 : 0),
+    notifications,
+    unread_count: Number(countRows[0]?.total || 0),
   };
 };
 

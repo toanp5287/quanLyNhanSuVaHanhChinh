@@ -3,6 +3,18 @@ import { db } from "../../config/database.js";
 const policyError = (message, status = 400) =>
   Object.assign(new Error(message), { status });
 
+export const resolvePenaltyUpdateMonth = ({
+  payrollMonth = null,
+  attendance = null,
+  workDate = null,
+  employeeId = null,
+} = {}) => {
+  if (payrollMonth) return String(payrollMonth).slice(0, 7);
+  if (attendance?.payroll_month_year)
+    return String(attendance.payroll_month_year).slice(0, 7);
+  return String(workDate || "").slice(0, 7) || null;
+};
+
 const columnCache = new Map();
 const hasColumn = async (connection, table, column) => {
   const key = `${table}.${column}`;
@@ -18,10 +30,37 @@ const hasColumn = async (connection, table, column) => {
   return value;
 };
 
+const DEFAULT_LATE_PENALTY_RULES = [
+  {
+    id: "tier_1",
+    label: "Đi muộn 6 - 30 phút",
+    min_minutes: 6,
+    max_minutes: 30,
+    fine_amount: 100000,
+    workday_cap: null,
+  },
+  {
+    id: "tier_2",
+    label: "Đi muộn 31 - 60 phút",
+    min_minutes: 31,
+    max_minutes: 60,
+    fine_amount: 300000,
+    workday_cap: null,
+  },
+  {
+    id: "tier_3",
+    label: "Đi muộn trên 60 phút (tính nửa công)",
+    min_minutes: 61,
+    max_minutes: null,
+    fine_amount: 0,
+    workday_cap: 0.5,
+  },
+];
+
 const DEFAULT_LATE_PENALTY_TIERS = [
-  { from_minute: 16, to_minute: 30, amount: 100000, max_workday: null, label: "Muộn 16–30 phút" },
-  { from_minute: 31, to_minute: 60, amount: 200000, max_workday: 0.75, label: "Muộn 31–60 phút" },
-  { from_minute: 61, to_minute: null, amount: 300000, max_workday: 0.5, label: "Muộn trên 60 phút" },
+  { from_minute: 6, to_minute: 30, amount: 100000, max_workday: null, label: "Đi muộn 6 - 30 phút" },
+  { from_minute: 31, to_minute: 60, amount: 300000, max_workday: null, label: "Đi muộn 31 - 60 phút" },
+  { from_minute: 61, to_minute: null, amount: 0, max_workday: 0.5, label: "Đi muộn trên 60 phút (tính nửa công)" },
 ];
 
 const DEFAULT_RULES = {
@@ -34,19 +73,17 @@ const DEFAULT_RULES = {
     { min_hours: 0, work_day: 0, label: "Không đủ công" },
   ],
   max_work_day: 1,
+  grace_minutes: 5,
   grace_late_minutes: 5,
   grace_early_minutes: 0,
+  late_penalty_rules: DEFAULT_LATE_PENALTY_RULES,
   late_penalty: { enabled: false, tiers: DEFAULT_LATE_PENALTY_TIERS },
-  clamp_early_in: true,
   clamp_late_out: true,
   missing_checkout_action: "ZERO_WAIT_EXPLAIN",
   explain_deadline_days: 3,
 };
 
-const DEFAULT_AI_CONFIG = {
-  similarity_threshold: 0.65,
-  voting_frames: 3,
-  anti_smile_gate: true,
+anti_smile_gate: true,
   liveness_enabled: true,
 };
 const DEFAULT_NETWORK_CONFIG = {
@@ -119,6 +156,7 @@ export const ensureAttendancePolicySchema = async () => {
         ["final_workday", "DECIMAL(3,2) NOT NULL DEFAULT 0.00"],
         ["penalty_amount", "DECIMAL(12,2) NOT NULL DEFAULT 0.00"],
         ["penalty_note", "VARCHAR(255) NULL"],
+        ["night_hours", "DECIMAL(6,2) NOT NULL DEFAULT 0.00"],
       ];
       let backfillFinalWorkday = false;
       for (const [column, definition] of attendanceColumns) {
@@ -134,6 +172,12 @@ export const ensureAttendancePolicySchema = async () => {
           "ALTER TABLE monthly_timesheets ADD COLUMN total_late_penalty DECIMAL(12,2) NOT NULL DEFAULT 0.00",
         );
         columnCache.delete("monthly_timesheets.total_late_penalty");
+      }
+      if (!(await hasColumn(db, "monthly_timesheets", "night_hours"))) {
+        await db.query(
+          "ALTER TABLE monthly_timesheets ADD COLUMN night_hours DECIMAL(6,2) NOT NULL DEFAULT 0.00",
+        );
+        columnCache.delete("monthly_timesheets.night_hours");
       }
       if (backfillFinalWorkday) {
         await db.query(
@@ -207,6 +251,199 @@ const cloneDefaultLatePenalty = () => ({
   tiers: DEFAULT_LATE_PENALTY_TIERS.map((tier) => ({ ...tier })),
 });
 
+const cloneDefaultLatePenaltyRules = () =>
+  DEFAULT_LATE_PENALTY_RULES.map((tier) => ({ ...tier }));
+
+export const normalizeLatePenaltyRules = (value, strict = false) => {
+  const raw = parseJson(value, null);
+  const source = Array.isArray(raw)
+    ? raw
+    : Array.isArray(raw?.late_penalty_rules)
+      ? raw.late_penalty_rules
+      : cloneDefaultLatePenaltyRules();
+  const tiers = source
+    .map((tier, index) => {
+      const min = toNumber(tier?.min_minutes, 1);
+      const rawMax = tier?.max_minutes;
+      const max =
+        rawMax === null || rawMax === undefined || rawMax === ""
+          ? null
+          : toNumber(rawMax, min);
+      const rawCap = tier?.workday_cap;
+      const cap =
+        rawCap === null || rawCap === undefined || rawCap === ""
+          ? null
+          : toNumber(rawCap, null);
+      return {
+        id: String(tier?.id || `tier_${index + 1}`).trim().slice(0, 50),
+        label: String(tier?.label || "").trim().slice(0, 255),
+        min_minutes: min,
+        max_minutes: max,
+        fine_amount: Math.max(0, Math.round(toNumber(tier?.fine_amount, 0))),
+        workday_cap: cap,
+        order: index,
+      };
+    })
+    .sort((a, b) => a.min_minutes - b.min_minutes || a.order - b.order);
+  if (strict) {
+    tiers.forEach((tier, index) => {
+      if (!Number.isFinite(tier.min_minutes) || tier.min_minutes < 1)
+        throw policyError(`Bậc phạt thứ ${index + 1}: phút bắt đầu phải lớn hơn hoặc bằng 1`);
+      if (
+        tier.max_minutes !== null &&
+        (!Number.isFinite(tier.max_minutes) || tier.max_minutes < tier.min_minutes)
+      )
+        throw policyError(`Bậc phạt thứ ${index + 1}: phút kết thúc phải lớn hơn hoặc bằng phút bắt đầu`);
+      if (
+        tier.workday_cap !== null &&
+        (!Number.isFinite(tier.workday_cap) || tier.workday_cap < 0 || tier.workday_cap > 1)
+      )
+        throw policyError(`Bậc phạt thứ ${index + 1}: công tối đa phải nằm trong đoạn 0 đến 1`);
+      if (index > 0) {
+        const previous = tiers[index - 1];
+        if (previous.max_minutes === null || tier.min_minutes <= previous.max_minutes)
+          throw policyError("Các bậc phạt đi muộn bị chồng lấn khoảng phút", 409);
+      }
+    });
+  }
+  return tiers.map((tier, index) => ({
+    id: tier.id || `tier_${index + 1}`,
+    label: tier.label,
+    min_minutes: Math.max(1, Math.floor(toNumber(tier.min_minutes, 1))),
+    max_minutes:
+      tier.max_minutes === null
+        ? null
+        : Math.max(Math.floor(toNumber(tier.min_minutes, 1)), Math.floor(toNumber(tier.max_minutes, tier.min_minutes))),
+    fine_amount: Math.max(0, Math.round(toNumber(tier.fine_amount, 0))),
+    workday_cap:
+      tier.workday_cap === null
+        ? null
+        : Math.max(0, Math.min(1, toNumber(tier.workday_cap, 1))),
+  }));
+};
+
+const toInternalPenaltyTier = (tier) => ({
+  id: tier.id,
+  label: tier.label,
+  from_minute: tier.min_minutes,
+  to_minute: tier.max_minutes,
+  amount: tier.fine_amount,
+  max_workday: tier.workday_cap,
+});
+
+const resolvePenaltyConfig = (rules = null) => {
+  const raw = parseJson(rules, {});
+  const grace = Math.max(
+    0,
+    toNumber(raw.grace_minutes ?? raw.grace_late_minutes, 5),
+  );
+  if (Array.isArray(raw.late_penalty_rules))
+    return {
+      enabled: true,
+      grace,
+      tiers: normalizeLatePenaltyRules(raw.late_penalty_rules).map(toInternalPenaltyTier),
+    };
+  const legacy = normalizeLatePenalty(raw.late_penalty);
+  if (legacy.enabled)
+    return {
+      enabled: true,
+      grace,
+      tiers: legacy.tiers,
+    };
+  return {
+    enabled: true,
+    grace,
+    tiers: cloneDefaultLatePenaltyRules().map(toInternalPenaltyTier),
+  };
+};
+
+const roundMoney = (value) => Math.round(toNumber(value, 0) * 100) / 100;
+
+const calculateEarlyLeavePenalty = ({ earlyLeaveMinutes = 0, rules = null } = {}) => {
+  const config = rules?.early_penalty;
+  const minutes = Math.max(0, Math.floor(toNumber(earlyLeaveMinutes, 0)));
+  if (!config?.enabled || !Array.isArray(config.tiers) || !config.tiers.length || minutes <= 0)
+    return { amount: 0, note: null };
+  const tiers = config.tiers.map((tier) => ({
+    from_minute: Math.max(0, Math.floor(toNumber(tier.from_minute, 0))),
+    to_minute:
+      tier.to_minute == null || tier.to_minute === ""
+        ? null
+        : Math.max(0, Math.floor(toNumber(tier.to_minute, 0))),
+    amount: roundMoney(tier.amount),
+    label: tier.label || "",
+  }));
+  const tier = tiers.find(
+    (item) =>
+      minutes >= item.from_minute &&
+      (item.to_minute === null || minutes <= item.to_minute),
+  );
+  if (!tier) return { amount: 0, note: null };
+  return {
+    amount: tier.amount,
+    note: `${tier.label || "Về sớm"}: phạt ${tier.amount.toLocaleString("vi-VN")}đ`,
+  };
+};
+
+export const applyLatePenalty = ({
+  lateMinutes = 0,
+  earlyLeaveMinutes = 0,
+  baseWorkday = 0,
+  rules = null,
+  exemptionNote = null,
+} = {}) => {
+  const base = roundMoney(baseWorkday);
+  const early = calculateEarlyLeavePenalty({ earlyLeaveMinutes, rules });
+  if (exemptionNote)
+    return {
+      penaltyAmount: early.amount,
+      finalWorkday: base,
+      penaltyNote: [exemptionNote, early.note].filter(Boolean).join("; ") || null,
+      exempt: true,
+      matched: false,
+      amount: early.amount,
+      early_leave_minutes: Math.max(0, Math.floor(toNumber(earlyLeaveMinutes, 0))),
+      early_leave_penalty_amount: early.amount,
+      max_workday: null,
+      tier: null,
+    };
+  const config = resolvePenaltyConfig(rules);
+  const result = calculateLatePenalty({
+    lateMinutes,
+    rules: {
+      grace_minutes: config.grace,
+      late_penalty_rules: config.tiers.map((tier) => ({
+        id: tier.id,
+        label: tier.label,
+        min_minutes: tier.from_minute,
+        max_minutes: tier.to_minute,
+        fine_amount: tier.amount,
+        workday_cap: tier.max_workday,
+      })),
+    },
+  });
+  const lateEnabled = config.enabled && !result.exempt && result.matched;
+  const penaltyAmount = roundMoney((lateEnabled ? result.amount : 0) + early.amount);
+  const finalWorkday =
+    lateEnabled && result.max_workday !== null
+      ? roundMoney(Math.max(0, Math.min(base, result.max_workday)))
+      : base;
+  return {
+    penaltyAmount,
+    finalWorkday,
+    penaltyNote: [lateEnabled ? result.note : result.exempt ? `Miễn phạt: ${result.note}` : result.note, early.note]
+      .filter(Boolean)
+      .join("; ") || null,
+    exempt: Boolean(result.exempt),
+    matched: Boolean(lateEnabled),
+    amount: penaltyAmount,
+    early_leave_minutes: Math.max(0, Math.floor(toNumber(earlyLeaveMinutes, 0))),
+    early_leave_penalty_amount: early.amount,
+    max_workday: lateEnabled ? result.max_workday : null,
+    tier: lateEnabled ? result.tier : result.tier,
+  };
+};
+
 export const normalizeLatePenalty = (value, strict = false) => {
   const raw = parseJson(value, null);
   const fallback = cloneDefaultLatePenalty();
@@ -265,18 +502,17 @@ export const findLatePenaltyTier = (lateMinutes, tiers = []) => {
 };
 
 export const calculateLatePenalty = ({ lateMinutes = 0, rules = null } = {}) => {
-  const config = normalizeLatePenalty(rules?.late_penalty);
+  const config = resolvePenaltyConfig(rules);
   const minutes = Math.max(0, Math.floor(toNumber(lateMinutes, 0)));
-  const grace = Math.max(0, toNumber(rules?.grace_late_minutes, 5));
   if (!config.enabled || minutes <= 0)
     return { exempt: false, matched: false, amount: 0, max_workday: null, note: null, tier: null };
-  if (minutes <= grace)
+  if (minutes <= config.grace)
     return {
       exempt: true,
       matched: true,
       amount: 0,
       max_workday: null,
-      note: `Miễn phạt: đi muộn ${minutes} phút trong ân hạn ${grace} phút`,
+      note: `đi muộn ${minutes} phút trong ân hạn ${config.grace} phút`,
       tier: null,
     };
   const tier = findLatePenaltyTier(minutes, config.tiers);
@@ -292,45 +528,60 @@ export const calculateLatePenalty = ({ lateMinutes = 0, rules = null } = {}) => 
   const range = tier.to_minute === null
     ? `từ ${tier.from_minute} phút trở lên`
     : `${tier.from_minute}–${tier.to_minute} phút`;
+  const amount = roundMoney(tier.amount);
   return {
     exempt: false,
     matched: true,
-    amount: tier.amount,
+    amount,
     max_workday: tier.max_workday,
-    note: `${tier.label || `Bậc ${range}`} (${range}): phạt ${tier.amount.toLocaleString("vi-VN")}đ${tier.max_workday !== null ? `, công tối đa ${tier.max_workday}` : ""}`,
+    note: `${tier.label || `Bậc ${range}`} (${range}): phạt ${amount.toLocaleString("vi-VN")}đ${tier.max_workday !== null ? `, công tối đa ${tier.max_workday}` : ""}`,
     tier,
   };
 };
 
 export const clearLatePenalty = async (
   connection,
-  { attendanceId = null, employeeId = null, workDate = null, reason = "Miễn phạt" } = {},
+  {
+    attendanceId = null,
+    employeeId = null,
+    workDate = null,
+    payrollMonth = null,
+    reason = "Miễn phạt (Đơn đã duyệt)",
+  } = {},
 ) => {
-  const month = String(workDate || "").slice(0, 7);
-  if (month && employeeId) {
-    const [locked] = await connection.query(
-      "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? LIMIT 1",
-      [employeeId, month],
+  let attendance = null;
+  if (!payrollMonth && attendanceId) {
+    const [rows] = await connection.query(
+      "SELECT employee_id, payroll_month_year FROM attendances WHERE id = ? LIMIT 1",
+      [attendanceId],
     );
-    if (locked[0]?.status === "LOCKED") return { cleared: false };
+    attendance = rows[0] || null;
+    if (!employeeId && attendance?.employee_id) employeeId = attendance.employee_id;
   }
+  const month = resolvePenaltyUpdateMonth({
+    payrollMonth,
+    attendance,
+    workDate,
+    employeeId,
+  });
+  if (!month || !employeeId) return { cleared: false };
   const where = attendanceId ? "id = ?" : "employee_id = ? AND work_date = ?";
   const params = attendanceId ? [reason, attendanceId] : [reason, employeeId, workDate];
   const [result] = await connection.query(
     `UPDATE attendances SET penalty_amount = 0, final_workday = base_workday, penalty_note = ? WHERE ${where}`,
     params,
   );
-  if (!month || !employeeId || !result.affectedRows) return { cleared: false };
+  if (!result.affectedRows) return { cleared: false };
   await connection.query(
     `UPDATE monthly_timesheets
         SET total_late_penalty = (
-          SELECT COALESCE(SUM(a.penalty_amount), 0) FROM attendances a
-           WHERE a.employee_id = ? AND DATE_FORMAT(a.work_date, '%Y-%m') = ?
+           SELECT COALESCE(SUM(a.penalty_amount), 0) FROM attendances a
+            WHERE a.employee_id = ? AND a.payroll_month_year = ?
         )
-      WHERE employee_id = ? AND month_year = ? AND status <> 'LOCKED'`,
+       WHERE employee_id = ? AND month_year = ? AND status NOT IN ('LOCKED', 'PAID')`,
     [employeeId, month, employeeId, month],
   );
-  return { cleared: true };
+  return { cleared: true, payroll_month_year: month };
 };
 
 export const getShiftWorkWindow = (shift) => {
@@ -368,17 +619,33 @@ export const normalizeRules = (value) => {
   rules.pro_rata = { ...DEFAULT_RULES.pro_rata, ...(raw.pro_rata || {}) };
   rules.tiers = Array.isArray(raw.tiers)
     ? raw.tiers
-        .map((tier) => ({
-          min_hours: toNumber(tier.min_hours, 0),
-          work_day: toNumber(tier.work_day, 0),
-          label: tier.label || "",
-        }))
-        .sort((a, b) => b.min_hours - a.min_hours)
+      .map((tier) => ({
+        min_hours: toNumber(tier.min_hours, 0),
+        work_day: toNumber(tier.work_day, 0),
+        label: tier.label || "",
+      }))
+      .sort((a, b) => b.min_hours - a.min_hours)
     : DEFAULT_RULES.tiers;
   rules.max_work_day = toNumber(rules.max_work_day, 1);
-  rules.grace_late_minutes = toNumber(rules.grace_late_minutes, 5);
+  rules.grace_minutes = toNumber(raw.grace_minutes ?? raw.grace_late_minutes, 5);
+  rules.grace_late_minutes = rules.grace_minutes;
   rules.grace_early_minutes = toNumber(rules.grace_early_minutes, 0);
+  rules.late_penalty_rules = normalizeLatePenaltyRules(raw.late_penalty_rules);
   rules.late_penalty = normalizeLatePenalty(raw.late_penalty);
+  rules.early_penalty = {
+    enabled: Boolean(raw.early_penalty?.enabled),
+    tiers: Array.isArray(raw.early_penalty?.tiers)
+      ? raw.early_penalty.tiers.map((tier) => ({
+        from_minute: toNumber(tier?.from_minute, 0),
+        to_minute:
+          tier?.to_minute == null || tier?.to_minute === ""
+            ? null
+            : toNumber(tier.to_minute, 0),
+        amount: roundMoney(tier?.amount),
+        label: String(tier?.label || "").trim(),
+      }))
+      : [],
+  };
   rules.clamp_early_in = rules.clamp_early_in !== false;
   rules.clamp_late_out = rules.clamp_late_out !== false;
   rules.work_day_mode =
@@ -389,11 +656,11 @@ export const normalizeRules = (value) => {
 const normalizePolicy = (row) =>
   row
     ? {
-        ...row,
-        is_default: Number(row.is_default) ? 1 : 0,
-        rules: normalizeRules(row.rules_json),
-        rules_json: normalizeRules(row.rules_json),
-      }
+      ...row,
+      is_default: Number(row.is_default) ? 1 : 0,
+      rules: normalizeRules(row.rules_json),
+      rules_json: normalizeRules(row.rules_json),
+    }
     : null;
 
 export const listPolicies = async () => {
@@ -440,8 +707,10 @@ export const savePolicy = async (payload = {}, id = null) => {
   if (!/^[A-Z0-9_]{2,50}$/.test(code))
     throw policyError("Mã quy chế phải từ 2-50 ký tự, chữ in hoa, số hoặc gạch dưới");
   if (!name) throw policyError("Tên quy chế không được để trống");
-  const rules = normalizeRules(payload.rules_json ?? payload.rules ?? {});
-  normalizeLatePenalty(rules.late_penalty, true);
+  const inputRules = payload.rules_json ?? payload.rules ?? {};
+  if (inputRules.late_penalty_rules !== undefined)
+    normalizeLatePenaltyRules(inputRules.late_penalty_rules, true);
+  const rules = normalizeRules(inputRules);
   const isDefault = Number(payload.is_default) ? 1 : 0;
   const [duplicate] = await db.query(
     "SELECT id FROM attendance_policies WHERE code = ? AND id <> ? LIMIT 1",
@@ -478,6 +747,67 @@ export const savePolicy = async (payload = {}, id = null) => {
     ],
   );
   return { id: result.insertId };
+};
+
+export const getPenaltyRules = async () => {
+  await ensureAttendancePolicySchema();
+  const [rows] = await db.query(
+    `SELECT id, code, name, rules_json FROM attendance_policies
+      WHERE is_default = 1 ORDER BY id LIMIT 1`,
+  );
+  if (!rows.length) throw policyError("Chưa có quy chế mặc định", 404);
+  const raw = parseJson(rows[0].rules_json, {});
+  const rules = normalizeRules(raw);
+  if (!Array.isArray(raw.late_penalty_rules) || raw.grace_minutes === undefined) {
+    await db.query(
+      `UPDATE attendance_policies
+          SET rules_json = JSON_SET(
+                rules_json,
+                '$.grace_minutes', ?,
+                '$.grace_late_minutes', ?,
+                '$.late_penalty_rules', CAST(? AS JSON)
+              )
+        WHERE id = ?`,
+      [rules.grace_minutes, rules.grace_minutes, JSON.stringify(DEFAULT_LATE_PENALTY_RULES), rows[0].id],
+    );
+  }
+  return {
+    id: rows[0].id,
+    code: rows[0].code,
+    name: rows[0].name,
+    grace_minutes: rules.grace_minutes,
+    late_penalty_rules: rules.late_penalty_rules,
+  };
+};
+
+export const savePenaltyRules = async (payload = {}, user = null) => {
+  await ensureAttendancePolicySchema();
+  const grace = Math.max(
+    0,
+    Math.min(120, Math.round(toNumber(payload.grace_minutes, 5))),
+  );
+  const tiers = normalizeLatePenaltyRules(payload.late_penalty_rules, true);
+  const [rows] = await db.query(
+    "SELECT id FROM attendance_policies WHERE is_default = 1 ORDER BY id LIMIT 1",
+  );
+  if (!rows.length) throw policyError("Chưa có quy chế mặc định", 404);
+  await db.query(
+    `UPDATE attendance_policies
+        SET rules_json = JSON_SET(
+              rules_json,
+              '$.grace_minutes', ?,
+              '$.grace_late_minutes', ?,
+              '$.late_penalty_rules', CAST(? AS JSON)
+            ),
+            updated_by = ?
+      WHERE id = ?`,
+    [grace, grace, JSON.stringify(tiers), user?.user_id || null, rows[0].id],
+  );
+  return {
+    id: rows[0].id,
+    grace_minutes: grace,
+    late_penalty_rules: tiers,
+  };
 };
 
 export const deletePolicy = async (id) => {
@@ -672,8 +1002,9 @@ export const previewLatePenalty = async (payload = {}) => {
   const result = calculateLatePenalty({ lateMinutes: minutes, rules });
   return {
     minutes,
-    grace_minutes: toNumber(rules?.grace_late_minutes, 5),
-    enabled: Boolean(rules?.late_penalty?.enabled),
+    grace_minutes: toNumber(rules?.grace_minutes ?? rules?.grace_late_minutes, 5),
+    enabled: true,
+    late_penalty_rules: normalizeLatePenaltyRules(rules?.late_penalty_rules),
     ...result,
   };
 };

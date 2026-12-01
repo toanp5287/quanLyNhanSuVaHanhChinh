@@ -1,4 +1,5 @@
 import { db } from "../../config/database.js";
+import { hasAnyPermission } from "../../utils/helper.js";
 import {
   buildScopeClause,
   fail,
@@ -27,7 +28,7 @@ const CASE_FIELDS = `
   cr.completion_status,
   cr.new_contract_id,
   cr.current_assignee_user_id,
-  cr.updated_at,
+  DATE_FORMAT(cr.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
   e.employee_code,
   e.full_name AS employee_name,
   c.id AS old_contract_id,
@@ -87,9 +88,9 @@ export const assertDraftStageActor = async (connection, user, caseId) => {
     user,
     caseId,
     "STEP_9_DRAFTING",
-    DRAFTER_PERMISSIONS,
+    DRAFT_PERMISSIONS,
   );
-  if (assignment.assignment_status === "DECLINED") {
+  if (assignment?.assignment_status === "DECLINED") {
     throw fail("Người này đã từ chối nhận việc soạn thảo.", 403);
   }
   return assignment;

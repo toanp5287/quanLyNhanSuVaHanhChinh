@@ -1,4 +1,5 @@
 import api from "../services/api.js";
+import { getToken } from "../services/auth.service.js";
 import {
   checkDevicePermission,
   hideDeviceBlocked,
@@ -52,7 +53,7 @@ export const initFaceKiosk = () => {
           <div class="flex items-center gap-2">
             <time id="kioskClock" class="hidden rounded-full bg-white/5 px-3 py-1 text-xs text-slate-300 sm:block"></time>
             <button id="kioskDebugToggle" type="button" class="rounded-full border border-white/10 px-3 py-1.5 text-xs text-slate-400 hover:bg-white/5">Debug</button>
-            <a href="#/dang-nhap" class="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/15">Đăng nhập</a>
+            <a href="${getToken() ? "#/trang-chu" : "#/login"}" class="rounded-full bg-white/10 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/15">${getToken() ? "Quay lại trang chủ" : "Đăng nhập"}</a>
           </div>
         </div>
       </header>
@@ -157,6 +158,29 @@ export const initFaceKiosk = () => {
   const root = document.getElementById("faceKiosk");
   const video = document.getElementById("kioskVideo");
   const el = (id) => document.getElementById(`kiosk${id}`);
+  const hideKioskNotice = () => document.getElementById("hrmKioskNotice")?.remove();
+  const showKioskNotice = (title, message, icon = "event_busy") => {
+    hideKioskNotice();
+    const overlay = document.createElement("div");
+    overlay.id = "hrmKioskNotice";
+    overlay.className =
+      "fixed inset-0 z-[205] flex items-center justify-center bg-slate-950/55 px-4 backdrop-blur-[2px]";
+    overlay.innerHTML = `
+      <div class="w-full max-w-[440px] rounded-3xl border border-amber-400/30 bg-slate-900 p-6 text-center shadow-2xl">
+        <div class="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-400/15 text-amber-300">
+          <span class="material-symbols-outlined text-[30px]">${icon}</span>
+        </div>
+        <h3 class="mt-4 text-xl font-semibold text-white">${escapeHtml(title)}</h3>
+        <p class="mt-2 text-sm leading-6 text-slate-300">${escapeHtml(message)}</p>
+        <button type="button" data-kiosk-notice-close class="mt-5 h-11 w-full rounded-xl bg-amber-400 text-sm font-semibold text-slate-950 hover:bg-amber-300">Đã hiểu</button>
+      </div>`;
+    const close = () => hideKioskNotice();
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay || event.target.closest("[data-kiosk-notice-close]"))
+        close();
+    });
+    document.body.appendChild(overlay);
+  };
   let stream = null,
     busy = false,
     starting = false,
@@ -397,7 +421,7 @@ export const initFaceKiosk = () => {
         return;
       }
       if (!challengeCache || challengeCache.expiresAt - Date.now() < 6000)
-        fetchChallenge().catch(() => {});
+        fetchChallenge().catch(() => { });
     };
     refresh();
     challengeTimer = setInterval(refresh, 5000);
@@ -614,7 +638,7 @@ export const initFaceKiosk = () => {
       const spoof = /^(SPOOF|CHALLENGE|VIRTUAL_CAMERA|MULTIPLE_FACES)/.test(String(code)) || error.state === "SPOOF_BLOCKED";
       if (/^CHALLENGE_(EXPIRED|INVALID)$/.test(String(code))) {
         invalidateChallenge();
-        fetchChallenge().catch(() => {});
+        fetchChallenge().catch(() => { });
       }
       if (active() && current === session) {
         setScanState(spoof ? "SPOOF_BLOCKED" : "ERROR", message);
@@ -625,6 +649,11 @@ export const initFaceKiosk = () => {
           el("Recognition").textContent = "Đã xác nhận khuôn mặt";
           el("Attendance").textContent = "Chưa có giờ Vào";
           status("Không thể chấm Ra", `${message} Vui lòng quét Vào ca trước.`, true, "warn");
+        } else if (payload.code === "DAY_OFF") {
+          el("Recognition").textContent = "Đã xác nhận khuôn mặt";
+          el("Attendance").textContent = "Không ghi nhận";
+          status("Ngày nghỉ không thể chấm công", message, true, "warn");
+          showKioskNotice("Ngày nghỉ không thể chấm công", message);
         } else if (payload.code === "DOUBLE_PUNCH_TOO_FAST") {
           startCooldown(payload.wait_seconds);
           status("Quét quá nhanh", message, true, "warn");
@@ -708,6 +737,7 @@ export const initFaceKiosk = () => {
   });
   const cleanup = () => {
     hideDeviceBlocked();
+    hideKioskNotice();
     stop();
     clearInterval(clock);
     clearInterval(challengeTimer);
@@ -728,10 +758,10 @@ export const initFaceKiosk = () => {
 
 const tbody = document.getElementById("attendanceLogsBody");
 
-  const loadLogs = async () => {
-    if (!tbody) return;
-    try {
-      const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
+const loadLogs = async () => {
+  if (!tbody) return;
+  try {
+    const date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
     const res = await api.get("/attendance/logs", { params: { date } });
     const rows = res.data?.data?.rows || [];
     if (!rows.length) {

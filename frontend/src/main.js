@@ -9,9 +9,16 @@ import { initMyProfile } from "./js/my-profile.js";
 import { initChamCong } from "./js/cham-cong.js";
 import { initLichSuChamCong } from "./js/lich-su-cham-cong.js";
 import { initQuanLyCaLam } from "./js/quan-ly-ca-lam.js";
+import { initTongHopChotCong } from "./js/tong-hop-chot-cong.js";
+import { initBangLuong } from "./js/bang-luong.js";
+import { initPhieuLuongCaNhan } from "./js/phieu-luong-ca-nhan.js";
 import { initQuanLyLamThemGio } from "./js/quan-ly-lam-them-gio.js";
 import { initFaceKiosk } from "./js/diem-danh-nhat-ky-quet-the-phan-ca.js";
-import { initNotifications, mountBell } from "./js/notifications.js";
+import {
+  initNotifications,
+  mountBell,
+  stopNotificationStream,
+} from "./js/notifications.js";
 import { getEmployeeModeFromHash, initEmployees } from "./js/employees.js";
 import {
   getContractStatusFromHash,
@@ -40,15 +47,19 @@ import {
 } from "./js/liquidation-detail.js";
 import { initDocumentEditor } from "./js/document-editor.js";
 import { initGiaiTrinhDiMuon } from "./js/giai-trinh-di-muon.js";
+import { initDanhGiaNhanSu } from "./js/danh-gia-nhan-su.js";
 import {
   clearSession,
-  getCurrentUser,
   getMe,
-  getToken,
-  hasPermission,
   logout,
 } from "./services/auth.service.js";
 import { getUiAccess } from "./utils/uiAccess.js";
+import {
+  clearPreviewRole,
+  getEffectiveUser,
+  showAccessDeniedToast,
+  showFeatureUnavailableToast,
+} from "./utils/rbac.js";
 
 window.__HRM_SPA__ = true;
 
@@ -105,7 +116,7 @@ function showLoginIpBlocked() {
     wrap.className = "fixed inset-0 z-[220] flex items-center justify-center bg-slate-900/45 px-4";
     const raw = sessionStorage.getItem("hrm_login_ip_block");
     let detail = {};
-    try { detail = raw ? JSON.parse(raw) : {}; } catch {}
+    try { detail = raw ? JSON.parse(raw) : {}; } catch { }
     const ip = detail.clientIp || "";
     wrap.innerHTML = `
       <div class="w-full max-w-[460px] rounded-xl bg-white shadow-2xl ring-1 ring-black/5 overflow-hidden">
@@ -124,7 +135,7 @@ function showLoginIpBlocked() {
       </div>`;
     root.appendChild(wrap);
     wrap.querySelector("#blockedCopyIp")?.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(ip); } catch {}
+      try { await navigator.clipboard.writeText(ip); } catch { }
     });
   }
 }
@@ -135,13 +146,20 @@ function showHome(user) {
   initHome(user || getCurrentUser());
 }
 
+let transitionTimer = null;
+
 function transitionTo(render) {
+  if (transitionTimer) {
+    window.clearTimeout(transitionTimer);
+    transitionTimer = null;
+  }
   app.classList.add("hrm-fade-out");
-  window.setTimeout(() => {
+  transitionTimer = window.setTimeout(() => {
+    transitionTimer = null;
     render();
     app.classList.remove("hrm-fade-out");
     app.classList.add("hrm-fade-in");
-  }, 250);
+  }, 150);
 }
 
 const clearHash = () => {
@@ -152,10 +170,24 @@ const clearHash = () => {
   );
 };
 
+const denyAndRedirect = (user, message = "Bạn không có quyền truy cập phân hệ này.") => {
+  showAccessDeniedToast(message);
+  const access = getUiAccess(user);
+  const fallbackHash = access.isSelfScope ? "#/ho-so-ca-nhan" : "#/trang-chu";
+  if (window.location.hash !== fallbackHash) {
+    window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${fallbackHash}`);
+  }
+  if (access.isSelfScope && access.canViewOwnProfile) {
+    mountPage(homeHtml);
+    initMyProfile(user);
+  } else {
+    showHome(user);
+  }
+};
+
 function showPermissions(user) {
   if (!user || !getUiAccess(user).canManageSystem) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Bạn không có quyền truy cập Quản trị phân quyền.");
     return;
   }
 
@@ -166,8 +198,7 @@ function showPermissions(user) {
 
 function showDevicesAdmin(user) {
   if (!user || !getUiAccess(user).canManageDevices) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Bạn không có quyền truy cập Quản lý thiết bị & mạng.");
     return;
   }
 
@@ -190,8 +221,7 @@ function showInformation(user) {
 
 function showMyProfile(user) {
   if (!user || !getUiAccess(user).canViewOwnProfile) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Bạn không có quyền truy cập Hồ sơ cá nhân.");
     return;
   }
 
@@ -202,8 +232,7 @@ function showMyProfile(user) {
 
 function showDiemDanh(user, tab = "daily") {
   if (!user || !getUiAccess(user).canViewAttendance) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Phân hệ Chấm công quản trị chỉ dành cho cấp Quản lý trở lên.");
     return;
   }
   mountPage(homeHtml);
@@ -214,13 +243,46 @@ function showDiemDanh(user, tab = "daily") {
 
 function showQuanLyCaLam(user) {
   if (!user || !getUiAccess(user).canManageShifts) {
+    denyAndRedirect(user, "Bạn không có quyền truy cập Phân ca làm việc.");
+    return;
+  }
+  mountPage(homeHtml);
+  setupShell(user);
+  initQuanLyCaLam(user);
+}
+
+function showChotCong(user) {
+  const access = getUiAccess(user);
+  if (!user || (!access.canRunPayroll && !access.canViewOwnPayroll)) {
+    denyAndRedirect(user, "Bạn không có quyền truy cập Bảng công tháng.");
+    return;
+  }
+  mountPage(homeHtml);
+  setupShell(user);
+  initTongHopChotCong(user);
+}
+
+function showBangLuong(user) {
+  const access = getUiAccess(user);
+  if (!user || !access.canViewOfficialPayroll) {
+    denyAndRedirect(user, "Bạn không có quyền truy cập Bảng lương quản trị.");
+    return;
+  }
+  mountPage(homeHtml);
+  setupShell(user);
+  initBangLuong(user);
+}
+
+function showPhieuLuongCaNhan(user) {
+  const access = getUiAccess(user);
+  if (!user || !access.canViewOwnPayslip) {
     clearHash();
     showHome(user);
     return;
   }
   mountPage(homeHtml);
   setupShell(user);
-  initQuanLyCaLam(user);
+  initPhieuLuongCaNhan(user);
 }
 
 function showQuanLyLamThemGio(user) {
@@ -232,6 +294,14 @@ function showQuanLyLamThemGio(user) {
   mountPage(homeHtml);
   setupShell(user);
   initQuanLyLamThemGio(user);
+}
+
+function showDanhGiaNhanSu(user) {
+  if (!user) return;
+  mountPage(homeHtml);
+  app.classList.add("hrm-fade-in");
+  setupShell(user);
+  initDanhGiaNhanSu(user);
 }
 
 function showLichSuChamCong(user) {
@@ -246,14 +316,9 @@ function showLichSuChamCong(user) {
 }
 
 function showEmployees(user, mode = "all") {
-  if (!user || !hasPermission("HR.PROFILE_VIEW", user)) {
-    clearHash();
-    showHome(user);
-    return;
-  }
-
-  if (getUiAccess(user).isSelfScope) {
-    window.location.hash = "#/ho-so-ca-nhan";
+  const access = getUiAccess(user);
+  if (!user || !access.canViewEmployees) {
+    denyAndRedirect(user, "Phân hệ Hồ sơ nhân sự chỉ dành cho cấp Quản lý trở lên.");
     return;
   }
 
@@ -264,14 +329,9 @@ function showEmployees(user, mode = "all") {
 }
 
 function showOrganization(user, tab = "chart") {
-  if (!user || !hasPermission("HR.PROFILE_VIEW", user)) {
-    clearHash();
-    showHome(user);
-    return;
-  }
-
-  if (getUiAccess(user).isSelfScope) {
-    window.location.hash = "#/ho-so-ca-nhan";
+  const access = getUiAccess(user);
+  if (!user || !access.canViewOrganization) {
+    denyAndRedirect(user, "Bạn không có quyền truy cập Sơ đồ phòng ban.");
     return;
   }
 
@@ -283,8 +343,7 @@ function showOrganization(user, tab = "chart") {
 
 function showContracts(user, status = "ALL") {
   if (!user || !getUiAccess(user).canViewContracts) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Bạn không có quyền truy cập Quản lý hợp đồng.");
     return;
   }
 
@@ -296,8 +355,7 @@ function showContracts(user, status = "ALL") {
 
 function showEmployeeRequests(user, type = "ALL") {
   if (!user || !getUiAccess(user).canAccessRequests) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Bạn không có quyền truy cập Đơn từ trực tuyến.");
     return;
   }
 
@@ -308,8 +366,7 @@ function showEmployeeRequests(user, type = "ALL") {
 
 function showEmployeeRequestDetail(user, id) {
   if (!user || !getUiAccess(user).canAccessRequests) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Bạn không có quyền xem chi tiết đơn từ.");
     return;
   }
 
@@ -320,8 +377,7 @@ function showEmployeeRequestDetail(user, id) {
 
 function showRequestApprovals(user, status = "ALL") {
   if (!user || !getUiAccess(user).canApproveRequests) {
-    clearHash();
-    showHome(user);
+    denyAndRedirect(user, "Bạn không có quyền truy cập Trung tâm Phê duyệt.");
     return;
   }
 
@@ -331,10 +387,10 @@ function showRequestApprovals(user, status = "ALL") {
 }
 
 function showLiquidation(user) {
+  const effective = getEffectiveUser(user);
   const allowedRoles = ["MANAGER", "HR_ADMIN", "SUPER_ADMIN", "DIRECTOR"];
-  if (!user || !allowedRoles.includes(user.role_id)) {
-    clearHash();
-    showHome(user);
+  if (!effective || !allowedRoles.includes(effective.role_id)) {
+    denyAndRedirect(user, "Bạn không có quyền truy cập Đề xuất thanh lý hợp đồng.");
     return;
   }
 
@@ -344,8 +400,7 @@ function showLiquidation(user) {
 }
 
 function showLiquidationDetail(user, id) {
-  const allowedRoles = ["MANAGER", "HR_ADMIN", "SUPER_ADMIN", "DIRECTOR"];
-  if (!user || !allowedRoles.includes(user.role_id)) {
+  if (!user) {
     clearHash();
     showHome(user);
     return;
@@ -381,7 +436,8 @@ function showGiaiTrinhDiMuon(user) {
   initGiaiTrinhDiMuon(user);
 }
 
-function renderRouteView(user) {
+function renderRouteView(rawUser) {
+  const user = getEffectiveUser(rawUser);
   const hash = window.location.hash;
   const detailId = getEmployeeRequestIdFromHash(hash);
   const liquidationDetailId = getLiquidationDetailIdFromHash(hash);
@@ -420,6 +476,8 @@ function renderRouteView(user) {
     showDocumentEditor(user, hash === "#/soan-van-ban/don-tu");
   } else if (hash === "#/giai-trinh-di-muon") {
     showGiaiTrinhDiMuon(user);
+  } else if (hash === "#/danh-gia" || hash.startsWith("#/danh-gia/")) {
+    showDanhGiaNhanSu(user);
   } else if (hash === "#/face-id") {
     initFaceKiosk();
   } else if (hash === "#/phan-quyen") {
@@ -462,18 +520,36 @@ function renderRouteView(user) {
     showDiemDanh(user);
   } else if (hash === "#/quan-ly-ca-lam") {
     showQuanLyCaLam(user);
+  } else if (hash === "#/chot-cong") {
+    showChotCong(user);
+  } else if (hash === "#/bang-luong") {
+    showBangLuong(user);
+  } else if (hash === "#/phieu-luong" || hash.startsWith("#/phieu-luong?")) {
+    showPhieuLuongCaNhan(user);
   } else if (hash === "#/lam-them-gio") {
     showQuanLyLamThemGio(user);
   } else if (hash === "#/lich-su-cham-cong") {
     showLichSuChamCong(user);
   } else if (hash === "#/cham-cong" || hash === "#/cham-cong/thang") {
     showDiemDanh(user, "monthly");
-  } else if (hash === "#/trang-chu") {
+  } else if (hash === "#/trang-chu" || hash === "#/dang-nhap") {
     showHome(user);
-  } else if (!hash && getUiAccess(user).isSelfScope) {
-    showMyProfile(user);
+  } else if (!hash || hash === "#") {
+    if (getUiAccess(user).isSelfScope) showMyProfile(user);
+    else showHome(user);
   } else {
-    showHome(user);
+    showFeatureUnavailableToast();
+    const fallbackHash = getUiAccess(user).isSelfScope ? "#/ho-so-ca-nhan" : "#/trang-chu";
+    window.history.replaceState(
+      null,
+      "",
+      `${window.location.pathname}${window.location.search}${fallbackHash}`,
+    );
+    if (getUiAccess(user).isSelfScope && getUiAccess(user).canViewOwnProfile) {
+      showMyProfile(user);
+    } else {
+      showHome(user);
+    }
   }
 }
 
@@ -490,10 +566,13 @@ document.addEventListener("click", (event) => {
   if (card && !event.target.closest("button")) {
     const title = card.getAttribute("data-title") || "";
     const cardRoutes = {
-       "Cổng thông tin cá nhân": "#/ho-so-ca-nhan",
-       "Hồ sơ cá nhân & JD": "#/ho-so-ca-nhan",
+      "Cổng thông tin cá nhân": "#/ho-so-ca-nhan",
+      "Hồ sơ cá nhân & JD": "#/ho-so-ca-nhan",
       "Dữ liệu máy chấm công": "#/diem-danh",
       "Bảng chấm công tháng": "#/cham-cong/thang",
+      "Bảng tính lương tháng": "#/bang-luong",
+      "Phiếu lương (Payslip)": "#/phieu-luong",
+      "Lương của tôi": "#/phieu-luong",
       "Quản lý ca làm việc": "#/quan-ly-ca-lam",
       "Phân ca làm việc": "#/quan-ly-ca-lam",
       "Làm thêm giờ (OT)": "#/lam-them-gio",
@@ -511,13 +590,30 @@ document.addEventListener("click", (event) => {
       "Sơ đồ phòng ban": "#/so-do-phong-ban",
       "Bản tin & Nội quy công ty": "#/thong-tin-noi-bo",
       "Giải trình đi muộn/về sớm": "#/giai-trinh-di-muon",
+      "Thiết lập mục tiêu KPI": "#/danh-gia",
+      "Đánh giá năng lực 360": "#/danh-gia",
+      "Ma trận nhân tài 9-Box": "#/danh-gia",
+      "Đánh giá HĐ thử việc": "#/danh-gia",
     };
 
-    const cardRoute = cardRoutes[title];
+    let cardRoute = cardRoutes[title];
+    if (
+      (title === "Bảng tính lương tháng" || title === "Phiếu lương (Payslip)") &&
+      getUiAccess(getCurrentUser()).canViewOfficialPayroll
+    ) {
+      cardRoute = "#/bang-luong";
+    }
 
     if (cardRoute) {
       event.preventDefault();
       window.location.hash = cardRoute;
+      return;
+    }
+
+    if (title !== "Chữ ký của tôi") {
+      event.preventDefault();
+      event.stopPropagation();
+      showFeatureUnavailableToast(title);
       return;
     }
   }
@@ -526,6 +622,20 @@ document.addEventListener("click", (event) => {
   if (!link) return;
 
   event.preventDefault();
+
+  if (link.dataset.unimplemented === "1") {
+    event.stopPropagation();
+    showFeatureUnavailableToast(
+      link.dataset.featureName || link.getAttribute("aria-label") || "",
+    );
+    return;
+  }
+
+  const directHref = link.getAttribute("data-href");
+  if (directHref && directHref.startsWith("#/")) {
+    window.location.hash = directHref;
+    return;
+  }
 
   const path = link.getAttribute("data-path");
 
@@ -553,6 +663,14 @@ document.addEventListener("click", (event) => {
 
   if (path === "thong-tin-noi-bo") {
     window.location.hash = "#/thong-tin-noi-bo";
+    return;
+  }
+
+  if (path === "tien-luong") {
+    const current = getCurrentUser();
+    window.location.hash = getUiAccess(current).canViewOfficialPayroll
+      ? "#/bang-luong"
+      : "#/phieu-luong";
     return;
   }
 
@@ -601,8 +719,29 @@ window.addEventListener("hrm:login-success", (event) => {
   });
 });
 
+window.addEventListener("hrm:session-expired", () => {
+  clearPreviewRole();
+  stopNotificationStream();
+  clearHash();
+  transitionTo(() => {
+    showLogin();
+  });
+});
+
 window.addEventListener("hrm:user-updated", (event) => {
   applyUiPermissions(event.detail || getCurrentUser());
+});
+
+window.addEventListener("hrm:preview-changed", () => {
+  const current = getCurrentUser();
+  if (!current) return;
+  renderRoute(current);
+});
+
+window.addEventListener("hrm:rbac-realtime-updated", (event) => {
+  const freshUser = event.detail?.user || getCurrentUser();
+  if (!freshUser) return;
+  renderRoute(freshUser);
 });
 
 const syncUiFromServer = async () => {
@@ -663,6 +802,8 @@ const showLogoutConfirm = (onConfirm) => {
 
 window.addEventListener("hrm:logout-request", () => {
   showLogoutConfirm(() => {
+    clearPreviewRole();
+    stopNotificationStream();
     clearHash();
     transitionTo(() => {
       logout();

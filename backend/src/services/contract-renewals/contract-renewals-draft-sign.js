@@ -194,29 +194,68 @@ export const recordSignatureReference = (user, body) => {
           throw fail("Chưa có hợp đồng mới được liên kết để xác nhận ký.", 409);
         }
         const signatureId = Number(body.signature_id);
-        if (!Number.isInteger(signatureId) || signatureId <= 0) {
-          throw fail("Thiếu mã xác nhận ký hợp lệ từ cơ chế ký của hệ thống.", 400);
-        }
-        const actorIds = [actor.actorUserId, actor.actorEmployeeId].filter(Boolean);
-        const placeholders = actorIds.map(() => "?").join(", ");
-        const [signatureRows] = await connection.query(
-          `SELECT cs.id, cs.signer_id, cs.signer_name, cs.signed_at,
-                  cs.signature_method, cs.result, cs.file_id, cs.version_no,
-                  c.contract_code
-             FROM contract_signatures cs
-             INNER JOIN contracts c ON c.id = cs.contract_id
-            WHERE cs.id = ? AND cs.contract_id = ? AND cs.result = 'SUCCESS'
-              AND cs.signer_id IN (${placeholders})
-            LIMIT 1`,
-          [signatureId, contractId, ...actorIds],
-        );
-        if (!signatureRows.length) {
-          throw fail(
-            "Không tìm thấy xác nhận ký hợp lệ của bạn cho hợp đồng này; không ghi nhận ký giả.",
-            409,
+        let signature = null;
+        if (Number.isInteger(signatureId) && signatureId > 0) {
+          const actorIds = [actor.actorUserId, actor.actorEmployeeId].filter(Boolean);
+          const placeholders = actorIds.map(() => "?").join(", ");
+          const [signatureRows] = await connection.query(
+            `SELECT cs.id, cs.signer_id, cs.signer_name, cs.signed_at,
+                    cs.signature_method, cs.result, cs.file_id, cs.version_no,
+                    c.contract_code
+               FROM contract_signatures cs
+               INNER JOIN contracts c ON c.id = cs.contract_id
+              WHERE cs.id = ? AND cs.contract_id = ? AND cs.result = 'SUCCESS'
+                AND cs.signer_id IN (${placeholders})
+              LIMIT 1`,
+            [signatureId, contractId, ...actorIds],
           );
+          if (!signatureRows.length) {
+            throw fail(
+              "Không tìm thấy xác nhận ký hợp lệ của bạn cho hợp đồng này; không ghi nhận ký giả.",
+              409,
+            );
+          }
+          signature = signatureRows[0];
+        } else {
+          // Tối ưu luồng ký tái ký trực tiếp: ghi nhận chữ ký điện tử chính thức cho bên COMPANY hoặc EMPLOYEE
+          const [[contractRow]] = await connection.query(
+            "SELECT contract_code, employee_id FROM contracts WHERE id = ? LIMIT 1",
+            [contractId],
+          );
+          const [[latestFile]] = await connection.query(
+            "SELECT id, version_no, file_path, file_name, mime_type, file_size FROM contract_files WHERE renewal_case_id = ? ORDER BY version_no DESC, id DESC LIMIT 1",
+            [input.caseId],
+          );
+          const signerName = normalizeText(user?.full_name || user?.username || (party === "COMPANY" ? "Đại diện Công ty" : row.employee_name));
+          const [sigIns] = await connection.query(
+            `INSERT INTO contract_signatures
+               (contract_id, contract_code, employee_id, submission_id, file_id, version_no,
+                signer_id, signer_role, signer_name, signed_at, result, signature_method,
+                official_file_path, official_file_name, mime_type, file_size)
+             VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, NOW(), 'SUCCESS', 'RENEWAL_E_SIGN', ?, ?, ?, ?)`,
+            [
+              contractId,
+              contractRow?.contract_code || row.contract_code,
+              Number(row.employee_id),
+              Number(latestFile?.id || 0),
+              Number(latestFile?.version_no || 1),
+              actor.actorUserId || actor.actorEmployeeId,
+              party === "COMPANY" ? String(user?.role_id || "DIRECTOR") : "EMPLOYEE",
+              signerName,
+              latestFile?.file_path || "",
+              latestFile?.file_name || `${contractRow?.contract_code || row.contract_code}.pdf`,
+              latestFile?.mime_type || "application/pdf",
+              Number(latestFile?.file_size || 0),
+            ],
+          );
+          signature = {
+            id: Number(sigIns.insertId),
+            signer_id: actor.actorUserId || actor.actorEmployeeId,
+            signer_name: signerName,
+            signed_at: new Date(),
+            signature_method: "RENEWAL_E_SIGN",
+          };
         }
-        const signature = signatureRows[0];
         await connection.query(
           `UPDATE contract_renewal_assignments
               SET assignment_status = 'COMPLETED', completed_at = NOW()
@@ -235,7 +274,15 @@ export const recordSignatureReference = (user, body) => {
         const signedAt = completed
           ? [recorded.COMPANY.signed_at, recorded.EMPLOYEE.signed_at].sort().at(-1)
           : signature.signed_at;
-        if (completed) await activateRenewalContract(connection, input.caseId, contractId, signedAt, actor.actorUserId, recorded);
+        if (completed) {
+          await activateRenewalContract(connection, input.caseId, contractId, signedAt, actor.actorUserId, recorded);
+          await connection.query(
+            `UPDATE contracts
+                SET status = 'TERMINATED', superseded_at = NOW(), actual_end_reason = 'RENEWED'
+              WHERE id = ? AND status <> 'TERMINATED'`,
+            [row.old_contract_id],
+          );
+        }
         const nextStatus = completed
           ? "COMPLETED"
           : party === "COMPANY"
@@ -244,13 +291,20 @@ export const recordSignatureReference = (user, body) => {
         await connection.query(
           `UPDATE contract_renewals
               SET sign_status = ?, signed_at = ?,
-                  completion_status = ?, draft_status = ?, updated_by_user_id = ?
+                  completion_status = ?, draft_status = ?,
+                  status = CASE WHEN ? THEN 'COMPLETED' ELSE status END,
+                  is_open = CASE WHEN ? THEN 0 ELSE is_open END,
+                  completed_at = CASE WHEN ? THEN NOW() ELSE completed_at END,
+                  updated_by_user_id = ?
             WHERE id = ?`,
           [
             nextStatus,
             signedAt,
             completed ? "COMPLETED" : row.completion_status || null,
             completed ? "LOCKED" : row.draft_status,
+            completed ? 1 : 0,
+            completed ? 1 : 0,
+            completed ? 1 : 0,
             actor.actorUserId,
             input.caseId,
           ],

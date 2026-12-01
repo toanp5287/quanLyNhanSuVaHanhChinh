@@ -1,5 +1,7 @@
 import api, { TOKEN_KEY, USER_KEY, LOGIN_IP_BLOCK_KEY } from "./api.js";
 
+const PREVIEW_ROLE_KEY = "hrm_rbac_preview_role";
+
 export const saveSession = (token, user) => {
   sessionStorage.setItem(TOKEN_KEY, token);
   sessionStorage.setItem(USER_KEY, JSON.stringify(user));
@@ -9,11 +11,12 @@ export const saveSession = (token, user) => {
 export const clearSession = () => {
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(PREVIEW_ROLE_KEY);
 };
 
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY);
 
-export const getCurrentUser = () => {
+export const getRawCurrentUser = () => {
   const raw = sessionStorage.getItem(USER_KEY);
   if (!raw) return null;
 
@@ -25,10 +28,37 @@ export const getCurrentUser = () => {
   }
 };
 
+const applyPreviewOverlay = (rawUser) => {
+  if (!rawUser) return null;
+  if (rawUser.__is_preview) return rawUser;
+  if (rawUser.role_id !== "SUPER_ADMIN") return rawUser;
+  try {
+    const rawPreview = sessionStorage.getItem(PREVIEW_ROLE_KEY);
+    if (!rawPreview) return rawUser;
+    const preview = JSON.parse(rawPreview);
+    if (!preview?.role_id) return rawUser;
+    return {
+      ...rawUser,
+      role_id: preview.role_id,
+      role_name: preview.role_name || preview.role_id,
+      data_scope: preview.data_scope || "SELF",
+      permissions: Array.isArray(preview.permissions) ? preview.permissions : [],
+      __is_preview: true,
+      __real_role_id: rawUser.role_id,
+    };
+  } catch {
+    sessionStorage.removeItem(PREVIEW_ROLE_KEY);
+    return rawUser;
+  }
+};
+
+export const getCurrentUser = () => applyPreviewOverlay(getRawCurrentUser());
+
 export const hasPermission = (permissionCode, user = getCurrentUser()) => {
   if (!permissionCode || !user) return false;
-  return Array.isArray(user.permissions)
-    ? user.permissions.includes(permissionCode)
+  const effective = applyPreviewOverlay(user);
+  return Array.isArray(effective?.permissions)
+    ? effective.permissions.includes(permissionCode)
     : false;
 };
 
@@ -52,15 +82,15 @@ export const getMe = async () => {
     sessionStorage.setItem(USER_KEY, JSON.stringify(response.data.user));
   }
 
-  return response.data.user;
+  return applyPreviewOverlay(response.data.user);
 };
 
 export const updateCurrentUser = (patch = {}) => {
-  const current = getCurrentUser();
+  const current = getRawCurrentUser();
   if (!current) return null;
   const next = { ...current, ...patch };
   sessionStorage.setItem(USER_KEY, JSON.stringify(next));
-  return next;
+  return applyPreviewOverlay(next);
 };
 
 export const getEmployees = async () => {
