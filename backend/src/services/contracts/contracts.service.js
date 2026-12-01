@@ -16,6 +16,19 @@ import {
 } from "./contract-paths.js";
 import jwt from "jsonwebtoken";
 import Docxtemplater from "docxtemplater";
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  UnderlineType,
+  WidthType,
+} from "docx";
 import PizZip from "pizzip";
 import { db } from "../../config/database.js";
 import {
@@ -86,6 +99,7 @@ const validateTemplateDocxBuffer = (buffer) => {
 
 const STATUS_FILTERS = [
   "ALL",
+  "DRAFT",
   ...CONTRACT_STATUSES,
   "PENDING_APPROVAL",
   "REJECTED",
@@ -471,6 +485,49 @@ const buildTemplateData = (placeholders, payload) => {
   return { data, missingFields };
 };
 
+const DOT_FIELD_MAP = [
+  { label: "Ngày, tháng, năm sinh", value: (p) => formatDisplayDate(p.employee_dob) },
+  { label: "Họ và tên", value: (p) => p.employee_name },
+  { label: "Giới tính", value: (p) => formatGender(p.employee_gender) },
+  { label: "Địa chỉ thường trú", value: (p) => p.employee_address },
+  { label: "Nơi ở hiện tại", value: (p) => p.employee_address },
+  { label: "Số điện thoại", value: (p) => p.employee_phone },
+  { label: "Email", value: (p) => p.employee_email },
+];
+
+const escapeXmlDocxText = (value) =>
+  normalizeText(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const escapeRegExpDocx = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// ponytail: chỉ thay dòng chấm nằm cùng 1 <w:t> với nhãn; dòng chấm dạng tab-leader/underline chưa xử lý.
+const fillDottedFieldsInXml = (xml, payload) => {
+  let output = xml;
+  for (const field of DOT_FIELD_MAP) {
+    const value = normalizeText(field.value(payload));
+    if (!value) continue;
+    const pattern = new RegExp(
+      `(${escapeRegExpDocx(field.label)})\\s*:\\s*[.\\u2026]{2,}`,
+      "g",
+    );
+    output = output.replace(pattern, `$1: ${escapeXmlDocxText(value)}`);
+  }
+  return output;
+};
+
+const fillDottedFields = (zip, payload) => {
+  getTemplateXmlFiles(zip).forEach((name) => {
+    const xml = zip.file(name)?.asText() || "";
+    const replaced = fillDottedFieldsInXml(xml, payload);
+    if (replaced !== xml) zip.file(name, Buffer.from(replaced, "utf8"));
+  });
+};
+
 const generateFilledContractDocx = async (template, payload) => {
   const zip = await readTemplateZip(template);
   const placeholders = extractTemplatePlaceholders(zip);
@@ -509,7 +566,10 @@ const generateFilledContractDocx = async (template, payload) => {
     throw error;
   }
 
-  const output = document.getZip().generate({
+  const renderedZip = document.getZip();
+  fillDottedFields(renderedZip, payload);
+
+  const output = renderedZip.generate({
     type: "nodebuffer",
     compression: "DEFLATE",
   });
@@ -674,21 +734,19 @@ const getTemplateById = async (templateId) => {
   return rows[0] || null;
 };
 
-const INTERNSHIP_TEMPLATE_ID = 120001;
-
 const getInternshipTemplateBlock = async (contractType) => {
   if (String(contractType || "").trim().toUpperCase() !== "INTERNSHIP") {
     return null;
   }
 
-  const template = await getTemplateById(INTERNSHIP_TEMPLATE_ID);
+  const [rows] = await db.query(
+    `SELECT * FROM contract_templates
+     WHERE contract_type = 'INTERNSHIP' AND is_active = 1
+     ORDER BY id DESC LIMIT 1`,
+  );
+  const template = rows[0] || null;
   if (!template) {
-    return {
-      internshipTemplateUnavailable: true,
-      templateId: INTERNSHIP_TEMPLATE_ID,
-      templateName: "hop dong thuc tap.docx",
-      requiredFile: null,
-    };
+    return null;
   }
 
   try {
@@ -697,12 +755,7 @@ const getInternshipTemplateBlock = async (contractType) => {
     if (stats.isFile()) return null;
   } catch { }
 
-  return {
-    internshipTemplateUnavailable: true,
-    templateId: INTERNSHIP_TEMPLATE_ID,
-    templateName: template.name,
-    requiredFile: template.template_file_path,
-  };
+  return null;
 };
 
 export const getContractTemplatePreview = async (templateId) => {
@@ -736,6 +789,341 @@ export const getContractTemplatePreview = async (templateId) => {
 
     throw error;
   }
+};
+
+const decodeHtmlEntities = (str = "") =>
+  String(str)
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)));
+
+const normalizeHexColor = (value = "") => {
+  const raw = String(value || "").trim();
+  const hexMatch = raw.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hexMatch) {
+    const h = hexMatch[1];
+    return (h.length === 3 ? h.split("").map((c) => c + c).join("") : h).toUpperCase();
+  }
+  const rgbMatch = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbMatch) {
+    return [rgbMatch[1], rgbMatch[2], rgbMatch[3]]
+      .map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase();
+  }
+  return undefined;
+};
+
+const parseAlignmentFromAttrs = (attrs = "") => {
+  const match = String(attrs || "").match(
+    /(?:text-align\s*:\s*|align\s*=\s*["']?)(left|center|right|justify)/i,
+  );
+  if (!match) return undefined;
+  const val = match[1].toLowerCase();
+  if (val === "center") return AlignmentType.CENTER;
+  if (val === "right") return AlignmentType.RIGHT;
+  if (val === "justify") return AlignmentType.JUSTIFIED;
+  return AlignmentType.LEFT;
+};
+
+const parseFontSizeHalfPoints = (styleStr = "", sizeAttr = "") => {
+  const ptMatch = String(styleStr).match(/font-size\s*:\s*([\d.]+)\s*pt/i);
+  if (ptMatch) return Math.max(12, Math.min(96, Math.round(Number(ptMatch[1]) * 2)));
+  const pxMatch = String(styleStr).match(/font-size\s*:\s*([\d.]+)\s*px/i);
+  if (pxMatch) return Math.max(12, Math.min(96, Math.round(Number(pxMatch[1]) * 1.5)));
+  const numSize = Number(sizeAttr);
+  if (numSize >= 1 && numSize <= 7) {
+    const map = { 1: 16, 2: 20, 3: 24, 4: 28, 5: 36, 6: 48, 7: 72 };
+    return map[numSize];
+  }
+  return undefined;
+};
+
+const parseInlineHtmlToRuns = (html = "", baseStyle = {}) => {
+  const runs = [];
+  const tokenRegex = /(<\/?[a-z0-9]+(?:\s[^>]*)?>)/gi;
+  const parts = String(html || "").split(tokenRegex);
+  const stack = [
+    {
+      bold: Boolean(baseStyle.bold),
+      italics: Boolean(baseStyle.italics),
+      underline: Boolean(baseStyle.underline),
+      strike: Boolean(baseStyle.strike),
+      font: baseStyle.font || "Times New Roman",
+      size: baseStyle.size || 24,
+      color: baseStyle.color,
+    },
+  ];
+
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith("<") && part.endsWith(">")) {
+      const lower = part.toLowerCase();
+      if (/^<br\s*\/?>$/i.test(lower)) {
+        runs.push(new TextRun({ break: 1 }));
+        continue;
+      }
+      if (lower.startsWith("</")) {
+        if (stack.length > 1) stack.pop();
+        continue;
+      }
+      if (lower.endsWith("/>")) continue;
+
+      const tagMatch = lower.match(/^<([a-z0-9]+)/);
+      const tag = tagMatch ? tagMatch[1] : "";
+      const prev = stack[stack.length - 1];
+      const next = { ...prev };
+
+      if (tag === "b" || tag === "strong") next.bold = true;
+      if (tag === "i" || tag === "em") next.italics = true;
+      if (tag === "u") next.underline = true;
+      if (tag === "s" || tag === "strike" || tag === "del") next.strike = true;
+
+      const styleMatch = part.match(/style\s*=\s*["']([^"']*)["']/i);
+      const styleStr = styleMatch ? styleMatch[1] : "";
+      if (/font-weight\s*:\s*(bold|[6-9]00)/i.test(styleStr)) next.bold = true;
+      if (/font-style\s*:\s*italic/i.test(styleStr)) next.italics = true;
+      if (/text-decoration[^;]*underline/i.test(styleStr)) next.underline = true;
+      if (/text-decoration[^;]*line-through/i.test(styleStr)) next.strike = true;
+
+      const fontFamilyMatch =
+        styleStr.match(/font-family\s*:\s*([^;]+)/i) ||
+        part.match(/face\s*=\s*["']([^"']+)["']/i);
+      if (fontFamilyMatch) {
+        const cleaned = fontFamilyMatch[1].split(",")[0].replace(/["']/g, "").trim();
+        if (cleaned) next.font = cleaned;
+      }
+
+      const sizeAttrMatch = part.match(/\bsize\s*=\s*["']?(\d+)["']?/i);
+      const parsedSize = parseFontSizeHalfPoints(styleStr, sizeAttrMatch ? sizeAttrMatch[1] : "");
+      if (parsedSize) next.size = parsedSize;
+
+      const colorMatch =
+        styleStr.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i) ||
+        part.match(/\bcolor\s*=\s*["']([^"']+)["']/i);
+      if (colorMatch) {
+        const hex = normalizeHexColor(colorMatch[1]);
+        if (hex) next.color = hex;
+      }
+
+      stack.push(next);
+    } else {
+      const text = decodeHtmlEntities(part);
+      if (!text) continue;
+      const cur = stack[stack.length - 1];
+      runs.push(
+        new TextRun({
+          text,
+          bold: cur.bold || undefined,
+          italics: cur.italics || undefined,
+          underline: cur.underline ? { type: UnderlineType.SINGLE } : undefined,
+          strike: cur.strike || undefined,
+          font: cur.font || "Times New Roman",
+          size: cur.size || 24,
+          color: cur.color || undefined,
+        }),
+      );
+    }
+  }
+
+  return runs.length
+    ? runs
+    : [new TextRun({ text: "", font: "Times New Roman", size: 24 })];
+};
+
+const buildDocxChildrenFromHtml = (html = "") => {
+  const children = [];
+  const normalized = String(html || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "");
+
+  const blockRegex =
+    /<(table|h1|h2|h3|h4|p|div|li|blockquote|hr)([^>]*)>([\s\S]*?)<\/\1>|<hr[^>]*\/?>/gi;
+  let lastIndex = 0;
+  let match;
+  let listCounter = 0;
+
+  const pushPlainChunk = (chunk) => {
+    const cleaned = decodeHtmlEntities(chunk.replace(/<[^>]+>/g, "")).trim();
+    if (!cleaned) return;
+    cleaned.split("\n").forEach((line) => {
+      children.push(
+        new Paragraph({
+          spacing: { after: 120 },
+          children: [new TextRun({ text: line, font: "Times New Roman", size: 24 })],
+        }),
+      );
+    });
+  };
+
+  while ((match = blockRegex.exec(normalized)) !== null) {
+    if (match.index > lastIndex) {
+      pushPlainChunk(normalized.slice(lastIndex, match.index));
+    }
+    lastIndex = blockRegex.lastIndex;
+
+    const fullTag = match[0];
+    if (/^<hr/i.test(fullTag)) {
+      children.push(
+        new Paragraph({
+          spacing: { before: 120, after: 120 },
+          border: {
+            bottom: { color: "999999", space: 1, style: BorderStyle.SINGLE, size: 6 },
+          },
+          children: [new TextRun({ text: "" })],
+        }),
+      );
+      continue;
+    }
+
+    const tag = String(match[1] || "").toLowerCase();
+    const attrs = match[2] || "";
+    const inner = match[3] || "";
+
+    if (tag === "table") {
+      listCounter = 0;
+      const rowMatches = [...inner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+      const tableRows = rowMatches
+        .map((rMatch) => {
+          const cellMatches = [...rMatch[1].matchAll(/<(t[dh])([^>]*)>([\s\S]*?)<\/\1>/gi)];
+          if (!cellMatches.length) return null;
+          const cells = cellMatches.map((cMatch) => {
+            const isHeader = cMatch[1].toLowerCase() === "th";
+            const cellAlignment = parseAlignmentFromAttrs(cMatch[2]);
+            return new TableCell({
+              children: [
+                new Paragraph({
+                  alignment: cellAlignment,
+                  spacing: { before: 60, after: 60 },
+                  children: parseInlineHtmlToRuns(cMatch[3], { bold: isHeader, size: 22 }),
+                }),
+              ],
+            });
+          });
+          return new TableRow({ children: cells });
+        })
+        .filter(Boolean);
+
+      if (tableRows.length) {
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: tableRows,
+          }),
+        );
+        children.push(new Paragraph({ spacing: { after: 120 }, children: [] }));
+      }
+      continue;
+    }
+
+    const alignment = parseAlignmentFromAttrs(attrs);
+    const headingSizes = { h1: 36, h2: 32, h3: 28, h4: 26 };
+    const isHeading = Boolean(headingSizes[tag]);
+    const isListItem = tag === "li";
+    if (!isListItem) listCounter = 0;
+    else listCounter += 1;
+
+    const runs = parseInlineHtmlToRuns(inner, {
+      bold: isHeading,
+      size: headingSizes[tag] || 24,
+    });
+
+    if (isListItem) {
+      runs.unshift(
+        new TextRun({
+          text: "• ",
+          font: "Times New Roman",
+          size: 24,
+        }),
+      );
+    }
+
+    children.push(
+      new Paragraph({
+        alignment,
+        indent: isListItem ? { left: 480 } : undefined,
+        spacing: { before: isHeading ? 160 : 0, after: isHeading ? 120 : 120 },
+        children: runs,
+      }),
+    );
+  }
+
+  if (lastIndex < normalized.length) {
+    pushPlainChunk(normalized.slice(lastIndex));
+  }
+
+  return children.length
+    ? children
+    : [
+        new Paragraph({
+          spacing: { after: 120 },
+          children: [new TextRun({ text: "", font: "Times New Roman", size: 24 })],
+        }),
+      ];
+};
+
+export const buildDocxBufferFromText = async (content = "") => {
+  const raw = String(content || "");
+  const looksLikeHtml = /<(p|div|h[1-4]|ul|ol|li|b|strong|i|em|u|s|strike|br|span|font|table|hr)\b/i.test(
+    raw,
+  );
+  const children = looksLikeHtml
+    ? buildDocxChildrenFromHtml(raw)
+    : raw
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map(
+          (line) =>
+            new Paragraph({
+              spacing: { after: 120 },
+              children: [
+                new TextRun({
+                  text: line,
+                  font: "Times New Roman",
+                  size: 24,
+                }),
+              ],
+            }),
+        );
+  const doc = new Document({
+    sections: [{ properties: {}, children }],
+  });
+  return Packer.toBuffer(doc);
+};
+
+export const parseUploadedDocxBuffer = (buffer) => {
+  const zip = new PizZip(buffer);
+  return {
+    text: extractTemplateText(zip),
+    placeholders: extractTemplatePlaceholders(zip),
+  };
+};
+
+export const saveContractTemplateContent = async (templateId, content = "") => {
+  const template = await getTemplateById(templateId);
+  if (!template) return { notFound: true };
+
+  const buffer = await buildDocxBufferFromText(content);
+
+  await fs.promises.mkdir(CONTRACT_TEMPLATE_ROOT, { recursive: true });
+  const savedPath = path.join(CONTRACT_TEMPLATE_ROOT, `${crypto.randomUUID()}.docx`);
+  const templateFilePath = toStoredRelativePath(savedPath);
+  await fs.promises.writeFile(savedPath, buffer);
+
+  await db.query(
+    `UPDATE contract_templates
+     SET template_file_path = ?, updated_at = NOW()
+     WHERE id = ? AND is_active = 1`,
+    [templateFilePath, template.id],
+  );
+
+  const updated = await getTemplateById(template.id);
+  return { success: true, template: updated };
 };
 
 export const getContractTemplateFile = async (templateId) => {
@@ -1145,10 +1533,16 @@ export const createDraftContract = async (user, payload, file = null) => {
 export const getContractList = async (user, filters = {}) => {
   const { conditions, params } = buildBaseConditions(user, filters);
 
-  if (filters.status === "PENDING_APPROVAL") {
+  if (filters.status === "DRAFT") {
+    conditions.push(
+      "c.status = 'DRAFT' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT' AND (c.revision_request IS NULL OR TRIM(c.revision_request) = '')",
+    );
+  } else if (filters.status === "PENDING_APPROVAL") {
     conditions.push("c.approval_status = 'PENDING_APPROVAL'");
   } else if (filters.status === "REJECTED") {
-    conditions.push("c.approval_status = 'REJECTED'");
+    conditions.push(
+      "(c.approval_status = 'REJECTED' OR (c.revision_request IS NOT NULL AND TRIM(c.revision_request) <> '' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT'))",
+    );
   } else if (filters.status === "PENDING_SIGN") {
     conditions.push(
       "c.approval_status = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM contract_signatures cs WHERE cs.contract_id = c.id)",
@@ -4007,8 +4401,9 @@ export const getContractSummary = async (user, filters = {}) => {
                AND lr.status = 'COMPLETED'
           )
         THEN 1 ELSE 0 END) AS terminated_count,
+      SUM(CASE WHEN c.status = 'DRAFT' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT' AND (c.revision_request IS NULL OR TRIM(c.revision_request) = '') THEN 1 ELSE 0 END) AS draft_count,
       SUM(CASE WHEN c.approval_status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pending_count,
-      SUM(CASE WHEN c.approval_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected_count,
+      SUM(CASE WHEN c.approval_status = 'REJECTED' OR (c.revision_request IS NOT NULL AND TRIM(c.revision_request) <> '' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT') THEN 1 ELSE 0 END) AS rejected_count,
       SUM(CASE
         WHEN c.approval_status = 'APPROVED'
           AND NOT EXISTS (SELECT 1 FROM contract_signatures cs WHERE cs.contract_id = c.id)
@@ -4024,6 +4419,7 @@ export const getContractSummary = async (user, filters = {}) => {
 
   return {
     total: Number(summary.total_count || 0),
+    draft: Number(summary.draft_count || 0),
     active: Number(summary.active_count || 0),
     expiring: Number(summary.expiring_count || 0),
     expired: Number(summary.expired_count || 0),
@@ -4065,6 +4461,8 @@ export const getContractFilterOptions = async (user, canManage) => {
          e.phone,
          e.email,
          e.work_status,
+         e.base_salary,
+         e.insurance_salary,
          e.department_id,
          COALESCE(d.department_code, d.dept_code) AS department_code,
          COALESCE(d.department_name, d.name) AS department_name,

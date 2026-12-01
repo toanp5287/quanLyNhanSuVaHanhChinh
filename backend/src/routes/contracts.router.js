@@ -36,7 +36,10 @@ import {
   terminateContractHandler,
   downloadMyOfficialContractFileHandler,
   viewMyOfficialContractFileHandler,
+  buildDocxFromTextHandler,
+  parseUploadedDocxHandler,
   uploadContractFileHandler,
+  updateContractTemplateContentHandler,
   uploadContractTemplateHandler,
 } from "../controllers/contracts/contracts.controller.js";
 import { requireRole, verifyToken } from "../middlewares/auth.middleware.js";
@@ -242,6 +245,28 @@ routerContracts.post(
   requireContractManager,
   handleTemplateUpload,
   uploadContractTemplateHandler,
+);
+
+routerContracts.put(
+  "/templates/:id/content",
+  verifyToken,
+  requireContractManager,
+  updateContractTemplateContentHandler,
+);
+
+routerContracts.post(
+  "/templates/parse-docx",
+  verifyToken,
+  requireContractManager,
+  handleTemplateUpload,
+  parseUploadedDocxHandler,
+);
+
+routerContracts.post(
+  "/templates/build-docx",
+  verifyToken,
+  requireContractManager,
+  buildDocxFromTextHandler,
 );
 
 routerContracts.post(

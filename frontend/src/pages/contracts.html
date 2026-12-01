@@ -592,6 +592,19 @@
               </button>
               <button
                 class="hidden contract-tab h-9 px-space-sm rounded-t-lg font-label-md text-label-md flex items-center gap-1.5 border-b-2 border-transparent text-on-surface-variant hover:text-primary transition-colors"
+                id="contractDraftTab"
+                data-contract-tab="DRAFT"
+                type="button"
+              >
+                <span>Hợp đồng nháp</span>
+                <span
+                  class="rounded-full bg-amber-100 px-1.5 text-[11px] font-semibold text-amber-800"
+                  id="countTabDraft"
+                  >-</span
+                >
+              </button>
+              <button
+                class="hidden contract-tab h-9 px-space-sm rounded-t-lg font-label-md text-label-md flex items-center gap-1.5 border-b-2 border-transparent text-on-surface-variant hover:text-primary transition-colors"
                 id="contractPendingTab"
                 data-contract-tab="PENDING_APPROVAL"
                 type="button"
@@ -609,7 +622,7 @@
                 data-contract-tab="REJECTED"
                 type="button"
               >
-                <span>Bị từ chối</span>
+                <span>Cần sửa (GĐ yêu cầu)</span>
                 <span
                   class="rounded-full bg-red-100 px-1.5 text-[11px] font-semibold text-red-700"
                   id="countTabRejected"
@@ -767,12 +780,53 @@
               >
             </div>
 
+            <div
+              class="hidden px-space-md py-2 bg-primary-fixed/40 border-y border-primary/20 flex flex-wrap items-center justify-between gap-2"
+              id="contractsBatchBar"
+            >
+              <div class="flex flex-wrap items-center gap-2 text-body-sm font-medium text-on-surface">
+                <span class="material-symbols-outlined text-[18px] text-primary">checklist</span>
+                <span id="contractsSelectedCount">Đã chọn 0 hợp đồng</span>
+                <button
+                  type="button"
+                  id="btnSelectAllSubmittable"
+                  class="h-7 px-2.5 rounded border border-primary/40 bg-white text-primary hover:bg-primary/10 text-xs font-medium transition-colors"
+                >
+                  Chọn tất cả HĐ nháp / cần sửa
+                </button>
+                <button
+                  type="button"
+                  id="btnClearContractSelection"
+                  class="h-7 px-2.5 rounded border border-surface-variant bg-white text-on-surface-variant hover:bg-surface-container-high text-xs font-medium transition-colors hidden"
+                >
+                  Bỏ chọn
+                </button>
+              </div>
+              <button
+                type="button"
+                id="btnBatchSubmitApproval"
+                disabled
+                class="h-8 px-3.5 rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed font-label-md text-label-md inline-flex items-center gap-1.5 transition-colors"
+              >
+                <span class="material-symbols-outlined text-[17px]">send</span>
+                <span>Gửi lên Giám đốc duyệt</span>
+              </button>
+            </div>
+
             <div class="w-full overflow-x-auto">
               <table class="w-full text-left border-collapse">
                 <thead>
                   <tr
                     class="bg-surface-container-high text-on-surface font-label-md text-label-md uppercase tracking-wider select-none"
                   >
+                    <th class="w-10 px-3 py-2.5 text-center">
+                      <input
+                        id="contractsSelectAll"
+                        type="checkbox"
+                        class="w-4 h-4 rounded border-outline accent-primary cursor-pointer"
+                        title="Chọn tất cả hợp đồng có thể gửi duyệt"
+                      />
+                    </th>
                     <th class="min-w-[140px] px-3 py-2.5">Số HĐ</th>
                     <th class="min-w-[100px] px-3 py-2.5">Mã NV</th>
                     <th class="min-w-[190px] px-3 py-2.5">Họ tên</th>
@@ -803,7 +857,7 @@
                   <tr>
                     <td
                       class="px-3 py-6 text-center text-on-surface-variant"
-                      colspan="13"
+                      colspan="14"
                     >
                       Đang tải danh sách hợp đồng...
                     </td>
@@ -882,6 +936,50 @@
           </div>
 
           <section
+            class="rounded-lg border border-primary/30 bg-primary/5 p-space-md"
+            id="contractPickerWrap"
+          >
+            <div class="flex items-center justify-between gap-space-sm mb-3">
+              <h4 class="font-label-lg text-label-lg font-bold text-on-surface flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[18px] text-primary">group</span>
+                <span>1. Chọn phòng ban &amp; nhân viên</span>
+              </h4>
+              <span class="font-body-sm text-body-sm text-on-surface-variant" id="contractPickerCount">
+                Chọn phòng ban để lọc nhân viên đang làm việc
+              </span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+              <div>
+                <label
+                  class="block font-label-md text-label-md text-on-surface mb-1"
+                  for="contractFormDepartment"
+                  >Phòng ban <span class="text-error">*</span></label
+                >
+                <select
+                  class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none disabled:bg-surface-container"
+                  id="contractFormDepartment"
+                >
+                  <option value="">-- Chọn phòng ban --</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  class="block font-label-md text-label-md text-on-surface mb-1"
+                  for="contractEmployee"
+                  >Nhân viên <span class="text-error">*</span></label
+                >
+                <select
+                  class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none disabled:bg-surface-container"
+                  id="contractEmployee"
+                  disabled
+                >
+                  <option value="">Vui lòng chọn phòng ban trước</option>
+                </select>
+              </div>
+            </div>
+          </section>
+
+          <section
             class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md"
             id="contractEmployeeInfoWrap"
           >
@@ -941,33 +1039,67 @@
           </section>
 
           <section
-            class="rounded-lg border border-surface-variant p-space-md"
+            class="rounded-lg border border-surface-variant p-space-md space-y-3"
             id="contractCreationWrap"
           >
-            <h4 class="font-label-lg text-label-lg font-bold text-on-surface">
-              Cách tạo hợp đồng
-            </h4>
-            <div class="flex flex-wrap items-center gap-space-md mt-2">
-              <label class="inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface cursor-pointer" for="contractCreationFromTemplate">
-                <input class="accent-primary" id="contractCreationFromTemplate" name="contractCreationMethod" type="radio" value="FROM_TEMPLATE" checked />
-                Tạo từ mẫu Word có sẵn.
+            <div>
+              <label class="block font-label-md text-label-md font-bold text-on-surface mb-1" for="contractTemplateType">
+                Loại hợp đồng <span class="text-error">*</span>
               </label>
-              <label class="inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface cursor-pointer" for="contractCreationUpload">
-                <input class="accent-primary" id="contractCreationUpload" name="contractCreationMethod" type="radio" value="UPLOAD_DOCX" />
-                Upload file DOCX.
-              </label>
-            </div>
-
-            <div class="mt-3" id="contractTemplateModeWrap">
-              <label class="block font-label-sm text-label-sm text-on-surface mb-1" for="contractTemplateType">Chọn loại hợp đồng</label>
-              <select class="w-full h-9 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-sm font-body-sm focus:ring-1 focus:ring-primary focus:border-primary outline-none" id="contractTemplateType">
+              <select class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none" id="contractTemplateType">
                 <option value="INTERNSHIP">Hợp đồng thực tập</option>
                 <option value="PROBATION">Hợp đồng thử việc</option>
                 <option value="FIXED_TERM">Hợp đồng xác định thời hạn</option>
+                <option value="FIXED_TERM_1Y">Hợp đồng xác định thời hạn (12 tháng)</option>
+                <option value="FIXED_TERM_2Y">Hợp đồng xác định thời hạn (24 tháng)</option>
+                <option value="FIXED_TERM_3Y">Hợp đồng xác định thời hạn (36 tháng)</option>
                 <option value="INDEFINITE">Hợp đồng không xác định thời hạn</option>
+                <option value="FREELANCE">Hợp đồng cộng tác viên / thời vụ</option>
               </select>
+            </div>
 
-              <div class="mt-3 rounded-lg border border-surface-variant bg-surface-container-low p-space-md" id="contractTemplateFileCard">
+            <div class="pt-1 border-t border-surface-variant/60">
+              <h4 class="font-label-lg text-label-lg font-bold text-on-surface">
+                Cách tạo hợp đồng
+              </h4>
+              <div class="flex flex-wrap items-center gap-space-md mt-2">
+                <label class="inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface cursor-pointer" for="contractCreationUpload">
+                  <input class="accent-primary" id="contractCreationUpload" name="contractCreationMethod" type="radio" value="UPLOAD_DOCX" checked />
+                  Upload file DOCX
+                </label>
+                <label class="inline-flex items-center gap-2 font-body-sm text-body-sm text-on-surface cursor-pointer" for="contractCreationFromTemplate">
+                  <input class="accent-primary" id="contractCreationFromTemplate" name="contractCreationMethod" type="radio" value="FROM_TEMPLATE" />
+                  Tạo từ mẫu Word có sẵn (tự điền thông tin nhân viên)
+                </label>
+              </div>
+            </div>
+
+            <div class="mt-3 space-y-3" id="contractUploadWrap">
+              <div>
+                <label class="block font-label-sm text-label-sm text-on-surface mb-1" for="contractFileInput">File hợp đồng DOCX <span class="text-error">*</span></label>
+                <input class="block w-full text-body-sm text-body-sm text-on-surface file:mr-3 file:h-9 file:px-3 file:rounded file:border-0 file:bg-primary file:text-on-primary file:font-label-md file:cursor-pointer" id="contractFileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <p class="mt-1 font-body-sm text-body-sm text-on-surface-variant" id="contractFileHelp">Chỉ chấp nhận .docx, tối đa 10MB.</p>
+              </div>
+
+              <div class="hidden rounded-lg border border-surface-variant bg-surface-container-low p-space-md" id="contractUploadedFileCard">
+                <div class="flex items-center justify-between gap-space-md">
+                  <div class="flex items-center gap-space-sm min-w-0">
+                    <span class="material-symbols-outlined text-primary">description</span>
+                    <div class="min-w-0">
+                      <p class="font-label-md text-label-md font-semibold text-on-surface truncate" id="contractUploadedFileName">—</p>
+                      <p class="font-body-sm text-body-sm text-on-surface-variant" id="contractUploadedFileMeta">—</p>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button class="h-8 px-3 rounded border border-surface-variant bg-white text-on-surface hover:bg-surface-container transition-colors font-label-sm text-label-sm" id="btnViewUploadedDocx" type="button">Xem</button>
+                    <button class="h-8 px-3 rounded border border-primary text-primary hover:bg-primary/10 transition-colors font-label-sm text-label-sm" id="btnEditUploadedDocx" type="button">Chỉnh sửa</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="hidden mt-3 space-y-3" id="contractTemplateModeWrap">
+              <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md" id="contractTemplateFileCard">
                 <div class="flex items-start justify-between gap-space-md">
                   <div class="flex items-start gap-space-sm min-w-0">
                     <span class="material-symbols-outlined text-primary mt-0.5">description</span>
@@ -977,8 +1109,8 @@
                     </div>
                   </div>
                   <div class="flex items-center gap-2 shrink-0" id="contractTemplateActions">
-                    <button class="h-8 px-3 rounded border border-surface-variant text-on-surface hover:bg-surface-container transition-colors font-label-sm text-label-sm" id="btnViewTemplateFile" type="button">Xem</button>
-                    <button class="h-8 px-3 rounded border border-surface-variant text-on-surface hover:bg-surface-container transition-colors font-label-sm text-label-sm" id="btnEditTemplateFile" type="button">Chỉnh sửa</button>
+                    <button class="h-8 px-3 rounded border border-surface-variant bg-white text-on-surface hover:bg-surface-container transition-colors font-label-sm text-label-sm" id="btnViewTemplateFile" type="button">Xem</button>
+                    <button class="h-8 px-3 rounded border border-surface-variant bg-white text-on-surface hover:bg-surface-container transition-colors font-label-sm text-label-sm" id="btnEditTemplateFile" type="button">Chỉnh sửa</button>
                     <button class="h-8 px-3 rounded bg-primary text-on-primary hover:opacity-90 transition-opacity font-label-sm text-label-sm" id="btnSaveTemplateFile" title="Tải file mẫu hợp đồng về máy" type="button">Lưu file mẫu</button>
                     <button class="h-8 px-3 rounded border border-primary text-primary hover:bg-primary/10 transition-colors font-label-sm text-label-sm" id="btnReplaceTemplateFile" type="button">Thay thế mẫu</button>
                   </div>
@@ -986,39 +1118,19 @@
                 <p class="hidden mt-2 font-body-sm text-body-sm text-error" id="contractTemplateCardError"></p>
               </div>
               <input class="hidden" id="contractTemplateSelect" type="hidden" value="" />
-            </div>
 
-            <div class="hidden mt-3" id="contractUploadWrap">
-              <label class="block font-label-sm text-label-sm text-on-surface mb-1" for="contractFileInput">File hợp đồng DOCX <span class="text-error">*</span></label>
-              <input class="block w-full text-body-sm text-body-sm text-on-surface file:mr-3 file:h-9 file:px-3 file:rounded file:border-0 file:bg-primary file:text-on-primary file:font-label-md file:cursor-pointer" id="contractFileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
-              <p class="mt-1 font-body-sm text-body-sm text-on-surface-variant" id="contractFileHelp">Chỉ chấp nhận .docx, tối đa 10MB.</p>
-            </div>
-
-            <div class="mt-4 rounded-lg border-2 border-dashed border-surface-variant bg-surface-container-low p-space-lg text-center" id="contractTemplateUploadArea">
-              <span class="material-symbols-outlined text-3xl text-on-surface-variant">upload_file</span>
-              <h5 class="mt-2 font-label-lg text-label-lg font-bold text-on-surface">Upload file mẫu hợp đồng</h5>
-              <p class="mt-1 font-body-sm text-body-sm text-on-surface-variant">Tải file DOCX lên để thêm mẫu mới hoặc thay thế mẫu hiện tại</p>
-              <button class="mt-3 h-9 px-4 rounded bg-primary text-on-primary font-label-md text-label-md hover:opacity-90 transition-opacity" id="btnPickTemplateUpload" type="button">+ Chọn file DOCX</button>
-              <input class="hidden" id="contractTemplateUploadInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
-              <p class="mt-2 font-body-sm text-body-sm text-on-surface-variant" id="contractTemplateUploadHint">File sẽ được gắn với loại hợp đồng đang chọn.</p>
+              <div class="rounded-lg border-2 border-dashed border-surface-variant bg-surface-container-low p-space-md text-center" id="contractTemplateUploadArea">
+                <span class="material-symbols-outlined text-2xl text-on-surface-variant">upload_file</span>
+                <h5 class="mt-1 font-label-md text-label-md font-bold text-on-surface">Upload file mẫu hợp đồng</h5>
+                <p class="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">Tải file DOCX lên để thêm mẫu mới hoặc thay thế mẫu hiện tại cho loại hợp đồng đang chọn</p>
+                <button class="mt-2.5 h-8 px-4 rounded bg-primary text-on-primary font-label-sm text-label-sm hover:opacity-90 transition-opacity" id="btnPickTemplateUpload" type="button">+ Chọn file DOCX</button>
+                <input class="hidden" id="contractTemplateUploadInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <p class="mt-1.5 font-body-sm text-body-sm text-on-surface-variant" id="contractTemplateUploadHint">File sẽ được gắn với loại hợp đồng đang chọn.</p>
+              </div>
             </div>
           </section>
 
           <div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
-            <div>
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractEmployee"
-                >Nhân viên <span class="text-error">*</span></label
-              >
-              <select
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none disabled:bg-surface-container"
-                id="contractEmployee"
-              >
-                <option value="">Chọn nhân viên</option>
-              </select>
-            </div>
-
             <div>
               <label
                 class="block font-label-md text-label-md text-on-surface mb-1"
@@ -1142,7 +1254,7 @@
           </div>
 
           <div
-            class="flex items-center justify-end gap-space-sm border-t border-surface-variant pt-space-md"
+            class="flex flex-wrap items-center justify-end gap-space-sm border-t border-surface-variant pt-space-md"
           >
             <button
               class="h-9 px-space-md rounded bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors font-label-lg text-label-lg"
@@ -1157,7 +1269,15 @@
               type="submit"
             >
               <span class="material-symbols-outlined text-[18px]">save</span>
-              <span>Lưu hợp đồng</span>
+              <span>Lưu bản nháp</span>
+            </button>
+            <button
+              class="h-9 px-space-md rounded bg-emerald-600 text-white hover:bg-emerald-700 transition-colors font-label-lg text-label-lg flex items-center gap-1.5"
+              id="contractFormSubmitApproval"
+              type="button"
+            >
+              <span class="material-symbols-outlined text-[18px]">send</span>
+              <span>Gửi lên Giám đốc duyệt</span>
             </button>
           </div>
         </form>
