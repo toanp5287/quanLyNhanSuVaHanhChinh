@@ -499,7 +499,11 @@ function renderRouteView(rawUser) {
     hash.startsWith("#/so-do-phong-ban/")
   ) {
     showOrganization(user, getOrganizationTabFromHash(hash));
-  } else if (hash === "#/hop-dong" || hash.startsWith("#/hop-dong/")) {
+  } else if (
+    hash === "#/hop-dong" ||
+    hash.startsWith("#/hop-dong/") ||
+    hash.startsWith("#/hop-dong?")
+  ) {
     showContracts(user, getContractStatusFromHash(hash));
   } else if (hash === "#/duyet-don" || hash.startsWith("#/duyet-don/")) {
     showRequestApprovals(user, getApprovalStatusFromHash(hash));
@@ -527,7 +531,10 @@ function renderRouteView(rawUser) {
     showEmployees(user, getEmployeeModeFromHash(hash));
   } else if (hash === "#/thong-tin-noi-bo") {
     showInformation(user);
-  } else if (hash === "#/ho-so-ca-nhan") {
+  } else if (
+    hash === "#/ho-so-ca-nhan" ||
+    hash.startsWith("#/ho-so-ca-nhan?")
+  ) {
     showMyProfile(user);
   } else if (hash === "#/diem-danh") {
     showDiemDanh(user);

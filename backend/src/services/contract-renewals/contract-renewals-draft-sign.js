@@ -227,12 +227,17 @@ export const recordSignatureReference = (user, body) => {
             [input.caseId],
           );
           const signerName = normalizeText(user?.full_name || user?.username || (party === "COMPANY" ? "Đại diện Công ty" : row.employee_name));
+          const [[hasPartyCol]] = await connection.query(
+            `SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+             WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'contract_signatures' AND COLUMN_NAME = 'signer_party'`,
+          );
+          const includeParty = Number(hasPartyCol?.cnt || 0) > 0;
           const [sigIns] = await connection.query(
             `INSERT INTO contract_signatures
                (contract_id, contract_code, employee_id, submission_id, file_id, version_no,
-                signer_id, signer_role, signer_name, signed_at, result, signature_method,
+                signer_id, signer_role, ${includeParty ? "signer_party, " : ""}signer_name, signed_at, result, signature_method,
                 official_file_path, official_file_name, mime_type, file_size)
-             VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?, NOW(), 'SUCCESS', 'RENEWAL_E_SIGN', ?, ?, ?, ?)`,
+             VALUES (?, ?, ?, 0, ?, ?, ?, ?, ${includeParty ? "?, " : ""}?, NOW(), 'SUCCESS', 'RENEWAL_E_SIGN', ?, ?, ?, ?)`,
             [
               contractId,
               contractRow?.contract_code || row.contract_code,
@@ -241,6 +246,7 @@ export const recordSignatureReference = (user, body) => {
               Number(latestFile?.version_no || 1),
               actor.actorUserId || actor.actorEmployeeId,
               party === "COMPANY" ? String(user?.role_id || "DIRECTOR") : "EMPLOYEE",
+              ...(includeParty ? [party] : []),
               signerName,
               latestFile?.file_path || "",
               latestFile?.file_name || `${contractRow?.contract_code || row.contract_code}.pdf`,
