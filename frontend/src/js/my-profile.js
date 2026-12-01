@@ -4,6 +4,7 @@ import {
   getCurrentUser,
   hasAnyPermission,
   hasPermission,
+  updateCurrentUser,
 } from "../services/auth.service.js";
 import { hasMinScope } from "../utils/rbac.js";
 import {

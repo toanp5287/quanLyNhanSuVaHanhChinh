@@ -3862,27 +3862,28 @@ export const getMyOfficialContracts = async (user) => {
       cse.signature_method AS emp_signature_method
     FROM contracts c
     INNER JOIN employees e ON e.id = c.employee_id
-    LEFT JOIN contract_files cf ON cf.id = (
-      SELECT cf2.id
-      FROM contract_files cf2
-      WHERE cf2.contract_id = c.id
-      ORDER BY cf2.version_no DESC, cf2.id DESC
-      LIMIT 1
-    )
-    LEFT JOIN contract_signatures cs ON cs.id = (
-      SELECT MAX(cs2.id)
-      FROM contract_signatures cs2
-      WHERE cs2.contract_id = c.id
-        AND COALESCE(cs2.signer_party, 'COMPANY') = 'COMPANY'
-        AND cs2.result IN ('SUCCESS', 'SIGNED')
-    )
-    LEFT JOIN contract_signatures cse ON cse.id = (
-      SELECT MAX(cse2.id)
-      FROM contract_signatures cse2
-      WHERE cse2.contract_id = c.id
-        AND (cse2.signer_party = 'EMPLOYEE' OR UPPER(COALESCE(cse2.signer_role, '')) = 'EMPLOYEE')
-        AND cse2.result IN ('SUCCESS', 'SIGNED')
-    )
+    LEFT JOIN (
+      SELECT contract_id, MAX(id) AS current_file_id
+      FROM contract_files
+      GROUP BY contract_id
+    ) cfm ON cfm.contract_id = c.id
+    LEFT JOIN contract_files cf ON cf.id = cfm.current_file_id
+    LEFT JOIN (
+      SELECT contract_id, MAX(id) AS company_sig_id
+      FROM contract_signatures
+      WHERE COALESCE(signer_party, 'COMPANY') = 'COMPANY'
+        AND result IN ('SUCCESS', 'SIGNED')
+      GROUP BY contract_id
+    ) csm ON csm.contract_id = c.id
+    LEFT JOIN contract_signatures cs ON cs.id = csm.company_sig_id
+    LEFT JOIN (
+      SELECT contract_id, MAX(id) AS emp_sig_id
+      FROM contract_signatures
+      WHERE (signer_party = 'EMPLOYEE' OR UPPER(COALESCE(signer_role, '')) = 'EMPLOYEE')
+        AND result IN ('SUCCESS', 'SIGNED')
+      GROUP BY contract_id
+    ) csem ON csem.contract_id = c.id
+    LEFT JOIN contract_signatures cse ON cse.id = csem.emp_sig_id
     WHERE c.employee_id = ?
       AND (
         c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
