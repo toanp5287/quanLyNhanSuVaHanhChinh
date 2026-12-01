@@ -50,7 +50,10 @@ import { initGiaiTrinhDiMuon } from "./js/giai-trinh-di-muon.js";
 import { initDanhGiaNhanSu } from "./js/danh-gia-nhan-su.js";
 import {
   clearSession,
+  getCurrentUser,
   getMe,
+  getToken,
+  hasPermission,
   logout,
 } from "./services/auth.service.js";
 import { getUiAccess } from "./utils/uiAccess.js";

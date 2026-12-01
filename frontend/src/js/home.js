@@ -1799,14 +1799,6 @@ const hydrateSelfServiceSalaryCard = async (user = getCurrentUser()) => {
   }
 };
 
-export const applyUiPermissions = (user = getCurrentUser()) => {
-  if (!user) return;
-
-  ensurePermissionsNav(user);
-  applyNavPermissions(user);
-  applyCardPermissions(user);
-};
-
 export const initHome = (user = getCurrentUser()) => {
   if (!user) {
     logout();
