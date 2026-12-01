@@ -33,7 +33,10 @@ import {
   reviewContractApproval,
   saveContractFile,
   signContract,
+  buildDocxBufferFromText,
+  parseUploadedDocxBuffer,
   saveContractTemplate,
+  saveContractTemplateContent,
   saveOnlyOfficeCallbackFile,
   saveOnlyOfficeTemplateCallbackFile,
   submitContractApproval,
@@ -1168,6 +1171,75 @@ export const listContractTemplatesHandler = async (_req, res) => {
     return res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi lấy danh sách mẫu hợp đồng",
+    });
+  }
+};
+
+export const parseUploadedDocxHandler = async (req, res) => {
+  try {
+    if (!req.file?.path) {
+      return res.status(400).json({ success: false, message: "Thiếu file DOCX" });
+    }
+    const buffer = await fs.promises.readFile(req.file.path);
+    await fs.promises.unlink(req.file.path).catch(() => {});
+    const parsed = parseUploadedDocxBuffer(buffer);
+    return res.json({ success: true, ...parsed });
+  } catch (error) {
+    if (req.file?.path) await fs.promises.unlink(req.file.path).catch(() => {});
+    return res.status(400).json({
+      success: false,
+      message: error?.message || "Không thể đọc nội dung file DOCX",
+    });
+  }
+};
+
+export const buildDocxFromTextHandler = async (req, res) => {
+  try {
+    const content = req.body?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      return res.status(400).json({ success: false, message: "Nội dung văn bản không được để trống" });
+    }
+    const buffer = await buildDocxBufferFromText(content);
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    res.setHeader("Content-Disposition", 'attachment; filename="hop_dong_da_chinh_sua.docx"');
+    return res.send(buffer);
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Không thể tạo file DOCX",
+    });
+  }
+};
+
+export const updateContractTemplateContentHandler = async (req, res) => {
+  try {
+    const content = req.body?.content;
+    if (typeof content !== "string" || !content.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Nội dung mẫu hợp đồng không được để trống",
+      });
+    }
+    const result = await saveContractTemplateContent(req.params.id, content);
+    if (result.notFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy mẫu hợp đồng",
+      });
+    }
+    return res.json({
+      success: true,
+      message: "Đã lưu nội dung mẫu hợp đồng DOCX thành công",
+      template: result.template,
+    });
+  } catch (error) {
+    console.error("Lỗi lưu nội dung mẫu hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: error?.message || "Không thể lưu nội dung mẫu hợp đồng",
     });
   }
 };
