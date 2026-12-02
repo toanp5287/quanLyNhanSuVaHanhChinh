@@ -1,6 +1,8 @@
 import { getContractRenewalCaseDetail } from "./contract-renewals-case-detail.js";
 import {
+  EVALUATION_STAGE_CODE,
   fail,
+  isHrRenewalRole,
   isSchemaMissingError,
   parsePositiveInt,
 } from "./contract-renewals-common.js";
@@ -108,6 +110,24 @@ export const getRenewalContractSource = async (user, params = {}) => {
     approvedProposal.message = "Đề xuất chưa được phê duyệt để tạo hợp đồng mới.";
   }
   const oldCompensation = detail.compensation?.items?.[0] || {};
+  const currentCase = detail.current_renewal?.items?.[0] || {};
+  const isHr = isHrRenewalRole(user);
+  const canSendIntent = Boolean(
+    isHr &&
+      detail.case_id &&
+      !currentCase.employee_responded_at &&
+      !currentCase.employee_intent,
+  );
+  const stepMatch = String(currentCase.current_stage || "").match(/STEP_(\d+)/);
+  const currentStep = stepMatch ? Number(stepMatch[1]) : 0;
+  const canRequestEvaluation = Boolean(
+    isHr &&
+      detail.case_id &&
+      currentCase.employee_intent === "Đồng ý" &&
+      !currentCase.manager_evaluated_at &&
+      currentStep < 5 &&
+      (currentCase.manager_user_id || currentCase.manager_username),
+  );
 
   const groups = {
     employee_profile: detail.employee,
@@ -140,8 +160,9 @@ export const getRenewalContractSource = async (user, params = {}) => {
     permissions: detail.permissions,
     draft_contract: draftContract.items?.[0] || null,
     contract_source: "contracts join employees (nguồn hợp đồng hiện hành)",
-    can_create_case: Boolean(eligibility.eligible && !detail.case_id),
-    can_send_intent: Boolean(detail.case_id),
+    can_create_case: Boolean(isHr && eligibility.eligible && !detail.case_id),
+    can_send_intent: canSendIntent,
+    can_request_evaluation: canRequestEvaluation,
     auto_fill: {
       employee_id: detail.employee_id,
       old_contract_id: contractId,

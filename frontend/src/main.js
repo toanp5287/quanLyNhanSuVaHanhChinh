@@ -775,7 +775,7 @@ window.addEventListener("hrm:login-success", (event) => {
   }
 
   transitionTo(() => {
-    showHome(event.detail);
+    renderRouteView(event.detail);
     mountBell();
     initNotifications(event.detail);
   });

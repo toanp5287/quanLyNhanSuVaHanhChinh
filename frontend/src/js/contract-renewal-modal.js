@@ -1,6 +1,9 @@
-import { getCurrentUser, hasPermission } from "../services/auth.service.js";
+import { getCurrentUser } from "../services/auth.service.js";
 import { initContractRenewalPage } from "./contract-renewal-page.js";
-import { showContractRenewalSection } from "./contract-renewals-ui.js";
+import {
+  canManageContractRenewals,
+  showContractRenewalSection,
+} from "./contract-renewals-ui.js";
 import { armRenewalAutoStart } from "./contract-renewals/navigation.js";
 
 const OVERLAY_ID = "contractRenewalModal";
@@ -64,14 +67,18 @@ const createOverlay = (title, subtitle) => {
     const renewalAction = event.target.closest("[data-action]");
     if (
       renewalAction &&
+      renewalAction.closest("#contractRenewalSection") &&
+      !renewalAction.closest("#crpContent") &&
       ["send-intent", "start-renewal", "create-case"].includes(
         renewalAction.getAttribute("data-action"),
       )
     ) {
+      const targetContractId = renewalAction.getAttribute("data-contract-id");
+      if (!targetContractId) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       const caseId = renewalAction.getAttribute("data-case-id");
-      openRenewalModal(renewalAction.getAttribute("data-contract-id"), {
+      openRenewalModal(targetContractId, {
         caseId: caseId ? Number(caseId) : null,
       });
     }
@@ -80,10 +87,7 @@ const createOverlay = (title, subtitle) => {
   return overlay;
 };
 
-const canManageRenewals = () => {
-  const user = getCurrentUser();
-  return Boolean(user && hasPermission("HR.CONTRACT_MANAGE", user));
-};
+const canManageRenewals = () => canManageContractRenewals();
 
 export const openRenewalListModal = async () => {
   if (!canManageRenewals()) return;

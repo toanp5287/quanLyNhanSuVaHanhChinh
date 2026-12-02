@@ -49,9 +49,9 @@ const claimStage = async (connection, user, caseId, stageCode) => {
     [
       caseId,
       stageCode,
-      Number(user?.user_id ?? user?.employee_id),
+      actorUserId,
       Number(user?.employee_id) || null,
-      Number(user?.user_id ?? user?.employee_id) || null,
+      actorUserId || null,
     ],
   );
   return {

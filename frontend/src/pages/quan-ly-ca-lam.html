@@ -23,7 +23,7 @@
     <div id="shiftTabs" class="flex flex-wrap gap-2" role="tablist" aria-label="Chế độ quản lý ca">
       <button data-tab="shifts" role="tab" class="rounded px-4 py-2 text-sm font-semibold">1. Danh mục ca làm việc</button>
       <button data-tab="assignments" role="tab" class="rounded px-4 py-2 text-sm font-semibold">2. Phân ca cho nhân viên</button>
-      <button data-tab="policies" role="tab" class="rounded px-4 py-2 text-sm font-semibold">3. Quy chế tính công</button>
+      <button data-tab="policies" role="tab" class="rounded px-4 py-2 text-sm font-semibold">3. Quy chế tính công &amp; Phạt đi muộn</button>
       <button data-tab="kiosk" role="tab" class="rounded px-4 py-2 text-sm font-semibold">4. Cấu hình máy chấm công</button>
     </div>
 
@@ -265,6 +265,39 @@
     </section>
 
     <section id="shiftPanel-policies" data-panel="policies" class="hidden flex flex-col gap-4">
+      <div class="penalty-rules-panel bg-white rounded-xl p-5 shadow-sm">
+        <div class="flex flex-wrap justify-between items-start gap-3">
+          <div>
+            <h2 class="font-bold text-lg text-on-surface">Tùy chỉnh giờ phạt, công tối đa &amp; tiền phạt đi muộn</h2>
+            <p class="text-xs text-on-surface-variant mt-1">Áp dụng đúng 1 bậc khớp; các bậc không được chồng lấn khoảng phút. Cấu hình mới áp dụng cho các lượt chấm công mới. Ân hạn ca làm việc được ưu tiên trước ân hạn chung.</p>
+            <p id="penaltyRoleHint" class="hidden text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 mt-2">Chỉ tài khoản HR_ADMIN hoặc SUPER_ADMIN mới có quyền chỉnh sửa và lưu quy chế phạt đi muộn.</p>
+          </div>
+          <label class="inline-flex items-center gap-2 text-sm"><input id="policyPenaltyEnabled" type="checkbox" class="rounded" checked disabled /> Đang áp dụng phạt đi muộn</label>
+        </div>
+        <div class="mt-4 flex flex-wrap items-end gap-4">
+          <label class="text-sm">Ân hạn đi muộn chung (phút)
+            <input id="penaltyGraceMinutes" type="number" min="0" max="120" value="5" class="mt-1 block w-40 rounded border px-3 py-2 text-sm" />
+          </label>
+          <p class="text-xs text-on-surface-variant pb-2">Đi muộn trong số phút ân hạn sẽ không bị phạt tiền (mặc định 5 phút).</p>
+        </div>
+        <div class="overflow-x-auto mt-4">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-surface-container-low text-on-surface-variant">
+              <tr><th class="px-2 py-2">Từ phút</th><th class="px-2 py-2">Đến phút (trống = trở lên)</th><th class="px-2 py-2">Tiền phạt (VNĐ)</th><th class="px-2 py-2">Công tối đa (0–1)</th><th class="px-2 py-2">Ghi chú</th><th class="px-2 py-2"></th></tr>
+            </thead>
+            <tbody id="penaltyTiersBody" class="divide-y"></tbody>
+          </table>
+        </div>
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <button id="btnAddPenaltyTier" type="button" class="rounded border px-3 py-1.5 text-sm hover:bg-surface-container-low">+ Thêm bậc phạt</button>
+          <button id="btnSavePenaltyRules" type="button" class="rounded bg-primary px-4 py-1.5 text-sm font-semibold text-white hover:opacity-95">Lưu quy chế phạt</button>
+        </div>
+        <div class="mt-4 flex flex-wrap items-center gap-3 rounded bg-surface-container-low p-3">
+          <label class="text-sm">Thử tính phạt (phút muộn)<input id="penaltyTestMinutes" type="number" min="0" max="1440" value="30" class="ml-2 w-28 rounded border px-2 py-1" data-keep-enabled="1" /></label>
+          <span id="penaltyTestResult" class="text-sm font-semibold text-on-surface-variant">Nhập số phút đi muộn để xem kết quả.</span>
+        </div>
+      </div>
+
       <div class="bg-white rounded-xl p-5 shadow-sm">
         <div class="flex flex-wrap justify-between items-center gap-3">
           <div>
@@ -295,31 +328,6 @@
           <label class="text-sm">Cách làm tròn<select id="policyRoundMethod" class="mt-1 block w-full rounded border px-3 py-2"><option value="ROUND">Làm tròn</option><option value="FLOOR">Làm tròn xuống</option><option value="CEIL">Làm tròn lên</option></select></label>
           <label class="text-sm">Ân hạn đi muộn (phút)<input id="policyGrace" type="number" min="0" max="120" value="5" class="mt-1 block w-full rounded border px-3 py-2" /></label>
           <label class="text-sm md:col-span-2">Các bậc công CUSTOM_TIERS (JSON)<textarea id="policyTiers" rows="4" class="mt-1 block w-full rounded border px-3 py-2" placeholder='[{"min_hours":7.5,"work_day":1,"label":"Đủ công"}]'></textarea></label>
-          <div class="penalty-rules-panel md:col-span-2 border-t border-outline-variant/60 pt-4">
-            <div class="flex flex-wrap justify-between items-center gap-2">
-              <div>
-                <h4 class="font-semibold">Quy chế phạt đi muộn (dùng chung cho toàn hệ thống)</h4>
-                <p class="text-xs text-on-surface-variant mt-1">Áp dụng đúng 1 bậc khớp; các bậc không được chồng lấn khoảng phút. Cấu hình mới chỉ áp dụng cho lượt chấm công mới. Ân hạn ca làm việc được ưu tiên trước ân hạn chung.</p>
-              </div>
-              <label class="inline-flex items-center gap-2 text-sm"><input id="policyPenaltyEnabled" type="checkbox" class="rounded" checked disabled /> Bật phạt đi muộn</label>
-            </div>
-            <div class="overflow-x-auto mt-3">
-              <table class="w-full text-xs text-left">
-                <thead class="bg-surface-container-low text-on-surface-variant">
-                  <tr><th class="px-2 py-2">Từ phút</th><th class="px-2 py-2">Đến phút (trống = trở lên)</th><th class="px-2 py-2">Tiền phạt (VNĐ)</th><th class="px-2 py-2">Công tối đa</th><th class="px-2 py-2">Ghi chú</th><th class="px-2 py-2"></th></tr>
-                </thead>
-                <tbody id="penaltyTiersBody" class="divide-y"></tbody>
-              </table>
-            </div>
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <button id="btnAddPenaltyTier" type="button" class="rounded border px-3 py-1.5 text-sm">+ Thêm bậc phạt</button>
-              <button id="btnSavePenaltyRules" type="button" class="rounded bg-primary px-3 py-1.5 text-sm font-semibold text-white">Lưu quy chế phạt</button>
-            </div>
-            <div class="mt-4 flex flex-wrap items-center gap-3 rounded bg-surface-container-low p-3">
-              <label class="text-sm">Thử tính phạt<input id="penaltyTestMinutes" type="number" min="0" max="1440" value="30" class="ml-2 w-28 rounded border px-2 py-1" /></label>
-              <span id="penaltyTestResult" class="text-sm font-semibold text-on-surface-variant">Nhập số phút đi muộn để xem kết quả.</span>
-            </div>
-          </div>
           <label class="inline-flex items-center gap-2 text-sm md:col-span-2"><input id="policyIsDefault" type="checkbox" class="rounded" /> Đặt làm quy chế mặc định</label>
           <div class="md:col-span-2 flex justify-end gap-2"><button type="button" id="btnCancelPolicyEdit" class="rounded border px-4 py-2 text-sm">Hủy</button><button type="submit" class="rounded bg-primary text-white px-4 py-2 text-sm font-semibold">Lưu quy chế</button></div>
         </form>

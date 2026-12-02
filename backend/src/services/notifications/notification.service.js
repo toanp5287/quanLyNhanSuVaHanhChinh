@@ -1085,7 +1085,8 @@ export const getBootstrap = async (user) => {
     selectBootstrapPopups(notifications);
   const [countRows] = await db.query(
     `SELECT COUNT(*) AS total FROM notifications
-      WHERE recipient_user_id = ? AND is_read = 0 AND is_resolved = 0
+      WHERE recipient_user_id = ?
+        AND (is_read = 0 OR (require_action = 1 AND is_resolved = 0))
         AND (expires_at IS NULL OR expires_at > NOW())`,
     [user.user_id],
   );
@@ -1102,15 +1103,24 @@ export const listNotifications = async (user, filters = {}) => {
   await ensureNotificationSchema();
   const params = [user.user_id];
   let condition = "recipient_user_id = ?";
-  if (filters.unread === "true" || filters.unread === true) condition += " AND is_read = 0";
+  if (filters.unread === "true" || filters.unread === true) {
+    condition += " AND (is_read = 0 OR (require_action = 1 AND is_resolved = 0))";
+  }
   const [rows] = await db.query(
     `SELECT * FROM notifications WHERE ${condition}
-      ORDER BY priority_rank DESC, created_at DESC LIMIT 200`,
+      ORDER BY (is_resolved = 0 AND require_action = 1) DESC,
+               is_read ASC,
+               priority_rank DESC,
+               created_at DESC
+      LIMIT 200`,
     params,
   );
   const [countRows] = await db.query(
-    `SELECT COUNT(*) AS total FROM notifications WHERE ${condition}`,
-    params,
+    `SELECT COUNT(*) AS total
+       FROM notifications
+      WHERE recipient_user_id = ?
+        AND (is_read = 0 OR (require_action = 1 AND is_resolved = 0))`,
+    [user.user_id],
   );
   return { notifications: rows.map(normalizeNotification), unread_count: Number(countRows[0]?.total || 0) };
 };

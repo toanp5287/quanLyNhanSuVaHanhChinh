@@ -16,6 +16,7 @@ import {
   downloadContractOfficialFileHandler,
   downloadContractTemplateHandler,
   downloadContractVersionHandler,
+  exportGeneratedContractHandler,
   getContractTemplateEditorConfigHandler,
   getContractDetailHandler,
   getContractEditorConfigHandler,
@@ -23,6 +24,7 @@ import {
   getContractSignPreviewHandler,
   getMyOfficialContractEditorConfigHandler,
   getMyContractSignPreviewHandler,
+  getMyContractHistoryHandler,
   listContractTemplatesHandler,
   listContractSignaturesHandler,
   listContractVersionsHandler,
@@ -38,6 +40,7 @@ import {
   signMyContractHandler,
   submitContractApprovalHandler,
   terminateContractHandler,
+  updateContractHandler,
   downloadMyOfficialContractFileHandler,
   viewMyOfficialContractFileHandler,
   buildDocxFromTextHandler,
@@ -316,6 +319,12 @@ routerContracts.post(
 routerContracts.get("/mine", verifyToken, listMyOfficialContracts);
 
 routerContracts.get(
+  "/mine/:id/history",
+  verifyToken,
+  getMyContractHistoryHandler,
+);
+
+routerContracts.get(
   "/mine/:id/official-file",
   verifyToken,
   viewMyOfficialContractFileHandler,
@@ -392,6 +401,8 @@ routerContracts.get(
 
 routerContracts.get("/:id/file", verifyToken, downloadContractFileHandler);
 
+routerContracts.get("/:id/export", verifyToken, exportGeneratedContractHandler);
+
 routerContracts.post(
   "/:id/sign",
   verifyToken,
@@ -454,6 +465,13 @@ routerContracts.put(
   verifyToken,
   requireContractManager,
   terminateContractHandler,
+);
+
+routerContracts.put(
+  "/:id",
+  verifyToken,
+  requireContractManager,
+  updateContractHandler,
 );
 
 export default routerContracts;

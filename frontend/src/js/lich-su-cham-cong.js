@@ -183,7 +183,7 @@ export function initLichSuChamCong() {
       ["Giờ vào", attendance?.check_in || "—"],
       ["Giờ ra", attendance?.check_out || "—"],
       ["Ca làm việc", attendance?.shift_code ? `${attendance.shift_code} (${attendance.start_time || "—"} – ${attendance.end_time || "—"})` : "—"],
-      ["Muộn / về sớm", `${number(attendance?.late_minutes)} / ${number(attendance?.early_leave_minutes)} phút`],
+      ["Đi sớm / Muộn / Về sớm", `${number(attendance?.early_in_minutes)} / ${number(attendance?.late_minutes)} / ${number(attendance?.early_leave_minutes)} phút`],
       ["Giờ công", number(attendance?.actual_work_hours, " giờ")],
       ["Công tính lương", number(attendance?.total_workday)],
       ["Công thực nhận", number(attendance?.final_workday ?? attendance?.base_workday ?? attendance?.total_workday)],
@@ -242,7 +242,7 @@ export function initLichSuChamCong() {
   };
 
   const renderTable = () => {
-    const columns = ["Ngày", "Thứ", "Giờ vào", "Giờ ra", "Ca", "Trạng thái", "Muộn / Sớm", "Công thực nhận", "Tiền phạt", "OT", "Ghi chú"];
+    const columns = ["Ngày", "Thứ", "Giờ vào", "Giờ ra", "Ca", "Trạng thái", "Sớm / Muộn / Về sớm", "Công thực nhận", "Tiền phạt", "OT", "Ghi chú"];
     el("TableHead").innerHTML = `<tr>${columns.map((label) => `<th class="px-4 py-3 font-semibold">${label}</th>`).join("")}</tr>`;
     const days = daysInMonth(state.month).map((date) => buildDay(date, state.data));
     el("Count").textContent = `${days.length} ngày trong tháng`;
@@ -256,7 +256,7 @@ export function initLichSuChamCong() {
           <td class="px-4 py-3">${escapeHtml(attendance?.check_out || "—")}</td>
           <td class="px-4 py-3">${escapeHtml(attendance?.shift_code || "—")}</td>
           <td class="px-4 py-3"><span class="rounded px-2 py-1 text-xs font-semibold ${STATUS_STYLES[day.status]}">${escapeHtml(STATUS_LABELS[day.status])}</span></td>
-          <td class="px-4 py-3">${number(attendance?.late_minutes)} / ${number(attendance?.early_leave_minutes)}</td>
+          <td class="px-4 py-3">${number(attendance?.early_in_minutes)} / ${number(attendance?.late_minutes)} / ${number(attendance?.early_leave_minutes)}</td>
           <td class="px-4 py-3">${number(attendance?.final_workday ?? attendance?.base_workday ?? attendance?.total_workday)}</td>
           <td class="px-4 py-3">${number(attendance?.penalty_amount)}đ</td>
           <td class="px-4 py-3">${number(attendance?.approved_ot_hours)}</td>

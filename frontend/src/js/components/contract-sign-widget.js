@@ -221,10 +221,50 @@ export const readSignApiErrorBody = async (error) => {
       try {
         return JSON.parse(text);
       } catch {
-        return { message: text.slice(0, 500) };
+        if (/<html|<!doctype/i.test(text)) {
+          return {
+            message: `Máy chủ trả về lỗi không hợp lệ (HTTP ${error.response?.status || 500}) khi tạo PDF xem trước. Vui lòng thử lại.`,
+          };
+        }
+        const trimmed = text.trim().slice(0, 300);
+        return {
+          message:
+            trimmed ||
+            `Không thể tải bản xem trước PDF (HTTP ${error.response.status}${error.response.statusText ? ` ${error.response.statusText}` : ""}). Vui lòng bấm Thử lại.`,
+        };
       }
     } catch {
-      return null;
+      return error?.response?.status
+        ? { message: `Không thể tải bản xem trước PDF (HTTP ${error.response.status}). Vui lòng bấm Thử lại.` }
+        : null;
+    }
+  }
+  if (data && (data.message || (Array.isArray(data.errors) && data.errors.length))) {
+    return data;
+  }
+  if (error?.response) {
+    return {
+      message: `Không thể tải bản xem trước PDF (HTTP ${error.response.status}). Vui lòng bấm Thử lại.`,
+    };
+  }
+  if (!error?.response) {
+    if (error?.userMessage) {
+      return { message: error.userMessage };
+    }
+    if (error?.code === "ECONNABORTED" || /timeout/i.test(String(error?.message || ""))) {
+      return {
+        message: "Hết thời gian chờ tạo bản xem trước PDF hợp đồng. Vui lòng bấm Thử lại.",
+      };
+    }
+    if (error?.message === "Network Error") {
+      return {
+        message: "Không thể kết nối tới máy chủ để tải bản xem trước PDF hợp đồng.",
+      };
+    }
+    if (error?.message) {
+      return {
+        message: `Không thể tải bản xem trước PDF hợp đồng (${error.message}).`,
+      };
     }
   }
   return data || null;
@@ -262,6 +302,7 @@ export const createContractSignSession = ({
 
   const preview = {
     pdf: null,
+    loadSeq: 0,
     page: 1,
     total: 0,
     scale: 1,
@@ -593,9 +634,15 @@ export const createContractSignSession = ({
   };
 
   const resetPreview = () => {
+    preview.loadSeq += 1;
     for (const task of preview.renderTasks) {
       try {
         task.cancel();
+      } catch {}
+    }
+    if (preview.pdf?.destroy) {
+      try {
+        preview.pdf.destroy().catch?.(() => {});
       } catch {}
     }
     if (preview.objectUrl) {
@@ -751,17 +798,77 @@ export const createContractSignSession = ({
 
   const loadPreview = async (previewEndpoint) => {
     resetPreview();
+    const seq = preview.loadSeq;
+    const assertCurrent = () => {
+      if (preview.loadSeq !== seq) {
+        const err = new Error("PREVIEW_LOAD_CANCELLED");
+        err.code = "PREVIEW_LOAD_CANCELLED";
+        throw err;
+      }
+    };
+
     setLabel(ids.pageInfo, "Đang tải...");
-    const response = await api.get(previewEndpoint, { responseType: "blob" });
+    const fetchPreviewBlob = async () => {
+      try {
+        return await api.get(previewEndpoint, {
+          responseType: "blob",
+          timeout: 90000,
+        });
+      } catch (err) {
+        const status = Number(err?.response?.status || 0);
+        const isTransient = !err?.response || err?.code === "ECONNABORTED" || [500, 502, 503, 504].includes(status);
+        if (!isTransient) throw err;
+        assertCurrent();
+        setLabel(ids.pageInfo, "Đang thử lại...");
+        await new Promise((r) => setTimeout(r, 800));
+        assertCurrent();
+        return await api.get(previewEndpoint, {
+          responseType: "blob",
+          timeout: 90000,
+        });
+      }
+    };
+    const response = await fetchPreviewBlob();
+    assertCurrent();
+
+    const blob = response.data instanceof Blob
+      ? response.data
+      : new Blob([response.data], { type: "application/pdf" });
+    const arrayBuffer = await blob.arrayBuffer();
+    assertCurrent();
+
+    const pdfBytes = new Uint8Array(arrayBuffer);
+    const isPdf =
+      pdfBytes.length >= 5 &&
+      pdfBytes[0] === 0x25 &&
+      pdfBytes[1] === 0x50 &&
+      pdfBytes[2] === 0x44 &&
+      pdfBytes[3] === 0x46 &&
+      pdfBytes[4] === 0x2d;
+    if (!isPdf) {
+      const text = new TextDecoder("utf-8").decode(pdfBytes.subarray(0, 1024));
+      let serverMsg = "";
+      try {
+        serverMsg = JSON.parse(text)?.message || "";
+      } catch {}
+      const err = new Error(serverMsg || "INVALID_PDF_RESPONSE");
+      err.userMessage =
+        serverMsg || "Dữ liệu xem trước trả về không phải định dạng PDF hợp lệ.";
+      throw err;
+    }
+
     const headers = getSignPreviewHeaders(response.headers);
     preview.sourceHash = headers.sourceHash;
     preview.previewPath = headers.previewPath;
     preview.previewToken = headers.previewToken;
-    const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: "application/pdf" });
-    preview.objectUrl = URL.createObjectURL(blob);
-    preview.pdf = await pdfjsLib.getDocument({ url: preview.objectUrl }).promise;
+
+    preview.pdf = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+    assertCurrent();
+
     preview.total = preview.pdf.numPages || 1;
     const anchor = await detectPartySignaturePlacement(preview.pdf, party);
+    assertCurrent();
+
     preview.anchor = anchor;
     preview.page = clamp(anchor.page, 1, preview.total);
     preview.placement = {
@@ -772,6 +879,7 @@ export const createContractSignSession = ({
       height: anchor.height,
     };
     await renderPages();
+    assertCurrent();
     syncPlacementImage();
     updatePlacementBox();
     scrollToPlacement();
@@ -877,7 +985,10 @@ export const createContractSignSession = ({
     try {
       await loadPreview(previewEndpoint);
     } catch (error) {
+      if (error?.code === "PREVIEW_LOAD_CANCELLED") return;
       previewFailed = true;
+      console.error("[contract-sign-widget] Failed to load PDF sign preview:", error);
+      setLabel(ids.pageInfo, "Lỗi tải PDF");
       const body = await readSignApiErrorBody(error);
       onError?.(body, error);
     }

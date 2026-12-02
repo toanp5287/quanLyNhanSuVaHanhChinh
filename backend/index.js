@@ -29,6 +29,7 @@ import routerEvaluation from "./src/routes/evaluation.router.js";
 import { startLateExplanationSlaJobs } from "./src/jobs/lateExplanationSla.job.js";
 import connectMysql from "./src/config/database.js";
 import { ensureAttendancePayrollMonthSchema } from "./src/utils/monthLock.js";
+import { cleanupUnverifiedSeedAttendance } from "./src/services/diem-danh-nhat-ky-quet-the-phan-ca/diemDanhNhatKyQuetThePhanCa.service.js";
 import { ensureRbacSchema } from "./src/services/permissions/permissions.service.js";
 import { ensureContractWorkflowSchema } from "./src/services/contracts/contracts.service.js";
 import { closeAllNotificationStreams } from "./src/services/notifications/notification.service.js";
@@ -106,22 +107,43 @@ let server;
 let shuttingDown = false;
 
 const startServer = async () => {
-  await connectMysql();
+  server = app.listen(port, () => {
+    console.log(`Server đang chạy ở http://localhost:${port}`);
+  });
+
+  try {
+    await connectMysql();
+  } catch (error) {
+    console.warn("Cảnh báo connectMysql khi khởi động:", error?.message || error);
+  }
   try {
     await ensureAttendancePayrollMonthSchema();
   } catch (error) {
     console.warn("Cảnh báo ensureAttendancePayrollMonthSchema:", error?.message || error);
   }
-  await ensureRbacSchema();
+  try {
+    const cleanupResult = await cleanupUnverifiedSeedAttendance();
+    if (cleanupResult?.cleaned) {
+      console.log(`Đã dọn ${cleanupResult.cleaned} bản ghi chấm công seed giả cho ngày hôm nay/tương lai.`);
+    }
+  } catch (error) {
+    console.warn("Cảnh báo cleanupUnverifiedSeedAttendance:", error?.message || error);
+  }
+  try {
+    await ensureRbacSchema();
+  } catch (error) {
+    console.warn("Cảnh báo ensureRbacSchema:", error?.message || error);
+  }
   try {
     await ensureContractWorkflowSchema();
   } catch (error) {
     console.warn("Cảnh báo ensureContractWorkflowSchema:", error?.message || error);
   }
-  startLateExplanationSlaJobs();
-  server = app.listen(port, () => {
-    console.log(`Server đang chạy ở http://localhost:${port}`);
-  });
+  try {
+    startLateExplanationSlaJobs();
+  } catch (error) {
+    console.warn("Cảnh báo startLateExplanationSlaJobs:", error?.message || error);
+  }
 };
 
 const shutdown = (signal) => {
@@ -140,5 +162,8 @@ const shutdown = (signal) => {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGUSR2", () => shutdown("SIGUSR2"));
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled Rejection:", reason);
+});
 
 startServer();

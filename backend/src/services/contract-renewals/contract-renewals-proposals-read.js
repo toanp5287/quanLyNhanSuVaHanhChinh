@@ -1,5 +1,10 @@
 import { db } from "../../config/database.js";
-import { buildScopeClause, fail, parsePositiveInt } from "./contract-renewals-common.js";
+import {
+  buildScopeClause,
+  fail,
+  isHrRenewalRole,
+  parsePositiveInt,
+} from "./contract-renewals-common.js";
 import {
   PROPOSAL_STATUSES,
   parseProposalFilters,
@@ -46,7 +51,10 @@ const PROPOSAL_FIELDS = `
   c.contract_type,
   DATE_FORMAT(c.end_date, '%Y-%m-%d') AS contract_end_date,
   c.signed_salary,
-  c.insurance_salary
+  c.insurance_salary,
+  COALESCE(cr.manager_employee_id_snapshot, e.manager_id) AS direct_manager_employee_id,
+  mgr.employee_code AS manager_code,
+  mgr.full_name AS manager_name
 `;
 
 const FROM_CLAUSE = `
@@ -54,6 +62,7 @@ const FROM_CLAUSE = `
   INNER JOIN employees e ON e.id = cr.employee_id
   INNER JOIN contracts c ON c.id = cr.old_contract_id
   LEFT JOIN departments d ON d.id = e.department_id
+  LEFT JOIN employees mgr ON mgr.id = COALESCE(cr.manager_employee_id_snapshot, e.manager_id)
 `;
 
 const editable = (status) =>
@@ -98,19 +107,91 @@ const buildProposal = (row) => {
   return proposal;
 };
 
-const buildView = (row, eligibility, activeReturn = null) => ({
-  ...row,
-  case_id: Number(row.case_id),
-  employee_id: Number(row.employee_id),
-  old_contract_id: Number(row.old_contract_id),
-  proposal: buildProposal(row),
-  eligibility: eligibility || null,
-  active_return: activeReturn,
-  allowed_actions: {
-    create: editable(row.proposal_status) && Boolean(eligibility?.ready_for_proposal),
-    submit: editable(row.proposal_status) && Boolean(eligibility?.ready_for_proposal),
-  },
-});
+const buildAutoFillProposal = (row) => {
+  const autoFill = {};
+  [
+    "proposed_contract_type",
+    "proposed_start_date",
+    "proposed_end_date",
+    "proposed_signed_salary",
+    "proposed_insurance_salary",
+    "proposed_allowances_json",
+    "proposed_job_title",
+    "proposed_job_details_json",
+    "proposed_work_location_json",
+    "proposed_working_time_json",
+    "proposed_insurance_json",
+    "proposed_changes_json",
+    "proposal_reason",
+    "proposal_note",
+  ].forEach((field) => {
+    autoFill[field] = serializeProposalValue(field, row[field] ?? null);
+  });
+  return autoFill;
+};
+
+const buildProposalAccessClause = (user) => {
+  const isHr = isHrRenewalRole(user);
+  const managerEmployeeId = parsePositiveInt(user?.employee_id, null);
+  const directManagerClause =
+    "COALESCE(cr.manager_employee_id_snapshot, e.manager_id) = ? AND cr.employee_id <> ?";
+  if (isHr) {
+    const scope = buildScopeClause(user);
+    if (managerEmployeeId) {
+      return {
+        clause: `((${scope.clause}) OR (${directManagerClause}))`,
+        params: [...scope.params, managerEmployeeId, managerEmployeeId],
+      };
+    }
+    return scope;
+  }
+  if (managerEmployeeId) {
+    return {
+      clause: `(${directManagerClause})`,
+      params: [managerEmployeeId, managerEmployeeId],
+    };
+  }
+  throw fail("Bạn không có quyền xem danh sách đề xuất tái ký.", 403);
+};
+
+const buildView = (row, eligibility, activeReturn = null, user = null) => {
+  const directManagerEmployeeId = parsePositiveInt(
+    row.direct_manager_employee_id,
+    null,
+  );
+  const currentEmployeeId = parsePositiveInt(user?.employee_id, null);
+  const isDirectManager = Boolean(
+    currentEmployeeId &&
+      directManagerEmployeeId &&
+      currentEmployeeId === directManagerEmployeeId &&
+      currentEmployeeId !== Number(row.employee_id),
+  );
+  const canApprove = Boolean(
+    isDirectManager && row.proposal_status === "APPROVAL",
+  );
+  return {
+    ...row,
+    case_id: Number(row.case_id),
+    employee_id: Number(row.employee_id),
+    old_contract_id: Number(row.old_contract_id),
+    direct_manager_employee_id: directManagerEmployeeId,
+    manager_code: row.manager_code || null,
+    manager_name: row.manager_name || null,
+    is_direct_manager: isDirectManager,
+    can_approve: canApprove,
+    proposal: buildProposal(row),
+    auto_fill: buildAutoFillProposal(row),
+    eligibility: eligibility || null,
+    active_return: activeReturn,
+    allowed_actions: {
+      create: editable(row.proposal_status) && Boolean(eligibility?.ready_for_proposal),
+      submit: editable(row.proposal_status) && Boolean(eligibility?.ready_for_proposal),
+      approve: canApprove,
+      return_proposal: canApprove,
+      reject: canApprove,
+    },
+  };
+};
 
 const loadRows = async (connection, conditions, params, limit, offset) => {
   const [rows] = await connection.query(
@@ -126,18 +207,17 @@ const loadRows = async (connection, conditions, params, limit, offset) => {
 export const getContractRenewalProposal = async (user, caseId) => {
   const caseIdValue = parsePositiveInt(caseId, null);
   if (!caseIdValue) throw fail("Mã hồ sơ không hợp lệ.", 400);
-  const scope = buildScopeClause(user);
+  const access = buildProposalAccessClause(user);
   try {
     const [rows] = await db.query(
       `SELECT ${PROPOSAL_FIELDS} ${FROM_CLAUSE}
         WHERE cr.id = ?
           AND cr.is_open = 1
-          AND cr.new_contract_id IS NULL
           AND cr.employee_intent = 'Đồng ý'
           AND cr.employee_responded_at IS NOT NULL
-          AND ${scope.clause}
+          AND ${access.clause}
         LIMIT 1`,
-      [caseIdValue, ...scope.params],
+      [caseIdValue, ...access.params],
     );
     if (!rows.length) {
       throw fail("Không tìm thấy hồ sơ đề xuất trong phạm vi của bạn.", 404);
@@ -145,7 +225,7 @@ export const getContractRenewalProposal = async (user, caseId) => {
     const eligibilityMap = await readProposalEligibility(db, [caseIdValue]);
     const activeReturn = await readActiveReturn(db, caseIdValue);
     return {
-      ...buildView(rows[0], eligibilityMap.get(caseIdValue), activeReturn),
+      ...buildView(rows[0], eligibilityMap.get(caseIdValue), activeReturn, user),
       limitations: [
         "Không tự tạo hợp đồng mới khi chưa phê duyệt.",
         "Không cập nhật status/current_stage/result_code của hồ sơ ở bước lập đề xuất.",
@@ -162,15 +242,14 @@ export const getContractRenewalProposal = async (user, caseId) => {
 
 export const listContractRenewalProposals = async (user, query = {}) => {
   const filters = parseProposalFilters(query);
-  const scope = buildScopeClause(user);
+  const access = buildProposalAccessClause(user);
   const conditions = [
     "cr.is_open = 1",
-    "cr.new_contract_id IS NULL",
     "cr.employee_intent = 'Đồng ý'",
     "cr.employee_responded_at IS NOT NULL",
-    scope.clause,
+    access.clause,
   ];
-  const params = [...scope.params];
+  const params = [...access.params];
   if (filters.keyword) {
     const like = `%${filters.keyword}%`;
     conditions.push(
@@ -196,7 +275,7 @@ export const listContractRenewalProposals = async (user, query = {}) => {
       rows.map((row) => Number(row.case_id)),
     );
     const cases = rows.map((row) =>
-      buildView(row, eligibilityMap.get(Number(row.case_id))),
+      buildView(row, eligibilityMap.get(Number(row.case_id)), null, user),
     );
     return {
       total: cases.length,

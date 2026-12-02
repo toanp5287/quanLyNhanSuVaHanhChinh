@@ -8,6 +8,38 @@ const finiteNumber = value => { const parsed = Number(value ?? 0); return Number
 const number = value => finiteNumber(value).toLocaleString("vi-VN", { maximumFractionDigits: 2 });
 const money = value => finiteNumber(value).toLocaleString("vi-VN", { maximumFractionDigits: 0 });
 const time = value => value ? String(value).slice(0, 5) : "—";
+const fullTime = value => value ? String(value).slice(0, 8) : "—";
+const scanTypeLabels = {
+  CHECK_IN: "Vào ca",
+  CHECK_OUT: "Tan ca",
+  RAW_SCAN: "Ghi nhận / Điều chỉnh",
+};
+const explanationStatusLabels = {
+  PENDING_SUBMIT: "Chờ gửi giải trình",
+  SUBMITTED: "Đã gửi giải trình",
+  OVERDUE: "Quá hạn giải trình",
+  PENDING: "Chờ quản lý duyệt",
+  APPROVED: "Đã duyệt giải trình",
+  REJECTED: "Từ chối giải trình",
+  EXPIRED: "Hết hạn duyệt",
+  AUTO_SELF_DECLARED: "Tự khai báo",
+  PENDING_HR: "Chờ HR xác nhận",
+  RECORDED: "HR đã ghi nhận",
+};
+const renderLateFlag = (lateMinutes, penaltyAmount = 0) => {
+  const mins = finiteNumber(lateMinutes);
+  if (mins <= 0) return "";
+  const fine = finiteNumber(penaltyAmount);
+  const title = `Cảnh báo đi muộn ${number(mins)} phút${fine > 0 ? ` • Phạt tạm ${money(fine)}đ` : ""}`;
+  return `<span title="${escapeHtml(title)}" class="inline-flex items-center gap-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 px-1.5 py-0.5 text-[11px] font-semibold align-middle"><span class="material-symbols-outlined text-[14px] leading-none" style="font-variation-settings:'FILL' 1">flag</span><span>Muộn ${number(mins)}p</span></span>`;
+};
+const renderMonthlyLateFlag = (lateCount, totalLateMinutes) => {
+  const count = finiteNumber(lateCount);
+  if (count <= 0) return "";
+  const mins = finiteNumber(totalLateMinutes);
+  const title = `Cảnh báo: đi muộn ${number(count)} lần (tổng ${number(mins)} phút)`;
+  return `<span title="${escapeHtml(title)}" class="inline-flex items-center gap-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 px-1.5 py-0.5 text-[11px] font-semibold align-middle"><span class="material-symbols-outlined text-[14px] leading-none" style="font-variation-settings:'FILL' 1">flag</span><span>${number(count)} lần</span></span>`;
+};
 const apiErrorMessage = error => {
   if (error.response?.data?.message) return error.response.data.message;
   if (error.response?.status === 404) return "Máy chủ chưa có API chấm công này. Vui lòng khởi động lại backend để cập nhật phiên bản mới.";
@@ -17,9 +49,40 @@ const apiErrorMessage = error => {
   if (error.response) return `Máy chủ không xử lý được yêu cầu chấm công (HTTP ${error.response.status}).`;
   return "Không thể kết nối máy chủ. Vui lòng kiểm tra backend đang chạy và địa chỉ API.";
 };
-const dailyStatus = row => row.leave_paid != null ? "LEAVE" : !row.log_id ? "UNMARKED" : row.status;
-const labels = { VALID: "Hợp lệ", LATE: "Đi muộn", ABSENT: "Vắng không phép", MISSING_CHECKOUT: "Thiếu giờ ra", EXPLAINED: "Đã giải trình", LEAVE: "Nghỉ phép đã duyệt", UNMARKED: "Chưa điểm danh", OPEN: "Đang mở", LOCKED: "Đã khóa" };
-const badge = status => `<span class="rounded px-2 py-1 text-xs font-semibold ${["VALID", "OPEN", "EXPLAINED"].includes(status) ? "bg-emerald-50 text-emerald-800" : ["ABSENT", "LOCKED"].includes(status) ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}">${escapeHtml(labels[status] || status || "—")}</span>`;
+const dailyStatus = row => {
+  if (row.leave_paid != null && !row.check_in) return "LEAVE";
+  if (!row.log_id) return "UNMARKED";
+  if (row.raw_status === "IN_PROGRESS") return Number(row.late_minutes) > 0 ? "LATE" : "IN_PROGRESS";
+  return row.status;
+};
+const labels = {
+  VALID: "Hợp lệ",
+  LATE: "Đi muộn",
+  IN_PROGRESS: "Đang làm việc",
+  ABSENT: "Vắng không phép",
+  MISSING_CHECKOUT: "Thiếu giờ ra",
+  EXPLAINED: "Đã giải trình",
+  LEAVE: "Nghỉ phép đã duyệt",
+  UNMARKED: "Chưa điểm danh",
+  OPEN: "Đang mở",
+  LOCKED: "Đã khóa",
+};
+const badge = status => `<span class="rounded px-2 py-1 text-xs font-semibold ${["VALID", "OPEN", "EXPLAINED"].includes(status) ? "bg-emerald-50 text-emerald-800" : status === "IN_PROGRESS" ? "bg-indigo-50 text-indigo-800" : ["ABSENT", "LOCKED"].includes(status) ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}">${escapeHtml(labels[status] || status || "—")}</span>`;
+
+const formatPunctualityCell = row => {
+  if (!row.check_in) return "—";
+  const late = finiteNumber(row.late_minutes);
+  const earlyIn = finiteNumber(row.early_in_minutes);
+  const graceLate = finiteNumber(row.grace_late_minutes);
+  const earlyLeave = finiteNumber(row.early_leave_minutes);
+  const parts = [];
+  if (late > 0) parts.push(`<span class="text-error font-semibold">Muộn ${number(late)}p</span>`);
+  else if (earlyIn > 0) parts.push(`<span class="text-emerald-700 font-semibold">Sớm ${number(earlyIn)}p</span>`);
+  else if (graceLate > 0) parts.push(`<span class="text-on-surface-variant">Ân hạn +${number(graceLate)}p</span>`);
+  else parts.push(`<span class="text-emerald-700">Đúng giờ</span>`);
+  if (earlyLeave > 0) parts.push(`<span class="text-amber-800">Về sớm ${number(earlyLeave)}p</span>`);
+  return parts.join('<div class="text-xs mt-0.5"></div>');
+};
 
 export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
   const main = document.querySelector("main");
@@ -28,12 +91,254 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
   main.replaceChildren(doc.getElementById("attendanceWorkspace"));
   const root = document.getElementById("attendanceWorkspace");
   const el = id => root.querySelector(`#attendance${id}`);
-  const state = { tab: initialTab, rows: [], page: 1, loading: false, busy: false, request: 0, failed: false };
+  const state = { tab: initialTab, rows: [], shifts: [], page: 1, loading: false, busy: false, request: 0, failed: false, detailRequest: 0, detailEmployeeId: null };
   const canManage = hasPermission("ATT.SHIFT_OT_MANAGE", user) && ["ALL", "DEPARTMENT"].includes(user?.data_scope);
   const canMark = canManage && ["MANAGER", "CB_PAYROLL", "HR_ADMIN", "SUPER_ADMIN"].includes(user?.role_id);
   el("Date").value = today();
   el("Month").value = today().slice(0, 7);
   el("Scope").textContent = ({ ALL: "Phạm vi dữ liệu: Toàn công ty", DEPARTMENT: "Phạm vi dữ liệu: Phòng ban của bạn", SELF: "Phạm vi dữ liệu: Cá nhân" })[user?.data_scope] || "";
+
+  async function loadShifts() {
+    if (!canMark || state.shifts.length) return;
+    try {
+      const response = await api.get("/attendance/shifts");
+      state.shifts = Array.isArray(response.data?.data) ? response.data.data : [];
+    } catch {
+      state.shifts = [];
+    }
+  }
+
+  function renderDetailModalContent(data, fallbackRow) {
+    const att = data?.attendance || null;
+    const shift = data?.shift || null;
+    const emp = data?.employee || fallbackRow || {};
+    const scans = Array.isArray(data?.scans) ? data.scans : [];
+    const leaves = Array.isArray(data?.leaves) ? data.leaves : [];
+    const overtimes = Array.isArray(data?.overtimes) ? data.overtimes : [];
+    const lateExp = data?.late_explanation || null;
+
+    const lateMinutes = finiteNumber(att?.late_minutes ?? fallbackRow?.late_minutes);
+    const earlyInMinutes = finiteNumber(att?.early_in_minutes ?? fallbackRow?.early_in_minutes);
+    const graceLateMinutes = finiteNumber(att?.grace_late_minutes ?? fallbackRow?.grace_late_minutes);
+    const earlyLeaveMinutes = finiteNumber(att?.early_leave_minutes ?? fallbackRow?.early_leave_minutes);
+    const penaltyAmount = finiteNumber(att?.penalty_amount ?? fallbackRow?.penalty_amount);
+    const penaltyNote = att?.penalty_note || fallbackRow?.penalty_note || "";
+    const statusKey = att
+      ? (att.raw_status === "IN_PROGRESS" && lateMinutes > 0 ? "LATE" : att.status || att.raw_status)
+      : (leaves.length ? "LEAVE" : "UNMARKED");
+
+    const flagEl = el("DetailLateFlag");
+    if (flagEl) {
+      if (lateMinutes > 0) {
+        flagEl.classList.remove("hidden");
+        el("DetailLateFlagText").textContent = `Cảnh báo đi muộn ${number(lateMinutes)} phút${penaltyAmount > 0 ? ` • Phạt ${money(penaltyAmount)}đ` : ""}`;
+      } else {
+        flagEl.classList.add("hidden");
+      }
+    }
+
+    const editBtn = el("DetailEditBtn");
+    if (editBtn) {
+      const allowEdit = canMark && data?.editable !== false && el("Date").value <= today();
+      editBtn.classList.toggle("hidden", !allowEdit);
+    }
+
+    const shiftCode = shift?.code || att?.shift_code || fallbackRow?.shift_code || "—";
+    const shiftName = shift?.name || att?.shift_name || fallbackRow?.shift_name || "";
+    const shiftStart = shift?.start_time || att?.start_time || fallbackRow?.start_time;
+    const shiftEnd = shift?.end_time || att?.end_time || fallbackRow?.end_time;
+    const breakStart = shift?.break_start || att?.break_start;
+    const breakEnd = shift?.break_end || att?.break_end;
+    const graceMin = finiteNumber(shift?.grace_period_minutes ?? shift?.grace_period ?? att?.grace_period_minutes ?? fallbackRow?.grace_period_minutes);
+    const allowedLimit = shift?.allowed_limit_time || att?.allowed_limit_time || fallbackRow?.allowed_limit_time;
+
+    const baseWorkday = att?.base_workday ?? att?.total_workday ?? 0;
+    const finalWorkday = att?.final_workday ?? att?.work_day ?? baseWorkday;
+    const netWorkMinutes = finiteNumber(att?.net_work_minutes);
+    const actualHours = att?.actual_work_hours != null ? number(att.actual_work_hours) : (netWorkMinutes > 0 ? number(netWorkMinutes / 60) : "0");
+
+    const punctualityText = !att?.check_in
+      ? "Chưa có giờ vào"
+      : lateMinutes > 0
+        ? `<span class="text-red-700 font-semibold">Đi muộn ${number(lateMinutes)} phút</span>`
+        : earlyInMinutes > 0
+          ? `<span class="text-emerald-700 font-semibold">Đi sớm ${number(earlyInMinutes)} phút</span>`
+          : graceLateMinutes > 0
+            ? `<span class="text-amber-800 font-medium">Trong ân hạn (+${number(graceLateMinutes)} phút)</span>`
+            : `<span class="text-emerald-700 font-semibold">Đúng giờ</span>`;
+
+    const lateExpHtml = lateExp
+      ? `<div class="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold text-amber-900">Giải trình đi muộn</span>
+            <span class="rounded-full bg-white px-2 py-0.5 text-xs font-semibold text-amber-900 border border-amber-200">${escapeHtml(explanationStatusLabels[lateExp.approval_status] || lateExp.approval_status || "—")}</span>
+          </div>
+          <p class="text-xs text-amber-900/80">Nộp đơn: <strong>${escapeHtml(explanationStatusLabels[lateExp.submission_status] || lateExp.submission_status || "—")}</strong> • HR: <strong>${escapeHtml(explanationStatusLabels[lateExp.hr_status] || lateExp.hr_status || "—")}</strong></p>
+          ${lateExp.reason_detail || lateExp.reason_category ? `<p class="text-xs text-on-surface">Lý do: ${escapeHtml(lateExp.reason_detail || lateExp.reason_category)}</p>` : ""}
+          ${lateExp.hr_note ? `<p class="text-xs text-on-surface-variant">Ghi chú HR: ${escapeHtml(lateExp.hr_note)}</p>` : ""}
+        </div>`
+      : "";
+
+    const scansHtml = scans.length
+      ? `<div class="overflow-x-auto rounded-lg border">
+          <table class="w-full text-xs text-left">
+            <thead class="bg-surface-container-low text-on-surface-variant">
+              <tr>
+                <th class="px-3 py-2 font-semibold">Thời gian quét</th>
+                <th class="px-3 py-2 font-semibold">Loại</th>
+                <th class="px-3 py-2 font-semibold">FaceID</th>
+                <th class="px-3 py-2 font-semibold">Thiết bị / IP</th>
+                <th class="px-3 py-2 font-semibold">Kết quả</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y">
+              ${scans.map(scan => `
+                <tr>
+                  <td class="px-3 py-2 font-mono font-semibold text-on-surface">${escapeHtml(String(scan.scan_time || "—").slice(11, 19) || scan.scan_time || "—")}</td>
+                  <td class="px-3 py-2">${escapeHtml(scanTypeLabels[scan.scan_type] || scan.scan_type || "—")}</td>
+                  <td class="px-3 py-2">${scan.face_score != null ? `${number(Number(scan.face_score) * 100)}%` : "—"}</td>
+                  <td class="px-3 py-2 text-on-surface-variant">${escapeHtml([scan.device_info, scan.ip_address].filter(Boolean).join(" • ") || "—")}</td>
+                  <td class="px-3 py-2">${Number(scan.is_valid) === 0 ? `<span class="text-red-700 font-semibold">Từ chối${scan.reject_reason ? ` (${escapeHtml(scan.reject_reason)})` : ""}</span>` : `<span class="text-emerald-700 font-semibold">Hợp lệ</span>`}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table>
+        </div>`
+      : `<p class="text-xs text-on-surface-variant rounded-lg bg-surface-container-low/60 px-3 py-2.5">Không có lượt quét sinh trắc học/máy chấm công trong ngày này${att?.source === "MANUAL_ADJUST" ? " (được ghi nhận thủ công)" : ""}.</p>`;
+
+    const leavesHtml = leaves.length
+      ? `<div class="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 space-y-1">
+          <p class="font-semibold text-sky-900">Đơn nghỉ phép đã duyệt (${leaves.length})</p>
+          ${leaves.map(l => `<p class="text-xs text-sky-900">• ${escapeHtml(l.leave_type || "Nghỉ phép")} — Công hưởng lương: <strong>${number(l.paid_workday)}</strong>${l.exempt_minutes ? ` • Miễn trừ ${number(l.exempt_minutes)}p` : ""}${l.reason ? ` • ${escapeHtml(l.reason)}` : ""}</p>`).join("")}
+        </div>`
+      : "";
+
+    const otHtml = overtimes.length
+      ? `<div class="rounded-xl border border-indigo-200 bg-indigo-50/60 p-3.5 space-y-1">
+          <p class="font-semibold text-indigo-900">Đăng ký làm thêm giờ (OT) đã duyệt (${overtimes.length})</p>
+          ${overtimes.map(ot => `<p class="text-xs text-indigo-900">• ${time(ot.start_time)} – ${time(ot.end_time)} (${escapeHtml(ot.ot_type || "OT")} • hệ số ${number(ot.ot_rate)}x)${ot.reason ? ` • ${escapeHtml(ot.reason)}` : ""}</p>`).join("")}
+        </div>`
+      : "";
+
+    el("DetailBody").innerHTML = `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="rounded-xl border bg-surface-container-low/40 p-3.5 space-y-1.5">
+          <p class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Ca làm việc quy định</p>
+          <p class="font-semibold text-on-surface">${escapeHtml(shiftCode)}${shiftName ? ` — ${escapeHtml(shiftName)}` : ""}</p>
+          <p class="text-xs text-on-surface-variant">Giờ ca: <strong class="text-on-surface">${time(shiftStart)} – ${time(shiftEnd)}</strong></p>
+          <p class="text-xs text-on-surface-variant">Nghỉ trưa: <strong class="text-on-surface">${breakStart && breakEnd ? `${time(breakStart)} – ${time(breakEnd)}` : "Không"}</strong></p>
+          <p class="text-xs text-on-surface-variant">Ân hạn đi muộn: <strong class="text-on-surface">${number(graceMin)} phút</strong>${allowedLimit ? ` (hạn vào ${time(allowedLimit)})` : ""}</p>
+        </div>
+        <div class="rounded-xl border bg-surface-container-low/40 p-3.5 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Giờ chấm công thực tế</p>
+            ${badge(statusKey)}
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <div class="rounded-lg bg-white border px-3 py-2">
+              <p class="text-[11px] text-on-surface-variant">Giờ vào</p>
+              <p class="text-base font-bold font-mono ${lateMinutes > 0 ? "text-red-700" : "text-emerald-700"}">${fullTime(att?.check_in)}</p>
+            </div>
+            <div class="rounded-lg bg-white border px-3 py-2">
+              <p class="text-[11px] text-on-surface-variant">Giờ ra</p>
+              <p class="text-base font-bold font-mono text-on-surface">${fullTime(att?.check_out)}</p>
+            </div>
+          </div>
+          <p class="text-xs text-on-surface-variant">Đánh giá vào ca: ${punctualityText}${earlyLeaveMinutes > 0 ? ` • <span class="text-amber-800 font-semibold">Về sớm ${number(earlyLeaveMinutes)} phút</span>` : ""}</p>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+        <div class="rounded-xl border p-3">
+          <p class="text-[11px] text-on-surface-variant">Giờ làm thực</p>
+          <p class="text-base font-bold text-on-surface mt-0.5">${actualHours}h</p>
+          <p class="text-[11px] text-on-surface-variant">${number(netWorkMinutes)} phút</p>
+        </div>
+        <div class="rounded-xl border p-3">
+          <p class="text-[11px] text-on-surface-variant">Công thực nhận</p>
+          <p class="text-base font-bold ${Number(finalWorkday) < Number(baseWorkday) ? "text-red-700" : "text-primary"} mt-0.5">${att ? number(finalWorkday) : "—"}</p>
+          <p class="text-[11px] text-on-surface-variant">Công gốc: ${att ? number(baseWorkday) : "—"}</p>
+        </div>
+        <div class="rounded-xl border p-3 ${penaltyAmount > 0 ? "border-red-200 bg-red-50/40" : ""}">
+          <p class="text-[11px] text-on-surface-variant">Tiền phạt tạm</p>
+          <p class="text-base font-bold ${penaltyAmount > 0 ? "text-red-700" : "text-on-surface"} mt-0.5">${money(penaltyAmount)}đ</p>
+          <p class="text-[11px] text-on-surface-variant">${penaltyAmount > 0 ? "Trừ vào lương tháng" : "Không bị phạt"}</p>
+        </div>
+        <div class="rounded-xl border p-3">
+          <p class="text-[11px] text-on-surface-variant">Nguồn ghi nhận</p>
+          <p class="text-sm font-bold text-on-surface mt-1">${escapeHtml(att?.source || (leaves.length ? "LEAVE_SYNC" : "—"))}</p>
+          <p class="text-[11px] text-on-surface-variant">${emp?.department_name ? escapeHtml(emp.department_name) : ""}</p>
+        </div>
+      </div>
+
+      ${penaltyNote ? `<div class="rounded-xl border ${penaltyAmount > 0 ? "border-red-200 bg-red-50/50 text-red-900" : "border-surface-variant bg-surface-container-low/50 text-on-surface"} px-3.5 py-2.5 text-xs"><strong>Chi tiết áp dụng phạt:</strong> ${escapeHtml(penaltyNote)}</div>` : ""}
+      ${att?.note && !String(att.note).startsWith("[EXPLAIN_JSON]") ? `<div class="rounded-xl border bg-surface-container-low/40 px-3.5 py-2.5 text-xs"><strong>Ghi chú chấm công:</strong> ${escapeHtml(att.note)}</div>` : ""}
+      ${lateExpHtml}
+      ${leavesHtml}
+      ${otHtml}
+
+      <div class="space-y-2">
+        <p class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Lịch sử lượt chấm công trong ngày (${scans.length})</p>
+        ${scansHtml}
+      </div>
+    `;
+  }
+
+  async function openDetailDialog(employeeId) {
+    const dialog = el("DetailDialog");
+    if (!dialog) return;
+    const row = state.rows.find(item => Number(item.employee_id) === Number(employeeId));
+    const date = el("Date").value;
+    state.detailEmployeeId = Number(employeeId);
+    const reqId = ++state.detailRequest;
+
+    el("DetailTitle").textContent = row ? `${row.full_name}` : "Chi tiết giờ chấm công";
+    el("DetailSubtitle").textContent = row
+      ? `${row.employee_code} • ${row.department_name || "Chưa có phòng ban"} • Ngày ${date}`
+      : `Ngày ${date}`;
+    const flagEl = el("DetailLateFlag");
+    if (flagEl) {
+      if (row && finiteNumber(row.late_minutes) > 0) {
+        flagEl.classList.remove("hidden");
+        el("DetailLateFlagText").textContent = `Cảnh báo đi muộn ${number(row.late_minutes)} phút`;
+      } else {
+        flagEl.classList.add("hidden");
+      }
+    }
+    el("DetailEditBtn")?.classList.add("hidden");
+    el("DetailBody").innerHTML = `<div class="py-10 text-center text-on-surface-variant">Đang tải chi tiết giờ chấm công…</div>`;
+    if (!dialog.open) dialog.showModal();
+
+    try {
+      const response = await api.get("/attendance/detail", { params: { employee_id: employeeId, date } });
+      if (!root.isConnected || reqId !== state.detailRequest) return;
+      renderDetailModalContent(response.data?.data, row);
+    } catch (error) {
+      if (!root.isConnected || reqId !== state.detailRequest) return;
+      el("DetailBody").innerHTML = `<div class="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">${escapeHtml(apiErrorMessage(error))}</div>`;
+    }
+  }
+
+  function openEditDialog(employeeId) {
+    const row = state.rows.find(item => Number(item.employee_id) === Number(employeeId));
+    if (!row) return;
+    const dialog = el("EditDialog");
+    if (!dialog) return;
+    el("EditEmployeeId").value = String(row.employee_id);
+    const shiftSchedule = row.start_time && row.end_time ? ` • Ca ${row.shift_code || ""} (${time(row.start_time)}–${time(row.end_time)})` : "";
+    el("EditMeta").textContent = `${row.employee_code} • ${row.full_name} • Ngày ${el("Date").value}${shiftSchedule}`;
+    const shiftSelect = el("EditShift");
+    if (shiftSelect) {
+      const activeShifts = state.shifts.filter(s => Number(s.is_active) || String(s.id) === String(row.shift_id));
+      shiftSelect.innerHTML = (activeShifts.length
+        ? activeShifts.map(s => `<option value="${s.id}">${escapeHtml(s.code)} - ${escapeHtml(s.name)} (${time(s.start_time)}–${time(s.end_time)})</option>`).join("")
+        : `<option value="${escapeHtml(row.shift_id || "")}">${escapeHtml(row.shift_code || "Ca mặc định")}${row.start_time ? ` (${time(row.start_time)}–${time(row.end_time)})` : ""}</option>`);
+      if (row.shift_id) shiftSelect.value = String(row.shift_id);
+    }
+    el("EditCheckIn").value = row.check_in ? String(row.check_in).slice(0, 5) : "";
+    el("EditCheckOut").value = row.check_out ? String(row.check_out).slice(0, 5) : "";
+    el("EditNote").value = row.note && !String(row.note).startsWith("[EXPLAIN_JSON]") ? row.note : "";
+    dialog.showModal();
+  }
 
   function notice(message, error = false) {
     el("Notice").textContent = message;
@@ -60,34 +365,64 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
     });
     el("TableTitle").textContent = daily ? `Bảng điểm danh ngày ${el("Date").value}` : `Tổng hợp công tháng ${el("Month").value}`;
     const metrics = daily ? [
-      ["Nhân sự", rows.length], ["Có mặt", rows.filter(row => row.log_id && Number(row.work_unit) > 0 && row.source !== "LEAVE_SYNC").length],
+      ["Nhân sự", rows.length], ["Có mặt", rows.filter(row => row.log_id && (row.check_in || Number(row.work_unit) > 0) && row.raw_status !== "ABSENT" && row.source !== "LEAVE_SYNC").length],
       ["Đi muộn", rows.filter(row => Number(row.late_minutes) > 0).length], ["Tiền phạt tạm", `${money(rows.reduce((sum, row) => sum + Number(row.penalty_amount || 0), 0))}đ`], ["Chưa điểm danh", rows.filter(row => dailyStatus(row) === "UNMARKED").length],
     ] : [["Nhân sự", rows.length], ["Công thực tế", rows.reduce((sum, row) => sum + Number(row.actual_work_days || 0), 0)],
     ["Công tính lương", rows.reduce((sum, row) => sum + Number(row.total_payable_days || 0), 0)], ["Tổng phạt muộn", `${money(rows.reduce((sum, row) => sum + Number(row.total_late_penalty || 0), 0))}đ`], ["Đã khóa", rows.filter(row => row.status === "LOCKED").length]];
     el("Metrics").innerHTML = metrics.map(([label, value]) => `<div class="bg-white rounded-xl p-4 shadow-sm"><p class="text-sm text-on-surface-variant">${label}</p><p class="text-2xl font-bold text-primary mt-2">${state.loading || state.failed ? "—" : typeof value === "number" ? number(value) : escapeHtml(value)}</p></div>`).join("");
-    const columns = daily ? ["Mã NV", "Họ tên", "Phòng ban", "Ca / Giờ vào – ra", "Muộn / Sớm (phút)", "Công thực nhận", "Tiền phạt tạm", "Ghi chú phạt", "Trạng thái", "Nguồn", "Thao tác"]
+    const columns = daily ? ["Mã NV", "Họ tên", "Phòng ban", "Ca / Giờ vào – ra", "Sớm / Muộn · Về sớm", "Công thực nhận", "Tiền phạt tạm", "Ghi chú phạt", "Trạng thái", "Nguồn", "Thao tác"]
       : ["Mã NV", "Họ tên", "Phòng ban", "Công chuẩn", "Thực tế", "Nghỉ có lương", "Nghỉ không lương", "Công tính lương", "Muộn (lần / phút)", "Tổng phạt muộn", "OT 150% / 200% / 300%", "Trạng thái"];
     el("Head").innerHTML = `<tr>${columns.map(label => `<th class="px-4 py-3 font-semibold">${label}</th>`).join("")}</tr>`;
     el("Body").innerHTML = state.loading || state.failed || !rows.length ? `<tr><td colspan="${columns.length}" class="p-10 text-center text-on-surface-variant">${state.loading ? "Đang tải dữ liệu…" : state.failed ? "Không thể tải dữ liệu. Bấm Làm mới để thử lại." : "Không có dữ liệu phù hợp với bộ lọc."}</td></tr>` : rows.slice((state.page - 1) * size, state.page * size).map(row => {
-      let cells = [escapeHtml(row.employee_code), `<span class="font-semibold">${escapeHtml(row.full_name)}</span>`, escapeHtml(row.department_name || "—")];
+      const isLateDaily = daily && (finiteNumber(row.late_minutes) > 0 || dailyStatus(row) === "LATE");
+      const nameFlag = daily
+        ? renderLateFlag(row.late_minutes, row.penalty_amount)
+        : renderMonthlyLateFlag(row.late_count, row.total_late_minutes);
+      const nameCell = daily
+        ? `<div class="flex items-center gap-2"><span class="font-semibold text-primary hover:underline">${escapeHtml(row.full_name)}</span>${nameFlag}</div>`
+        : `<div class="flex items-center gap-2"><span class="font-semibold">${escapeHtml(row.full_name)}</span>${nameFlag}</div>`;
+      let cells = [escapeHtml(row.employee_code), nameCell, escapeHtml(row.department_name || "—")];
       if (daily) {
         const status = dailyStatus(row);
-        const actions = canMark && status === "UNMARKED" && row.month_status !== "LOCKED" && el("Date").value <= today()
+        const editable = canMark && row.month_status !== "LOCKED" && el("Date").value <= today();
+        const quickButtons = editable && status === "UNMARKED"
           ? [["PRESENT", "Đủ công"], ["HALF", "Nửa ngày"], ["ABSENT", "Vắng"]].map(([type, label]) => `<button data-mark="${type}" data-employee="${Number(row.employee_id)}" class="border rounded px-2 py-1 mr-1 hover:bg-surface-container-low">${label}</button>`).join("")
+          : "";
+        const editButton = editable
+          ? `<button data-edit-time="${Number(row.employee_id)}" class="border border-primary/40 text-primary rounded px-2 py-1 mr-1 hover:bg-primary/5">Sửa giờ</button>`
+          : "";
+        const clearButton = editable && row.log_id
+          ? `<button data-clear-time="${Number(row.employee_id)}" class="border border-error/40 text-error rounded px-2 py-1 hover:bg-red-50">Xóa</button>`
+          : "";
+        const actions = editable
+          ? `${quickButtons}${editButton}${clearButton}`
           : row.month_status === "LOCKED" ? badge("LOCKED") : "—";
         const finalWorkday = row.final_workday ?? row.work_unit ?? row.work_day;
         const baseWorkday = row.base_workday ?? row.total_workday ?? finalWorkday;
         const workdayCell = row.log_id
           ? `<span title="${escapeHtml(`Công gốc ${number(baseWorkday)} → công thực nhận ${number(finalWorkday)}`)}" class="${Number(finalWorkday) < Number(baseWorkday) ? "text-error font-semibold" : ""}">${number(finalWorkday)}</span>`
           : "—";
-        const penaltyCell = Number(row.penalty_amount) > 0 ? `<span class="text-error font-semibold">${money(row.penalty_amount)}đ</span>` : number(row.penalty_amount);
-        cells.push(`${escapeHtml(row.shift_code || "—")}<div class="text-xs text-on-surface-variant mt-1">${time(row.check_in)} – ${time(row.check_out)}</div>`, `${number(row.late_minutes)} / ${number(row.early_leave_minutes)}`, workdayCell, penaltyCell,
+        const penaltyCell = Number(row.penalty_amount) > 0
+          ? `<span class="text-error font-semibold">${money(row.penalty_amount)}đ</span>`
+          : row.log_id ? "0đ" : "—";
+        const shiftWindow = row.start_time && row.end_time ? ` (${time(row.start_time)}–${time(row.end_time)})` : "";
+        cells.push(
+          `<div><span class="font-medium">${escapeHtml(row.shift_code || "—")}</span><span class="text-xs text-on-surface-variant">${escapeHtml(shiftWindow)}</span></div><div class="text-xs text-on-surface-variant mt-1">Thực tế: <span class="font-semibold text-on-surface">${time(row.check_in)} – ${time(row.check_out)}</span></div>`,
+          formatPunctualityCell(row),
+          workdayCell,
+          penaltyCell,
           row.penalty_note ? `<span title="${escapeHtml(row.penalty_note)}" class="text-xs">${escapeHtml(String(row.penalty_note).slice(0, 40))}${String(row.penalty_note).length > 40 ? "…" : ""}</span>` : "—",
           status === "LEAVE" ? `<span class="bg-sky-50 text-sky-800 rounded px-2 py-1 text-xs">${Number(row.leave_paid) ? "Nghỉ phép có lương" : "Nghỉ không lương"}</span>` : badge(status), escapeHtml(row.source || (status === "LEAVE" ? "LEAVE_SYNC" : "—")), actions);
       } else {
         cells.push(row.id ? number(row.standard_days) : number(state.standardDays), ...["actual_work_days", "paid_leave_days", "unpaid_leave_days", "total_payable_days"].map(key => row.id ? number(row[key]) : "—"), `${number(row.late_count)} / ${number(row.total_late_minutes)}`, row.id ? `<span class="font-semibold">${money(row.total_late_penalty)}đ</span>` : "—", `${number(row.ot_hours_150)} / ${number(row.ot_hours_200)} / ${number(row.ot_hours_300)}`, `${badge(row.status)}${!row.id ? '<div class="text-xs mt-1 text-on-surface-variant">Chưa tổng hợp</div>' : ""}`);
       }
-      return `<tr class="hover:bg-surface-container-low/60">${cells.map(cell => `<td class="px-4 py-3">${cell}</td>`).join("")}</tr>`;
+      const rowClasses = daily
+        ? `cursor-pointer transition-colors ${isLateDaily ? "bg-red-50/40 hover:bg-red-50/80 border-l-4 border-l-red-500" : "hover:bg-surface-container-low/60"}`
+        : "hover:bg-surface-container-low/60";
+      const rowAttrs = daily
+        ? `data-detail-employee="${Number(row.employee_id)}" title="Bấm để xem chi tiết giờ chấm công"`
+        : "";
+      return `<tr class="${rowClasses}" ${rowAttrs}>${cells.map(cell => `<td class="px-4 py-3">${cell}</td>`).join("")}</tr>`;
     }).join("");
     el("Actions").innerHTML = daily ? canMark ? '<button data-action="mark-all" class="bg-primary text-white rounded px-3 py-2 text-sm">Điểm danh tất cả người chưa chấm</button>' : ""
       : canManage ? '<button data-action="recalculate" class="border rounded px-3 py-2 text-sm">Tính & tổng hợp lại</button><button data-action="lock" class="bg-primary text-white rounded px-3 py-2 text-sm">Chốt & khóa bảng công</button>' : "";
@@ -95,7 +430,7 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
     el("Page").textContent = `${state.page} / ${pages}`;
     root.querySelector('[data-action="previous"]').disabled = state.page <= 1;
     root.querySelector('[data-action="next"]').disabled = state.page >= pages;
-    root.querySelectorAll("[data-mark], #attendanceActions button, [data-action='export']").forEach(button => { button.disabled = state.busy || state.loading || state.failed; button.classList.toggle("opacity-50", button.disabled); });
+    root.querySelectorAll("[data-mark], [data-edit-time], [data-clear-time], #attendanceActions button, [data-action='export']").forEach(button => { button.disabled = state.busy || state.loading || state.failed; button.classList.toggle("opacity-50", button.disabled); });
     root.querySelectorAll("input, select, [data-tab], [data-action='refresh'], [data-action='reset']").forEach(control => { control.disabled = state.busy; });
   }
   async function load() {
@@ -103,6 +438,8 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
     state.loading = true; state.failed = false; state.rows = []; render();
     try {
       const daily = state.tab === "daily";
+      if (daily && !el("Date").value) el("Date").value = today();
+      if (!daily && !el("Month").value) el("Month").value = today().slice(0, 7);
       const response = await api.get(daily ? "/attendance/logs" : "/timesheets", { params: daily ? { date: el("Date").value } : { month: el("Month").value } });
       if (!root.isConnected || request !== state.request) return;
       state.rows = response.data.data.rows; state.standardDays = response.data.data.standard_days;
@@ -110,14 +447,14 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       const departments = new Map(state.rows.filter(row => row.department_id).map(row => [String(row.department_id), row.department_name]));
       el("Department").innerHTML = '<option value="">Tất cả phòng ban</option>' + [...departments].map(([id, name]) => `<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`).join("");
       if (departments.has(selected)) el("Department").value = selected;
-      el("Updated").textContent = `Cập nhật lúc ${new Date().toLocaleTimeString("vi-VN")} • ${daily ? "Giờ vào/ra theo máy chủ" : "Bản ghi chưa tổng hợp được đánh dấu trong bảng"}`;
+      el("Updated").textContent = `Cập nhật lúc ${new Date().toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour12: false })} • ${daily ? "Giờ vào/ra theo máy chủ (UTC+7) • Bấm vào nhân viên để xem chi tiết giờ chấm công" : "Bản ghi chưa tổng hợp được đánh dấu trong bảng"}`;
     } catch (error) { if (request === state.request && root.isConnected) { state.failed = true; notice(apiErrorMessage(error), true); } }
     finally { if (request === state.request && root.isConnected) { state.loading = false; render(); } }
   }
   function setTab(tab) {
     if (state.busy) return;
     state.tab = tab; state.page = 1;
-    const values = tab === "daily" ? ["UNMARKED", "VALID", "LATE", "ABSENT", "LEAVE", "MISSING_CHECKOUT", "EXPLAINED"] : ["OPEN", "LOCKED"];
+    const values = tab === "daily" ? ["UNMARKED", "IN_PROGRESS", "VALID", "LATE", "ABSENT", "LEAVE", "MISSING_CHECKOUT", "EXPLAINED"] : ["OPEN", "LOCKED"];
     el("Status").innerHTML = '<option value="">Tất cả trạng thái</option>' + values.map(value => `<option value="${value}">${labels[value]}</option>`).join("");
     notice(""); load();
   }
@@ -146,26 +483,92 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
   }
   function exportCsv() {
     const daily = state.tab === "daily";
-    const fields = daily ? ["employee_code", "full_name", "department_name", "check_in", "check_out", "final_workday", "base_workday", "penalty_amount", "penalty_note", "late_minutes", "early_leave_minutes", "status", "source"]
+    const fields = daily ? ["employee_code", "full_name", "department_name", "shift_code", "start_time", "end_time", "check_in", "check_out", "early_in_minutes", "late_minutes", "early_leave_minutes", "final_workday", "base_workday", "penalty_amount", "penalty_note", "status", "source"]
       : ["employee_code", "full_name", "department_name", "standard_days", "actual_work_days", "paid_leave_days", "unpaid_leave_days", "total_payable_days", "late_count", "total_late_minutes", "total_late_penalty", "ot_hours_150", "ot_hours_200", "ot_hours_300", "status"];
-    const headers = daily ? ["Mã NV", "Họ tên", "Phòng ban", "Giờ vào", "Giờ ra", "Công thực nhận", "Công gốc", "Tiền phạt tạm", "Ghi chú phạt", "Phút muộn", "Phút về sớm", "Trạng thái", "Nguồn"] : ["Mã NV", "Họ tên", "Phòng ban", "Công chuẩn", "Công thực tế", "Nghỉ có lương", "Nghỉ không lương", "Công tính lương", "Lần muộn", "Phút muộn", "Tổng phạt muộn", "OT 150%", "OT 200%", "OT 300%", "Trạng thái"];
+    const headers = daily ? ["Mã NV", "Họ tên", "Phòng ban", "Mã ca", "Giờ bắt đầu ca", "Giờ kết thúc ca", "Giờ vào", "Giờ ra", "Phút đi sớm", "Phút muộn", "Phút về sớm", "Công thực nhận", "Công gốc", "Tiền phạt tạm", "Ghi chú phạt", "Trạng thái", "Nguồn"] : ["Mã NV", "Họ tên", "Phòng ban", "Công chuẩn", "Công thực tế", "Nghỉ có lương", "Nghỉ không lương", "Công tính lương", "Lần muộn", "Phút muộn", "Tổng phạt muộn", "OT 150%", "OT 200%", "OT 300%", "Trạng thái"];
     const quote = value => `"${String(value ?? "").replace(/^[=+@-]/, "'$&").replace(/"/g, '""')}"`;
     const records = filtered().map(row => fields.map(field => field === "status" ? labels[daily ? dailyStatus(row) : row.status] : row[field]));
     const url = URL.createObjectURL(new Blob(["\uFEFF", [headers, ...records].map(row => row.map(quote).join(",")).join("\r\n")], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a"); link.href = url; link.download = `cham-cong-${daily ? el("Date").value : el("Month").value}.csv`; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  el("DetailClose")?.addEventListener("click", () => el("DetailDialog")?.close());
+  el("DetailCloseBtn")?.addEventListener("click", () => el("DetailDialog")?.close());
+  el("DetailDialog")?.addEventListener("click", event => {
+    if (event.target === el("DetailDialog")) el("DetailDialog")?.close();
+  });
+  el("DetailEditBtn")?.addEventListener("click", () => {
+    const empId = state.detailEmployeeId;
+    el("DetailDialog")?.close();
+    if (empId) void loadShifts().then(() => openEditDialog(empId));
+  });
+  el("EditClose")?.addEventListener("click", () => el("EditDialog")?.close());
+  el("EditCancel")?.addEventListener("click", () => el("EditDialog")?.close());
+  el("EditForm")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (state.busy) return;
+    state.busy = true;
+    render();
+    try {
+      const payload = {
+        employee_id: Number(el("EditEmployeeId").value),
+        date: el("Date").value,
+        shift_id: el("EditShift")?.value ? Number(el("EditShift").value) : null,
+        check_in: el("EditCheckIn").value || null,
+        check_out: el("EditCheckOut").value || null,
+        note: el("EditNote").value.trim() || null,
+      };
+      const response = await api.put("/attendance/manual", payload);
+      el("EditDialog")?.close();
+      notice(response.data?.message || "Đã cập nhật giờ chấm công và tính lại công.");
+      await load();
+    } catch (error) {
+      notice(apiErrorMessage(error), true);
+    } finally {
+      state.busy = false;
+      if (root.isConnected) render();
+    }
+  });
+  async function clearDailyAttendance(employeeId) {
+    if (state.busy || state.loading || state.failed) return;
+    const row = state.rows.find(item => Number(item.employee_id) === Number(employeeId));
+    const date = el("Date").value;
+    if (!await confirmAction(`Xóa bản ghi chấm công ngày ${date} của ${row?.full_name || "nhân viên"} để có thể chấm công vào lại từ đầu?`) || !root.isConnected) return;
+    state.busy = true;
+    render();
+    try {
+      const response = await api.delete("/attendance/manual", { params: { employee_id: employeeId, date } });
+      notice(response.data?.message || "Đã xóa bản ghi chấm công trong ngày.");
+      await load();
+    } catch (error) {
+      notice(apiErrorMessage(error), true);
+    } finally {
+      state.busy = false;
+      if (root.isConnected) render();
+    }
+  }
   root.addEventListener("click", event => {
-    const button = event.target.closest("button"); if (!button || button.disabled) return;
-    if (button.dataset.tab) { if (button.dataset.tab !== state.tab) setTab(button.dataset.tab); return; }
-    if (button.dataset.mark) { mutate("mark", Number(button.dataset.employee), button.dataset.mark); return; }
-    const action = button.dataset.action;
-    if (["mark-all", "recalculate", "lock"].includes(action)) mutate(action);
-    if (action === "refresh" && !state.busy) { notice(""); load(); }
-    if (action === "export") exportCsv();
-    if (action === "previous" || action === "next") { state.page += action === "previous" ? -1 : 1; render(); }
-    if (action === "reset") { el("Search").value = ""; el("Department").value = ""; el("Status").value = ""; state.page = 1; render(); }
+    const button = event.target.closest("button");
+    if (button) {
+      if (button.disabled) return;
+      if (button.dataset.tab) { if (button.dataset.tab !== state.tab) setTab(button.dataset.tab); return; }
+      if (button.dataset.mark) { mutate("mark", Number(button.dataset.employee), button.dataset.mark); return; }
+      if (button.dataset.editTime) { void loadShifts().then(() => openEditDialog(Number(button.dataset.editTime))); return; }
+      if (button.dataset.clearTime) { void clearDailyAttendance(Number(button.dataset.clearTime)); return; }
+      const action = button.dataset.action;
+      if (["mark-all", "recalculate", "lock"].includes(action)) mutate(action);
+      if (action === "refresh" && !state.busy) { notice(""); load(); }
+      if (action === "export") exportCsv();
+      if (action === "previous" || action === "next") { state.page += action === "previous" ? -1 : 1; render(); }
+      if (action === "reset") { el("Search").value = ""; el("Department").value = ""; el("Status").value = ""; state.page = 1; render(); }
+      return;
+    }
+    const detailRow = event.target.closest("tr[data-detail-employee]");
+    if (detailRow && !event.target.closest("a, input, select")) {
+      void openDetailDialog(Number(detailRow.dataset.detailEmployee));
+    }
   });
   for (const id of ["Search", "Department", "Status", "PageSize"]) el(id).addEventListener(id === "Search" ? "input" : "change", () => { state.page = 1; render(); });
   for (const id of ["Date", "Month"]) el(id).addEventListener("change", () => { state.page = 1; notice(""); load(); });
+  void loadShifts();
   setTab(initialTab);
 }

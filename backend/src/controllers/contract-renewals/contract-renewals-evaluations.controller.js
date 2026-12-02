@@ -1,9 +1,11 @@
 import {
+  createContractRenewalEvaluationRequest,
   getContractRenewalEvaluationDetail,
   listContractRenewalEvaluations,
   parseEvaluationFilters,
 } from "../../services/contract-renewals/contract-renewals.service.js";
 import {
+  closeCaseWithoutRenewal,
   submitHrRenewalEvaluation,
   submitManagerRenewalEvaluation,
 } from "../../services/contract-renewals/contract-renewals-evaluations-write.js";
@@ -52,6 +54,26 @@ export const getEvaluationDetail = async (req, res) => {
   }
 };
 
+export const requestEvaluation = async (req, res) => {
+  try {
+    const result = await createContractRenewalEvaluationRequest(req.user, {
+      ...(req.body || {}),
+      case_id: req.params.caseId,
+    });
+    return res.status(200).json({
+      success: true,
+      message: "Đã gửi yêu cầu đánh giá tới quản lý trực tiếp.",
+      data: result,
+      limitations: [
+        "Hồ sơ chỉ chuyển sang bước đánh giá sau khi HR xác nhận gửi yêu cầu.",
+        "Không tự động chuyển sang lập đề xuất, phê duyệt hoặc hợp đồng mới.",
+      ],
+    });
+  } catch (error) {
+    return errorResponse(res, error, "Có lỗi xảy ra khi gửi yêu cầu đánh giá tái ký");
+  }
+};
+
 const submitEvaluation = async (req, res, role, handler) => {
   try {
     const result = await handler(req.user, {
@@ -77,3 +99,23 @@ export const submitHrEvaluation = (req, res) =>
 
 export const submitManagerEvaluation = (req, res) =>
   submitEvaluation(req, res, "MANAGER", submitManagerRenewalEvaluation);
+
+export const closeEvaluationNoRenewal = async (req, res) => {
+  try {
+    const result = await closeCaseWithoutRenewal(req.user, {
+      ...(req.body || {}),
+      case_id: req.params.caseId,
+    });
+    return res.status(200).json({
+      success: true,
+      message: "Đã xác nhận không tiếp tục tái ký và đóng hồ sơ. Hợp đồng cũ và lịch sử được giữ nguyên.",
+      data: result,
+    });
+  } catch (error) {
+    return errorResponse(
+      res,
+      error,
+      "Có lỗi xảy ra khi đóng hồ sơ không tiếp tục tái ký",
+    );
+  }
+};

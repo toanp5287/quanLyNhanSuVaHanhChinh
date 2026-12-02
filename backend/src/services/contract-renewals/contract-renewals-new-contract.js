@@ -5,6 +5,8 @@ import {
 import { insertDraftLog } from "./contract-renewals-draft-access.js";
 import {
   fail,
+  isContinueEvaluationResult,
+  isStopEvaluationResult,
   normalizeText,
 } from "./contract-renewals-common.js";
 import { schemaFailure } from "./contract-renewals-proposals-common.js";
@@ -12,7 +14,8 @@ import { schemaFailure } from "./contract-renewals-proposals-common.js";
 const CASE_SQL = `
   SELECT cr.id AS case_id, cr.case_code, cr.employee_id,
          cr.old_contract_id, cr.new_contract_id,
-         cr.approval_status,
+         cr.status, cr.result_code,
+         cr.approval_status, cr.employee_intent, cr.manager_recommendation,
          cr.proposed_contract_type,
          DATE_FORMAT(cr.proposed_start_date, '%Y-%m-%d') AS proposed_start_date,
          DATE_FORMAT(cr.proposed_end_date, '%Y-%m-%d') AS proposed_end_date,
@@ -114,11 +117,95 @@ const promoteDraftContract = async (connection, row, contract, actorUserId) => {
   return response;
 };
 
+export const discardRenewalDraftContract = async (
+  connection,
+  caseId,
+  actorUserId = null,
+) => {
+  const [caseRows] = await connection.query(
+    "SELECT new_contract_id FROM contract_renewals WHERE id = ? LIMIT 1",
+    [caseId],
+  );
+  const linkedId = caseRows[0]?.new_contract_id
+    ? Number(caseRows[0].new_contract_id)
+    : null;
+
+  const [draftRows] = await connection.query(
+    `SELECT id, status, approval_status
+       FROM contracts
+      WHERE (renewal_case_id = ?${linkedId ? " OR id = ?" : ""})
+        AND COALESCE(approval_status, '') <> 'SIGNED'
+        AND COALESCE(status, '') IN ('DRAFT', 'PENDING_SIGN', 'CANCELLED')`,
+    linkedId ? [caseId, linkedId] : [caseId],
+  );
+
+  await connection.query(
+    `UPDATE contract_renewals
+        SET new_contract_id = NULL,
+            updated_by_user_id = COALESCE(?, updated_by_user_id)
+      WHERE id = ?`,
+    [actorUserId || null, caseId],
+  );
+
+  for (const draft of draftRows) {
+    const draftId = Number(draft.id);
+    if (!draftId) continue;
+    await connection
+      .query(
+        `UPDATE contract_renewal_logs
+            SET related_contract_id = NULL
+          WHERE related_contract_id = ?`,
+        [draftId],
+      )
+      .catch(() => {});
+    await connection
+      .query("DELETE FROM contract_files WHERE contract_id = ?", [draftId])
+      .catch(() => {});
+    try {
+      await connection.query("DELETE FROM contracts WHERE id = ?", [draftId]);
+    } catch {
+      await connection
+        .query(
+          `UPDATE contracts
+              SET status = 'CANCELLED',
+                  approval_status = 'REJECTED',
+                  renewal_case_id = NULL,
+                  previous_contract_id = NULL
+            WHERE id = ?`,
+          [draftId],
+        )
+        .catch(() => {});
+    }
+  }
+
+  return draftRows.map((d) => Number(d.id));
+};
+
 export const ensureRenewalContract = async (connection, caseId, actorUserId) => {
   try {
     const row = await loadCase(connection, caseId);
-    if (normalizeText(row.approval_status) !== "APPROVED") {
-      throw fail("Đề xuất chưa được phê duyệt để tạo hợp đồng mới.", 409);
+    const caseStatus = normalizeText(row.status).toUpperCase();
+    const resultCode = normalizeText(row.result_code).toUpperCase();
+    const approval = normalizeText(row.approval_status).toUpperCase();
+    const employeeDeclined = normalizeText(row.employee_intent) === "Không đồng ý";
+    const managerStopped = isStopEvaluationResult(row.manager_recommendation);
+    if (
+      employeeDeclined ||
+      managerStopped ||
+      approval === "REJECTED" ||
+      ["NOT_RENEWED", "REJECTED"].includes(caseStatus) ||
+      ["EMPLOYEE_DECLINED", "COMPANY_NOT_RENEWED", "COMPANY_REJECTED"].includes(resultCode)
+    ) {
+      throw fail(
+        "Hồ sơ đã bị nhân viên hoặc quản lý từ chối tái ký, không được tạo hợp đồng mới.",
+        409,
+      );
+    }
+    const managerApproved =
+      normalizeText(row.employee_intent) === "Đồng ý" &&
+      isContinueEvaluationResult(row.manager_recommendation);
+    if (approval !== "APPROVED" && !managerApproved) {
+      throw fail("Hồ sơ chưa đủ điều kiện phê duyệt để tạo hợp đồng mới.", 409);
     }
     if (row.new_contract_id) {
       const [existingRows] = await connection.query(
@@ -247,6 +334,12 @@ export const activateRenewalContract = async (
         signatures.EMPLOYEE?.signer_name || null,
         contractId,
       ],
+    );
+    await connection.query(
+      `UPDATE contracts
+          SET superseded_at = COALESCE(superseded_at, NOW())
+        WHERE id = ?`,
+      [row.old_contract_id],
     );
     const salaryUpdated = effectiveDate <= new Date().toISOString().slice(0, 10);
     if (salaryUpdated) {

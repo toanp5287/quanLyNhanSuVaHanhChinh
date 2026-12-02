@@ -2915,7 +2915,7 @@
                 id="modal-faceid-enroll"
                 class="hidden fixed inset-0 z-[120] bg-on-surface/50 items-center justify-center p-4"
               >
-                <div class="w-full max-w-lg bg-surface-container-lowest rounded-lg shadow-xl overflow-hidden">
+                <div class="w-full max-w-md bg-surface-container-lowest rounded-lg shadow-xl overflow-hidden">
                   <div class="h-12 px-space-md flex items-center justify-between bg-primary-container text-on-primary">
                     <div class="flex items-center gap-2">
                       <span class="material-symbols-outlined">face_retouching_natural</span>
@@ -2931,17 +2931,33 @@
                       <input id="faceEnrollPassword" type="password" autocomplete="current-password" class="w-full h-10 rounded border border-surface-variant bg-surface-container-lowest px-3 text-on-surface" placeholder="Nhập mật khẩu để tiếp tục">
                       <p class="text-on-surface-variant text-body-sm">Xác nhận mật khẩu trước khi mở camera và đăng ký FaceID.</p>
                     </div>
-                    <div id="faceEnrollCameraStep" class="hidden relative bg-black rounded overflow-hidden aspect-[4/3] items-center justify-center">
+                    <div id="faceEnrollCameraStep" class="hidden relative mx-auto w-[220px] h-[270px] rounded-[46%] bg-black border-[3px] border-surface-variant shadow-lg overflow-hidden items-center justify-center">
                       <video id="faceEnrollVideo" autoplay muted playsinline class="w-full h-full object-cover"></video>
                       <canvas id="faceEnrollOverlay" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
-                      <div id="faceEnrollFallback" class="hidden absolute inset-0 flex flex-col items-center justify-center text-white bg-surface-dim/80">
-                        <span class="material-symbols-outlined text-5xl mb-2">face</span>
-                        <p id="faceEnrollCameraError" class="font-body-sm text-body-sm text-center px-4"></p>
+                      <div id="faceEnrollProgressBadge" class="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 rounded-full bg-black/70 px-3 py-0.5 text-xs font-bold text-white backdrop-blur-sm">0/3</div>
+                      <div id="faceEnrollFallback" class="hidden absolute inset-0 flex flex-col items-center justify-center text-white bg-surface-dim/85 px-4">
+                        <span class="material-symbols-outlined text-4xl mb-2">face</span>
+                        <p id="faceEnrollCameraError" class="font-body-sm text-body-sm text-center"></p>
+                      </div>
+                    </div>
+                    <div id="faceEnrollProgressWrap" class="hidden space-y-1.5">
+                      <div class="flex items-center justify-between text-xs font-semibold text-on-surface-variant">
+                        <span>Tiến độ thu mẫu khuôn mặt</span>
+                        <span id="faceEnrollProgressText" class="text-primary">0/3</span>
+                      </div>
+                      <div class="h-2 w-full rounded-full bg-surface-container-high overflow-hidden">
+                        <div id="faceEnrollProgressBar" class="h-full w-0 rounded-full bg-emerald-500 transition-all duration-150"></div>
                       </div>
                     </div>
                     <div class="text-center space-y-1">
                       <p id="faceEnrollStatus" class="font-body-md text-body-md text-on-surface">Chuẩn bị quét khuôn mặt...</p>
                       <p id="faceEnrollHint" class="font-label-sm text-label-sm text-on-surface-variant">Giữ khuôn mặt chính diện, đủ ánh sáng trong khung hình.</p>
+                      <div id="faceEnrollProgressWrap" class="hidden pt-1">
+                        <div class="h-2 w-full overflow-hidden rounded-full bg-surface-variant">
+                          <div id="faceEnrollProgressBar" class="h-full w-0 rounded-full bg-emerald-500 transition-all duration-150"></div>
+                        </div>
+                        <p id="faceEnrollProgressText" class="mt-1 font-label-sm text-label-sm text-on-surface-variant">0/3</p>
+                      </div>
                     </div>
                     <div class="flex justify-end gap-space-xs pt-space-xs">
                       <button id="faceEnrollCancel" type="button" class="h-9 px-space-md rounded text-on-surface-variant hover:bg-surface-container-high font-label-lg text-label-lg">Hủy</button>

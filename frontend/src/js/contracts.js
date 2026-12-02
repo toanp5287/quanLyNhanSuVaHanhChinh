@@ -13,6 +13,8 @@ import {
   resetContractRenewalSectionState,
 } from "./contract-renewals-ui.js";
 import { openRenewalListModal } from "./contract-renewal-modal.js";
+import { openContractPreviewModal } from "./contract-preview-modal.js";
+import { canManageContractRenewals } from "./contract-renewals/permissions.js";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 
@@ -42,6 +44,12 @@ const STATUS_META = {
     subtitle:
       "Danh sách hợp đồng nhân viên đề nghị chỉnh sửa/bổ sung trước khi ký.",
     route: "#/hop-dong/nhan-vien-can-sua",
+  },
+  REWORKED: {
+    title: "Hợp đồng đã sửa sau yêu cầu",
+    subtitle:
+      "Danh sách hợp đồng HR đã cập nhật sau yêu cầu bổ sung hoặc từ chối, sẵn sàng gửi lại cho nhân viên ký.",
+    route: "#/hop-dong/da-sua-sau-yeu-cau",
   },
   EMPLOYEE_SIGNED: {
     title: "Nhân viên đã ký · Chờ trình Giám đốc",
@@ -95,6 +103,7 @@ const STATUS_BADGES = {
   DRAFT: { label: "Bản nháp", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
   PENDING_EMPLOYEE_SIGN: { label: "Chờ NV ký", badge: "bg-amber-50 text-amber-800", dot: "bg-amber-500" },
   EMPLOYEE_REVISION_REQUESTED: { label: "NV cần sửa", badge: "bg-orange-50 text-orange-800", dot: "bg-orange-500" },
+  REWORKED: { label: "Đã sửa · Chờ gửi lại", badge: "bg-indigo-50 text-indigo-800", dot: "bg-indigo-500" },
   EMPLOYEE_SIGNED: { label: "NV đã ký", badge: "bg-teal-50 text-teal-800", dot: "bg-teal-500" },
   PENDING_APPROVAL: { label: "Chờ duyệt", badge: "bg-blue-50 text-blue-700", dot: "bg-blue-500" },
   REJECTED: { label: "Bị từ chối", badge: "bg-red-50 text-red-700", dot: "bg-red-500" },
@@ -104,6 +113,7 @@ const STATUS_BADGES = {
   EXPIRING_SOON: { label: "Sắp hết hạn", badge: "bg-amber-50 text-amber-700", dot: "bg-amber-500" },
   EXPIRED: { label: "Quá hạn", badge: "bg-red-50 text-red-700", dot: "bg-red-500" },
   TERMINATED: { label: "Đã chấm dứt", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
+  SUPERSEDED: { label: "Đã tái ký (HĐ cũ)", badge: "bg-surface-container-high text-on-surface-variant", dot: "bg-outline" },
 };
 
 const APPROVAL_ACTION_META = {
@@ -228,6 +238,7 @@ const state = {
     draft: 0,
     pending_employee_sign: 0,
     employee_revision: 0,
+    reworked: 0,
     employee_signed: 0,
     active: 0,
     expiring: 0,
@@ -243,6 +254,7 @@ const state = {
   contracts: [],
   selectedContractIds: new Set(),
   canManage: false,
+  canRenew: false,
   canApprove: false,
   canSign: false,
   currentUser: null,
@@ -266,6 +278,7 @@ const state = {
   detailPermissions: null,
   detailSigning: null,
   detailTab: "info",
+  detailEditingInfo: false,
   detailViewer: {
     type: null,
     mode: "view",
@@ -323,6 +336,7 @@ export const getContractStatusFromHash = (hash = window.location.hash) => {
   if (baseHash === STATUS_META.DRAFT.route) return "DRAFT";
   if (baseHash === STATUS_META.PENDING_EMPLOYEE_SIGN.route) return "PENDING_EMPLOYEE_SIGN";
   if (baseHash === STATUS_META.EMPLOYEE_REVISION_REQUESTED.route) return "EMPLOYEE_REVISION_REQUESTED";
+  if (baseHash === STATUS_META.REWORKED.route) return "REWORKED";
   if (baseHash === STATUS_META.EMPLOYEE_SIGNED.route) return "EMPLOYEE_SIGNED";
   if (baseHash === STATUS_META.PENDING_APPROVAL.route) return "PENDING_APPROVAL";
   if (baseHash === STATUS_META.REJECTED.route) return "REJECTED";
@@ -525,6 +539,7 @@ const renderSummary = () => {
   setText("#countContractTerminated", String(state.summary.terminated));
   setText("#countContractPendingEmployee", String(state.summary.pending_employee_sign || 0));
   setText("#countContractEmployeeRevision", String(state.summary.employee_revision || 0));
+  setText("#countContractReworked", String(state.summary.reworked || 0));
   setText("#countContractEmployeeSigned", String(state.summary.employee_signed || 0));
   setText("#countContractPending", String(state.summary.pending || 0));
   setText("#countContractRejected", String(state.summary.rejected || 0));
@@ -534,6 +549,7 @@ const renderSummary = () => {
   setText("#countTabDraft", String(state.summary.draft || 0));
   setText("#countTabPendingEmployee", String(state.summary.pending_employee_sign || 0));
   setText("#countTabEmployeeRevision", String(state.summary.employee_revision || 0));
+  setText("#countTabReworked", String(state.summary.reworked || 0));
   setText("#countTabEmployeeSigned", String(state.summary.employee_signed || 0));
   setText("#countTabActive", String(state.summary.active));
   setText("#countTabExpiring", String(state.summary.expiring));
@@ -633,7 +649,7 @@ const renderPermissionControls = () => {
 
   buttons.forEach((id) => {
     const button = document.getElementById(id);
-    if (button) button.hidden = !state.canManage;
+    if (button) button.hidden = id === "btnRenewContract" ? !state.canRenew : !state.canManage;
   });
 
   const draftTab = document.getElementById("contractDraftTab");
@@ -644,9 +660,11 @@ const renderPermissionControls = () => {
   for (const id of [
     "contractPendingEmployeeCard",
     "contractEmployeeRevisionCard",
+    "contractReworkedCard",
     "contractEmployeeSignedCard",
     "contractPendingEmployeeTab",
     "contractEmployeeRevisionTab",
+    "contractReworkedTab",
     "contractEmployeeSignedTab",
   ]) {
     const el = document.getElementById(id);
@@ -703,7 +721,7 @@ const isContractSendableToEmployee = (contract) => {
   if (!state.canManage || !contract) return false;
   if (contract.status === "TERMINATED") return false;
   const approvalStatus = contract.approval_status || "DRAFT";
-  return ["DRAFT", "EMPLOYEE_REVISION_REQUESTED", "REJECTED"].includes(approvalStatus);
+  return approvalStatus === "DRAFT";
 };
 
 const isContractSubmittable = (contract) => {
@@ -799,21 +817,27 @@ const renderRows = () => {
       const approvalStatus = contract.approval_status || "DRAFT";
       const isPendingEmployeeSign = approvalStatus === "PENDING_EMPLOYEE_SIGN";
       const isEmployeeRevision = approvalStatus === "EMPLOYEE_REVISION_REQUESTED";
+      const isReworked =
+        approvalStatus === "DRAFT" &&
+        contract.status === "DRAFT" &&
+        Boolean(String(contract.revision_request || contract.rejection_reason || "").trim());
       const isEmployeeSigned = approvalStatus === "EMPLOYEE_SIGNED";
       const isPending = approvalStatus === "PENDING_APPROVAL";
       const isPendingSign = approvalStatus === "APPROVED";
       const isSigned = approvalStatus === "SIGNED";
-      const statusKey = [
-        "PENDING_EMPLOYEE_SIGN",
-        "EMPLOYEE_REVISION_REQUESTED",
-        "EMPLOYEE_SIGNED",
-        "PENDING_APPROVAL",
-        "REJECTED",
-        "APPROVED",
-        "SIGNED",
-      ].includes(approvalStatus)
-        ? approvalStatus
-        : contract.status;
+      const statusKey = isReworked
+        ? "REWORKED"
+        : [
+            "PENDING_EMPLOYEE_SIGN",
+            "EMPLOYEE_REVISION_REQUESTED",
+            "EMPLOYEE_SIGNED",
+            "PENDING_APPROVAL",
+            "REJECTED",
+            "APPROVED",
+            "SIGNED",
+          ].includes(approvalStatus)
+          ? approvalStatus
+          : contract.status;
       const status = STATUS_BADGES[statusKey] || STATUS_BADGES.TERMINATED;
       const isRejected = approvalStatus === "REJECTED";
       const selectable = isContractBatchSelectable(contract);
@@ -821,12 +845,18 @@ const renderRows = () => {
       const note = contract.note
         ? `<span title="${escapeHtml(contract.note)}">${escapeHtml(truncate(contract.note))}</span>`
         : '<span class="text-on-surface-variant">—</span>';
+      const supersededNote =
+        isSuperseded && contract.renewed_to_contract_code
+          ? `<div class="mt-1 font-label-sm text-label-sm text-primary">Đã chuyển sang ${escapeHtml(contract.renewed_to_contract_code)}</div>`
+          : "";
       const rejectionNote = isRejected
         ? `<div class="mt-1 text-error font-label-sm text-label-sm" title="${escapeHtml(contract.rejection_reason || "")}">Lý do: ${escapeHtml(truncate(contract.rejection_reason || "—"))}</div>
            ${contract.revision_request ? `<div class="mt-0.5 text-amber-700 font-label-sm text-label-sm" title="${escapeHtml(contract.revision_request)}">Yêu cầu: ${escapeHtml(truncate(contract.revision_request))}</div>` : ""}`
         : isEmployeeRevision
           ? `<div class="mt-1 text-orange-800 font-label-sm text-label-sm" title="${escapeHtml(contract.revision_request || contract.rejection_reason || "")}">NV yêu cầu sửa: ${escapeHtml(truncate(contract.revision_request || contract.rejection_reason || "—"))}</div>`
-          : "";
+          : isReworked
+            ? `<div class="mt-1 text-indigo-800 font-label-sm text-label-sm" title="${escapeHtml(contract.revision_request || contract.rejection_reason || "")}">Đã sửa theo YC: ${escapeHtml(truncate(contract.revision_request || contract.rejection_reason || "—"))}</div>`
+            : "";
       const submittedCell = isPending
         ? `<div class="whitespace-nowrap">${escapeHtml(formatDateTime(contract.submitted_at))}</div>
            <div class="mt-1 font-label-sm text-label-sm text-blue-700">Vòng ${escapeHtml(contract.approval_round || 1)}${contract.submitted_by_name ? ` • ${escapeHtml(contract.submitted_by_name)}` : ""}</div>`
@@ -836,7 +866,10 @@ const renderRows = () => {
           : isEmployeeRevision
             ? `<div class="whitespace-nowrap">${escapeHtml(formatDateTime(contract.employee_sent_at))}</div>
                <div class="mt-1 font-label-sm text-label-sm text-orange-800">NV yêu cầu bổ sung</div>`
-            : isEmployeeSigned
+            : isReworked
+              ? `<div class="whitespace-nowrap">${escapeHtml(formatDateTime(contract.employee_sent_at))}</div>
+                 <div class="mt-1 font-label-sm text-label-sm text-indigo-800">HR đã sửa · Chờ gửi lại</div>`
+              : isEmployeeSigned
               ? `<div class="whitespace-nowrap">${escapeHtml(formatDateTime(contract.employee_signed_at))}</div>
                  <div class="mt-1 font-label-sm text-label-sm text-teal-800">${escapeHtml(contract.signed_by_employee_name || contract.full_name || "NV đã ký")} • Chờ trình GĐ</div>`
               : isPendingSign
@@ -848,7 +881,7 @@ const renderRows = () => {
                   : '<span class="text-on-surface-variant">—</span>';
 
       const manageActions =
-        state.canManage && contract.status !== "TERMINATED"
+        state.canManage && !isSuperseded && contract.status !== "TERMINATED"
           ? `<button type="button" class="w-8 h-8 rounded hover:bg-surface-container-high text-primary flex items-center justify-center" data-contract-action="renew" data-contract-id="${escapeHtml(contract.id)}" title="Gia hạn / Tái ký">
               <span class="material-symbols-outlined text-[18px]">autorenew</span>
             </button>`
@@ -876,7 +909,7 @@ const renderRows = () => {
           : "";
 
       const reworkAction =
-        state.canManage && (isRejected || isEmployeeRevision)
+        state.canManage && (isRejected || isEmployeeRevision || isReworked)
           ? `<button type="button" class="w-8 h-8 rounded hover:bg-amber-50 text-amber-700 flex items-center justify-center" data-contract-action="rework" data-contract-id="${escapeHtml(contract.id)}" title="Chỉnh sửa theo yêu cầu">
               <span class="material-symbols-outlined text-[18px]">edit_document</span>
             </button>`
@@ -931,7 +964,7 @@ const renderRows = () => {
               ${status.label}
             </span>
           </td>
-          <td class="px-3 py-3 text-on-surface-variant max-w-[220px]">${note}${rejectionNote}</td>
+          <td class="px-3 py-3 text-on-surface-variant max-w-[220px]">${note}${supersededNote}${rejectionNote}</td>
           <td class="px-3 py-3 text-center">${actions}</td>
         </tr>
       `;
@@ -2488,8 +2521,8 @@ const syncEndDateState = ({ compute = false, typeChanged = false } = {}) => {
       "hidden sm:inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2.5 py-0.5 font-label-sm text-label-sm font-medium text-on-surface-variant";
   }
   if (endHint) {
-    endHint.textContent = "Không tự động điền thời gian — vui lòng chọn ngày kết thúc thủ công.";
-    endHint.className = "mt-1 font-body-sm text-body-sm text-on-surface-variant";
+    endHint.textContent = "";
+    endHint.className = "hidden";
   }
 };
 
@@ -2805,6 +2838,13 @@ const getDurationText = (startDate, endDate) => {
 };
 
 const getRemainingText = (contract) => {
+  if (Number(contract.is_superseded) || contract.superseded_at) {
+    return {
+      label: "Đã tái ký (HĐ cũ)",
+      className: "text-on-surface-variant",
+    };
+  }
+
   if (contract.status === "TERMINATED") {
     return {
       label: "Đã chấm dứt",
@@ -2847,7 +2887,10 @@ const renderDetailTabs = () => {
 };
 
 const renderDetailInfoTab = (contract) => {
-  const status = STATUS_BADGES[contract.status] || STATUS_BADGES.TERMINATED;
+  const isSuperseded = Boolean(Number(contract.is_superseded) || contract.superseded_at);
+  const status = isSuperseded
+    ? STATUS_BADGES.SUPERSEDED
+    : STATUS_BADGES[contract.status] || STATUS_BADGES.TERMINATED;
   const remaining = getRemainingText(contract);
   const employeeMeta = [contract.position_title, contract.department_name]
     .filter(Boolean)
@@ -2859,9 +2902,116 @@ const renderDetailInfoTab = (contract) => {
     state.detailApproval?.submitted_by_name || latestSubmission?.submitted_by_name;
   const versionId =
     state.detailApproval?.version_id || latestSubmission?.version_id;
+  const approvalNotice = renderApprovalNotice();
+  const canEdit = Boolean(state.detailPermissions?.canEdit);
+  const startDateValue = contract.start_date ? String(contract.start_date).slice(0, 10) : "";
+  const endDateValue = contract.end_date ? String(contract.end_date).slice(0, 10) : "";
+  const currentTypeKey = String(contract.contract_type || "").trim().toUpperCase();
+  const typeOptions = DRAFT_CONTRACT_TYPES.some((item) => item.value === currentTypeKey)
+    ? DRAFT_CONTRACT_TYPES
+    : currentTypeKey
+      ? [{ value: currentTypeKey, label: contractTypeLabel(currentTypeKey) }, ...DRAFT_CONTRACT_TYPES]
+      : DRAFT_CONTRACT_TYPES;
+  const endDateDisabled = ["INDEFINITE", "FREELANCE"].includes(currentTypeKey);
+
+  const contractInfoBody = state.detailEditingInfo && canEdit
+    ? `
+      <form id="contractDetailInfoEditForm" class="p-space-md grid grid-cols-1 sm:grid-cols-2 gap-space-md font-body-sm text-body-sm" novalidate>
+        <div class="sm:col-span-2 hidden rounded-lg border border-error/30 bg-error-container/30 px-3 py-2 text-error font-body-sm text-body-sm" id="contractDetailInfoEditError"></div>
+        <div class="sm:col-span-2">
+          <label class="block font-label-sm text-label-sm text-on-surface-variant uppercase mb-1" for="contractDetailEditType">Loại hợp đồng</label>
+          <select class="w-full h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" id="contractDetailEditType" name="contract_type">
+            ${typeOptions.map((opt) => `<option value="${escapeHtml(opt.value)}" ${opt.value === currentTypeKey ? "selected" : ""}>${escapeHtml(opt.label)}</option>`).join("")}
+          </select>
+        </div>
+        <div>
+          <label class="block font-label-sm text-label-sm text-on-surface-variant uppercase mb-1" for="contractDetailEditStartDate">Ngày bắt đầu</label>
+          <input class="w-full h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" id="contractDetailEditStartDate" name="start_date" type="date" value="${escapeHtml(startDateValue)}" required />
+        </div>
+        <div>
+          <label class="block font-label-sm text-label-sm text-on-surface-variant uppercase mb-1" for="contractDetailEditEndDate">Ngày kết thúc</label>
+          <input class="w-full h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary disabled:opacity-50" id="contractDetailEditEndDate" name="end_date" type="date" value="${endDateDisabled ? "" : escapeHtml(endDateValue)}" ${endDateDisabled ? "disabled" : ""} />
+        </div>
+        <div>
+          <label class="block font-label-sm text-label-sm text-on-surface-variant uppercase mb-1" for="contractDetailEditSignedSalary">Lương ghi trên hợp đồng (VNĐ)</label>
+          <input class="w-full h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" id="contractDetailEditSignedSalary" name="signed_salary" type="number" min="0" step="100000" value="${escapeHtml(Number(contract.signed_salary ?? 0))}" required />
+        </div>
+        <div>
+          <label class="block font-label-sm text-label-sm text-on-surface-variant uppercase mb-1" for="contractDetailEditInsuranceSalary">Lương đóng bảo hiểm (VNĐ)</label>
+          <input class="w-full h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" id="contractDetailEditInsuranceSalary" name="insurance_salary" type="number" min="0" step="100000" value="${escapeHtml(Number(contract.insurance_salary ?? 0))}" required />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block font-label-sm text-label-sm text-on-surface-variant uppercase mb-1" for="contractDetailEditNote">Ghi chú</label>
+          <textarea class="w-full rounded-lg border border-outline-variant bg-surface-container-lowest p-3 font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" id="contractDetailEditNote" name="note" rows="2" maxlength="500">${escapeHtml(contract.note || "")}</textarea>
+        </div>
+        <div class="sm:col-span-2 flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-surface-container-high">
+          <button class="h-9 px-3 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md" id="btnCancelContractInfoEdit" type="button">Hủy</button>
+          <button class="h-9 px-3 rounded bg-primary text-on-primary hover:opacity-90 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnSaveContractInfoEdit" type="submit">
+            <span class="material-symbols-outlined text-[17px]">save</span>
+            <span>Lưu thông tin</span>
+          </button>
+          ${state.detailFile && !/\.pdf$/i.test(state.detailFile.file_name || "") ? `<button class="h-9 px-3 rounded bg-amber-600 text-white hover:bg-amber-700 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnSaveInfoAndEditDocx" type="button"><span class="material-symbols-outlined text-[17px]">edit_document</span><span>Lưu &amp; Sửa file Word</span></button>` : ""}
+        </div>
+      </form>`
+    : `
+          <dl class="p-space-md grid grid-cols-1 sm:grid-cols-2 gap-space-md font-body-sm text-body-sm">
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Mã hợp đồng</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(contract.contract_code)}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Tên nhân viên</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(contract.full_name || "—")}${contract.employee_code ? ` (${escapeHtml(contract.employee_code)})` : ""}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Loại hợp đồng</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(contractTypeLabel(contract.contract_type))}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày bắt đầu</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${formatDate(contract.start_date)}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày kết thúc</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${contract.end_date ? formatDate(contract.end_date) : "Không xác định"}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Thời hạn hợp đồng</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${getDurationText(contract.start_date, contract.end_date)}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Trạng thái</dt>
+              <dd class="mt-1"><span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm ${status.badge}">${status.label}</span></dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày tạo</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${formatDateTime(contract.created_at)}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày gửi duyệt</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${submittedAt ? formatDateTime(submittedAt) : "—"}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Người gửi duyệt</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(submittedBy || "—")}</dd>
+            </div>
+            <div>
+              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Phiên bản file gửi duyệt</dt>
+              <dd class="mt-1 font-semibold text-on-surface">${versionId ? `Phiên bản #${escapeHtml(versionId)}` : "—"}</dd>
+            </div>
+            <div class="sm:col-span-2 flex items-center justify-between gap-space-sm pt-space-sm border-t border-surface-container-high">
+              <dt class="text-on-surface-variant">Lương ghi trên hợp đồng</dt>
+              <dd class="font-headline-sm text-headline-sm font-bold text-primary">${formatCurrency(contract.signed_salary)}</dd>
+            </div>
+            <div class="sm:col-span-2 flex items-center justify-between gap-space-sm">
+              <dt class="text-on-surface-variant">Lương đóng bảo hiểm</dt>
+              <dd class="font-headline-sm text-headline-sm font-bold text-on-surface">${formatCurrency(contract.insurance_salary)}</dd>
+            </div>
+          </dl>`;
 
   return `
     <div class="flex flex-col gap-space-md">
+      ${approvalNotice}
       <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-md">
         <div class="flex items-center gap-space-md min-w-0">
           <span class="w-12 h-12 rounded-full bg-primary-fixed text-on-primary-fixed flex items-center justify-center font-headline-sm text-headline-sm font-bold shrink-0">${escapeHtml(getInitials(contract.full_name))}</span>
@@ -2926,63 +3076,11 @@ const renderDetailInfoTab = (contract) => {
         </section>
 
         <section class="rounded-lg border border-surface-variant overflow-hidden">
-          <div class="px-space-md py-space-sm bg-surface-container-low">
+          <div class="px-space-md py-space-sm bg-surface-container-low flex items-center justify-between gap-2">
             <h4 class="font-label-lg text-label-lg font-bold text-on-surface">Thông tin hợp đồng</h4>
+            ${canEdit ? `<button class="h-7 px-2.5 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" id="btnToggleContractInfoEdit" type="button"><span class="material-symbols-outlined text-[15px]">${state.detailEditingInfo ? "close" : "edit"}</span><span>${state.detailEditingInfo ? "Hủy chỉnh sửa" : "Chỉnh sửa thông tin"}</span></button>` : ""}
           </div>
-          <dl class="p-space-md grid grid-cols-1 sm:grid-cols-2 gap-space-md font-body-sm text-body-sm">
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Mã hợp đồng</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(contract.contract_code)}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Tên nhân viên</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(contract.full_name || "—")}${contract.employee_code ? ` (${escapeHtml(contract.employee_code)})` : ""}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Loại hợp đồng</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(contractTypeLabel(contract.contract_type))}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày bắt đầu</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${formatDate(contract.start_date)}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày kết thúc</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${contract.end_date ? formatDate(contract.end_date) : "Không xác định"}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Thời hạn hợp đồng</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${getDurationText(contract.start_date, contract.end_date)}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Trạng thái</dt>
-              <dd class="mt-1"><span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm ${status.badge}">${status.label}</span></dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày tạo</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${formatDateTime(contract.created_at)}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Ngày gửi duyệt</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${submittedAt ? formatDateTime(submittedAt) : "—"}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Người gửi duyệt</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${escapeHtml(submittedBy || "—")}</dd>
-            </div>
-            <div>
-              <dt class="font-label-sm text-label-sm text-on-surface-variant uppercase">Phiên bản file gửi duyệt</dt>
-              <dd class="mt-1 font-semibold text-on-surface">${versionId ? `Phiên bản #${escapeHtml(versionId)}` : "—"}</dd>
-            </div>
-            <div class="sm:col-span-2 flex items-center justify-between gap-space-sm pt-space-sm border-t border-surface-container-high">
-              <dt class="text-on-surface-variant">Lương ghi trên hợp đồng</dt>
-              <dd class="font-headline-sm text-headline-sm font-bold text-primary">${formatCurrency(contract.signed_salary)}</dd>
-            </div>
-            <div class="sm:col-span-2 flex items-center justify-between gap-space-sm">
-              <dt class="text-on-surface-variant">Lương đóng bảo hiểm</dt>
-              <dd class="font-headline-sm text-headline-sm font-bold text-on-surface">${formatCurrency(contract.insurance_salary)}</dd>
-            </div>
-          </dl>
+          ${contractInfoBody}
         </section>
       </div>
 
@@ -3009,11 +3107,35 @@ const renderApprovalNotice = () => {
   }
 
   if (approval.state === "EMPLOYEE_REVISION_REQUESTED") {
+    const canEdit = Boolean(state.detailPermissions?.canEdit);
+    const hasDocx = Boolean(state.detailFile && !/\.pdf$/i.test(state.detailFile.file_name || ""));
     return `
       <div class="rounded-lg border border-orange-300 bg-orange-50 p-space-md">
         <span class="inline-flex items-center rounded-full px-2 py-0.5 font-label-sm text-label-sm font-semibold ${meta.badge}">${meta.label}</span>
         <p class="mt-1 font-body-sm text-body-sm text-orange-950 font-medium">Yêu cầu bổ sung từ nhân viên: ${escapeHtml(approval.revisionRequest || approval.reason || "Nhân viên đề nghị cập nhật lại thông tin hợp đồng.")}</p>
         <p class="mt-1 font-body-sm text-body-sm text-orange-900">HR vui lòng chỉnh sửa nội dung / upload phiên bản mới rồi gửi lại cho nhân viên ký.</p>
+        ${
+          canEdit
+            ? `<div class="mt-2.5 flex flex-wrap items-center gap-2">
+                <button class="h-8 px-3 rounded bg-white border border-orange-300 text-orange-950 hover:bg-orange-100 font-label-sm text-label-sm inline-flex items-center gap-1" data-rework-action="edit-info" type="button">
+                  <span class="material-symbols-outlined text-[16px]">edit_note</span>
+                  <span>Sửa thông tin</span>
+                </button>
+                ${
+                  hasDocx
+                    ? `<button class="h-8 px-3 rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1" data-rework-action="edit-docx" type="button">
+                        <span class="material-symbols-outlined text-[16px]">edit_document</span>
+                        <span>Sửa nội dung Word</span>
+                      </button>`
+                    : ""
+                }
+                <button class="h-8 px-3 rounded bg-white border border-outline-variant text-on-surface hover:bg-surface-container font-label-sm text-label-sm inline-flex items-center gap-1" data-rework-action="upload-file" type="button">
+                  <span class="material-symbols-outlined text-[16px]">upload_file</span>
+                  <span>Upload file mới</span>
+                </button>
+              </div>`
+            : ""
+        }
       </div>`;
   }
 
@@ -3036,10 +3158,21 @@ const renderApprovalNotice = () => {
   }
 
   if (displayState === "REWORK_REQUIRED") {
+    const canSendEmployee = Boolean(state.detailPermissions?.canSendToEmployee);
     return `
-      <div class="rounded-lg border border-amber-300 bg-amber-50 p-space-md">
-        <span class="inline-flex items-center rounded-full px-2 py-0.5 font-label-sm text-label-sm font-semibold ${meta.badge}">${meta.label}</span>
-        <p class="mt-1 font-body-sm text-body-sm text-amber-800">Hợp đồng đã được cập nhật phiên bản mới. Vui lòng gửi lại cho Giám đốc phê duyệt.</p>
+      <div class="rounded-lg border border-amber-300 bg-amber-50 p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+        <div>
+          <span class="inline-flex items-center rounded-full px-2 py-0.5 font-label-sm text-label-sm font-semibold ${meta.badge}">${meta.label}</span>
+          <p class="mt-1 font-body-sm text-body-sm text-amber-900">Hợp đồng đã được cập nhật phiên bản mới. Vui lòng gửi lại cho nhân viên xem xét và ký xác nhận Bên B.</p>
+        </div>
+        ${
+          canSendEmployee
+            ? `<button class="h-9 px-space-md rounded bg-amber-600 text-white hover:bg-amber-700 font-label-md text-label-md inline-flex items-center gap-1.5 shrink-0" data-detail-send-employee type="button">
+                <span class="material-symbols-outlined text-[18px]">forward_to_inbox</span>
+                <span>Gửi lại nhân viên ký</span>
+              </button>`
+            : ""
+        }
       </div>`;
   }
 
@@ -3134,6 +3267,12 @@ const renderDetailFileTab = () => {
         <div class="rounded-lg border border-surface-variant p-space-lg text-center">
           <span class="material-symbols-outlined text-[34px] text-outline">description</span>
           <p class="mt-2 font-body-sm text-body-sm text-on-surface-variant">Hợp đồng này chưa có file DOCX/PDF đính kèm.</p>
+          <p class="mt-1 font-body-sm text-body-sm text-on-surface-variant">Bạn có thể tự động soạn hợp đồng chi tiết từ thông tin nhân viên &amp; hợp đồng để xuất ra ngoài:</p>
+          <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <button class="h-9 px-space-md rounded bg-primary text-on-primary hover:opacity-90 font-label-md text-label-md inline-flex items-center gap-1.5 disabled:opacity-50" type="button" data-detail-file-action="preview-generated"><span class="material-symbols-outlined text-[18px]">visibility</span>Xem file</button>
+            <button class="h-9 px-space-md rounded border border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 font-label-md text-label-md inline-flex items-center gap-1.5 disabled:opacity-50" type="button" data-detail-file-action="export-docx"><span class="material-symbols-outlined text-[18px]">description</span>Xuất hợp đồng Word (.docx)</button>
+            <button class="h-9 px-space-md rounded border border-surface-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label-md text-label-md inline-flex items-center gap-1.5 disabled:opacity-50" type="button" data-detail-file-action="export-pdf"><span class="material-symbols-outlined text-[18px]">picture_as_pdf</span>Xuất hợp đồng PDF</button>
+          </div>
         </div>
         ${approvalNotice}
         ${uploadControl}
@@ -3166,7 +3305,9 @@ const renderDetailFileTab = () => {
       <button class="w-8 h-8 rounded hover:bg-surface-container text-on-surface flex items-center justify-center" title="Trang sau" type="button" data-viewer-action="nextPage"><span class="material-symbols-outlined text-[18px]">chevron_right</span></button>
       <div class="flex-1"></div>
       ${canEditFile ? `<button class="h-8 px-space-sm rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1" type="button" data-viewer-action="edit"><span class="material-symbols-outlined text-[16px]">edit</span>Chỉnh sửa</button>` : ""}
-      <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" type="button" data-detail-file-action="${official ? "download-official" : "download"}"><span class="material-symbols-outlined text-[16px]">download</span>${official ? "Tải bản đã ký" : "Tải file"}</button>
+      <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" type="button" data-detail-file-action="download"><span class="material-symbols-outlined text-[16px]">download</span>Tải file</button>
+      <button class="h-8 px-space-sm rounded border border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1 disabled:opacity-50" type="button" data-detail-file-action="export-docx"><span class="material-symbols-outlined text-[16px]">description</span>Xuất HĐ (.docx)</button>
+      <button class="h-8 px-space-sm rounded border border-surface-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label-sm text-label-sm inline-flex items-center gap-1 disabled:opacity-50" type="button" data-detail-file-action="export-pdf"><span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>Xuất HĐ (.pdf)</button>
     </div>`;
 
   return `
@@ -3310,7 +3451,11 @@ const renderDetailHistoryTab = () => {
       : state.detailPermissions?.canEdit || state.detailApproval?.state === "PENDING_EMPLOYEE_SIGN"
         ? `
       <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md font-body-sm text-body-sm text-on-surface-variant">
-        ${escapeHtml(state.detailPermissions?.submitBlockReason || state.detailPermissions?.sendToEmployeeBlockReason || "Hợp đồng chưa đủ điều kiện gửi duyệt")}
+        ${escapeHtml(
+          ["DRAFT", "EMPLOYEE_REVISION_REQUESTED", "REJECTED", "PENDING_EMPLOYEE_SIGN"].includes(state.detailApproval?.state || "DRAFT")
+            ? state.detailPermissions?.sendToEmployeeBlockReason || state.detailPermissions?.submitBlockReason || "Hợp đồng chưa đủ điều kiện gửi nhân viên ký"
+            : state.detailPermissions?.submitBlockReason || state.detailPermissions?.sendToEmployeeBlockReason || "Hợp đồng chưa đủ điều kiện gửi duyệt",
+        )}
       </div>`
         : "";
 
@@ -3597,13 +3742,39 @@ const renderContractDetail = () => {
   }
 
   const canAct =
-    Boolean(contract) && state.canManage && contract.status !== "TERMINATED";
+    Boolean(contract) &&
+    state.canManage &&
+    contract.status !== "TERMINATED" &&
+    !Number(contract.is_superseded) &&
+    !contract.superseded_at;
   const renewButton = document.getElementById("contractDetailRenew");
 
   if (renewButton) {
     renewButton.hidden = !canAct;
     renewButton.classList.toggle("hidden", !canAct);
     renewButton.classList.toggle("flex", canAct);
+  }
+
+  const canSendEmployee = Boolean(contract && state.detailPermissions?.canSendToEmployee);
+  const sendEmployeeBtn = document.getElementById("contractDetailSendToEmployee");
+  const sendEmployeeLabel = document.getElementById("contractDetailSendToEmployeeLabel");
+  if (sendEmployeeBtn) {
+    sendEmployeeBtn.hidden = !canSendEmployee;
+    sendEmployeeBtn.classList.toggle("hidden", !canSendEmployee);
+    sendEmployeeBtn.classList.toggle("flex", canSendEmployee);
+  }
+  if (sendEmployeeLabel) {
+    sendEmployeeLabel.textContent = state.detailApproval?.reworkRequired
+      ? "Gửi lại nhân viên ký"
+      : "Gửi nhân viên ký";
+  }
+
+  const canSubmit = Boolean(contract && state.detailPermissions?.canSubmit);
+  const submitApprovalBtn = document.getElementById("contractDetailSubmitApproval");
+  if (submitApprovalBtn) {
+    submitApprovalBtn.hidden = !canSubmit;
+    submitApprovalBtn.classList.toggle("hidden", !canSubmit);
+    submitApprovalBtn.classList.toggle("flex", canSubmit);
   }
 
   const canReview =
@@ -3659,6 +3830,7 @@ const closeContractDetail = () => {
   state.detailSigning = null;
   state.detailError = "";
   state.detailLoading = false;
+  state.detailEditingInfo = false;
   closeModal("modal-contract-detail");
 };
 
@@ -3667,6 +3839,7 @@ const openContractDetail = async (contractId, tab = "info") => {
   if (!Number.isInteger(numericId) || numericId <= 0) return;
 
   state.detailTab = ["info", "file", "history", "signing"].includes(tab) ? tab : "info";
+  state.detailEditingInfo = false;
   destroyDocumentViewer();
   destroyOfficialPdfViewer();
   state.detailContract = null;
@@ -3998,7 +4171,11 @@ const adjustDocumentViewer = (action) => {
   }
 
   if (action === "edit") {
-    loadDocumentViewer("edit");
+    if (viewer.type === "pdf") {
+      showToast("File PDF không hỗ trợ sửa trực tiếp, vui lòng dùng nút Chọn file để thay thế.");
+      return;
+    }
+    openContractDetailDocxEditor();
     return;
   }
 
@@ -4075,6 +4252,67 @@ const downloadBlobFile = (blob, fileName, objectUrl = null) => {
   if (!objectUrl) window.URL.revokeObjectURL(url);
 };
 
+const exportGeneratedDetailContract = async (format, button) => {
+  if (!state.detailContract?.id) return;
+  const normalizedFormat = String(format || "docx").toLowerCase();
+  const originalHtml = button ? button.innerHTML : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Đang soạn file...";
+  }
+  try {
+    const response = await api.get(
+      `/contracts/${state.detailContract.id}/export`,
+      {
+        params: { format: normalizedFormat },
+        responseType: "blob",
+      },
+    );
+    const disposition = String(response.headers?.["content-disposition"] || "");
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+    let fileName = `Hop-dong-${state.detailContract.contract_code || state.detailContract.id}.${normalizedFormat}`;
+    if (utf8Match?.[1]) {
+      try {
+        fileName = decodeURIComponent(utf8Match[1].trim());
+      } catch {
+        // keep fallback
+      }
+    } else if (plainMatch?.[1]) {
+      fileName = plainMatch[1].trim();
+    }
+    downloadBlobFile(new Blob([response.data]), fileName);
+    showToast(`Đã xuất file hợp đồng (${normalizedFormat.toUpperCase()})`);
+  } catch (error) {
+    let message =
+      error.response?.data?.message ||
+      "Không thể soạn và xuất file hợp đồng chi tiết.";
+    if (error.response?.data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await error.response.data.text());
+        if (parsed?.message) message = parsed.message;
+      } catch {
+        // ignore parse error
+      }
+    }
+    showToast(message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = originalHtml;
+    }
+  }
+};
+
+const previewGeneratedDetailContract = async () => {
+  if (!state.detailContract?.id) return;
+  await openContractPreviewModal({
+    contractId: state.detailContract.id,
+    contractCode: state.detailContract.contract_code || "",
+    subtitle: `${state.detailContract.employee_name || ""} ${state.detailContract.employee_code ? `(${state.detailContract.employee_code})` : ""}`.trim(),
+  });
+};
+
 const showDetailFileError = (error) => {
   state.detailError =
     error.response?.data?.message ||
@@ -4117,6 +4355,161 @@ const handleVersionAction = async (action, versionId) => {
     downloadBlobFile(new Blob([response.data]), version.file_name || "hop-dong.docx");
   } catch (error) {
     showDetailFileError(error);
+  }
+};
+
+const openContractDetailDocxEditor = async () => {
+  const contract = state.detailContract;
+  const file = state.detailFile;
+  if (!contract || !file || !state.detailPermissions?.canEdit) return;
+
+  const fileName = file.file_name || `${contract.contract_code || "hop-dong"}.docx`;
+  if (/\.pdf$/i.test(fileName) || file.mime_type === "application/pdf") {
+    showToast("File PDF không hỗ trợ chỉnh sửa trực tiếp. Vui lòng chọn file mới để thay thế.");
+    return;
+  }
+
+  const editorModal = ensureTemplateEditorModal();
+  const status = document.getElementById("templateEditorStatus");
+  const title = document.getElementById("templateEditorTitle");
+  const container = document.getElementById("contractTemplateOnlyOfficeEditor");
+  if (title) title.textContent = `Chỉnh sửa nội dung hợp đồng: ${contract.contract_code || fileName}`;
+  if (status) status.textContent = "Đang tải nội dung file DOCX...";
+  openModal("modal-template-editor");
+  bringTemplateEditorToFront(editorModal);
+  destroyTemplateEditor();
+
+  if (!container) return;
+  let initialContent = "";
+  try {
+    const blob = await fetchContractFileBlob();
+    if (!blob) throw new Error("Không tải được file hợp đồng hiện tại.");
+    const docxFile = new File([blob], fileName, {
+      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    });
+    const fd = new FormData();
+    fd.append("templateFile", docxFile);
+    const res = await api.post("/contracts/templates/parse-docx", fd, {
+      headers: { "Content-Type": undefined },
+    });
+    initialContent = res.data?.html || plainTextToEditorHtml(res.data?.text || "");
+  } catch (err) {
+    if (status) {
+      status.textContent = err?.response?.data?.message || err?.message || "Không thể đọc nội dung file DOCX.";
+    }
+    return;
+  }
+
+  renderWordLikeEditor(container, initialContent, {
+    saveLabel: "Lưu phiên bản mới",
+    saveIcon: "save",
+    showPlaceholders: false,
+    statusEl: status,
+    hintText: "Chỉnh sửa trực tiếp nội dung hợp đồng (mức lương, thời hạn, điều khoản...). Bấm 'Lưu phiên bản mới' để cập nhật phiên bản rồi gửi lại nhân viên ký.",
+    onSave: async (htmlContent) => {
+      if (status) status.textContent = "Đang tạo file DOCX phiên bản mới...";
+      try {
+        const res = await api.post(
+          "/contracts/templates/build-docx",
+          { content: htmlContent },
+          { responseType: "blob" },
+        );
+        const updatedFile = new File([res.data], fileName, {
+          type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        });
+        const formData = new FormData();
+        formData.append("file", updatedFile);
+        formData.append("edit_source", "editor");
+        await api.post(`/contracts/${contract.id}/file`, formData, {
+          headers: { "Content-Type": undefined },
+        });
+        closeModal("modal-template-editor");
+        showToast("Đã lưu phiên bản hợp đồng mới. Bạn có thể bấm Gửi lại nhân viên ký.");
+        await refreshContractDetail("file");
+        await loadContracts(state.currentUser || getCurrentUser());
+      } catch (err) {
+        if (status) {
+          status.textContent = err?.response?.data?.message || "Không thể lưu phiên bản hợp đồng mới.";
+        }
+      }
+    },
+  });
+  if (status) status.textContent = "Trình soạn thảo Word tích hợp sẵn sàng.";
+};
+
+const saveContractDetailInfo = async (event, { openDocxAfter = false } = {}) => {
+  event?.preventDefault?.();
+  const contract = state.detailContract;
+  if (!contract || !state.detailPermissions?.canEdit) return;
+
+  const errBox = document.getElementById("contractDetailInfoEditError");
+  const showEditErr = (msg) => {
+    if (!errBox) return;
+    if (!msg) {
+      errBox.classList.add("hidden");
+      errBox.textContent = "";
+      return;
+    }
+    errBox.classList.remove("hidden");
+    errBox.textContent = msg;
+  };
+  showEditErr("");
+
+  const contractType = String(document.getElementById("contractDetailEditType")?.value || "").trim().toUpperCase();
+  const startDate = String(document.getElementById("contractDetailEditStartDate")?.value || "").trim();
+  const noEndDate = ["INDEFINITE", "FREELANCE"].includes(contractType);
+  const endDate = noEndDate ? null : String(document.getElementById("contractDetailEditEndDate")?.value || "").trim() || null;
+  const signedSalary = Number(document.getElementById("contractDetailEditSignedSalary")?.value ?? 0);
+  const insuranceSalary = Number(document.getElementById("contractDetailEditInsuranceSalary")?.value ?? 0);
+  const note = String(document.getElementById("contractDetailEditNote")?.value || "").trim();
+
+  if (!contractType) {
+    showEditErr("Vui lòng chọn loại hợp đồng.");
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate)) {
+    showEditErr("Ngày bắt đầu không hợp lệ.");
+    return;
+  }
+  if (!noEndDate && !endDate) {
+    showEditErr("Hợp đồng xác định thời hạn bắt buộc phải có ngày kết thúc.");
+    return;
+  }
+  if (endDate && endDate < startDate) {
+    showEditErr("Ngày kết thúc phải sau ngày bắt đầu.");
+    return;
+  }
+  if (!Number.isFinite(signedSalary) || signedSalary < 0 || !Number.isFinite(insuranceSalary) || insuranceSalary < 0) {
+    showEditErr("Mức lương không hợp lệ.");
+    return;
+  }
+
+  const saveBtn = document.getElementById("btnSaveContractInfoEdit");
+  const saveEditBtn = document.getElementById("btnSaveInfoAndEditDocx");
+  if (saveBtn) saveBtn.disabled = true;
+  if (saveEditBtn) saveEditBtn.disabled = true;
+
+  try {
+    await api.put(`/contracts/${contract.id}`, {
+      contract_type: contractType,
+      start_date: startDate,
+      end_date: endDate,
+      signed_salary: signedSalary,
+      insurance_salary: insuranceSalary,
+      note,
+    });
+    state.detailEditingInfo = false;
+    showToast("Đã cập nhật thông tin hợp đồng");
+    await refreshContractDetail(openDocxAfter ? "file" : "info");
+    await loadContracts(state.currentUser || getCurrentUser());
+    if (openDocxAfter) {
+      await openContractDetailDocxEditor();
+    }
+  } catch (error) {
+    showEditErr(error?.response?.data?.message || "Không thể cập nhật thông tin hợp đồng.");
+  } finally {
+    if (saveBtn) saveBtn.disabled = false;
+    if (saveEditBtn) saveEditBtn.disabled = false;
   }
 };
 
@@ -4208,10 +4601,10 @@ const confirmContractSendEmployee = async () => {
     }
     await loadContracts(state.currentUser || getCurrentUser());
   } catch (error) {
-    renderContractSendEmployeeErrors(error.response?.data?.errors || []);
-    showToast(
-      error.response?.data?.message || "Không thể gửi hợp đồng cho nhân viên ký.",
-    );
+    const apiErrors = Array.isArray(error.response?.data?.errors) ? error.response.data.errors : [];
+    const message = error.response?.data?.message || "Không thể gửi hợp đồng cho nhân viên ký.";
+    renderContractSendEmployeeErrors(apiErrors.length ? apiErrors : [message]);
+    showToast(message, "error");
   } finally {
     if (button) button.disabled = false;
   }
@@ -5056,12 +5449,22 @@ const fitContractSignPreviewWidth = async () => {
 const loadContractSignPreview = async (contractId) => {
   const p = state.signPreview; resetContractSignPreview();
   setText('#contractSignPageInfo', 'Đang tải...');
-  const response = await api.get('/contracts/' + contractId + '/sign-preview', { responseType: 'blob' });
+  const response = await api.get('/contracts/' + contractId + '/sign-preview', { responseType: 'blob', timeout: 90000 });
+  const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'application/pdf' });
+  const arrayBuffer = await blob.arrayBuffer();
+  const pdfBytes = new Uint8Array(arrayBuffer);
+  const isPdf = pdfBytes.length >= 5 && pdfBytes[0] === 0x25 && pdfBytes[1] === 0x50 && pdfBytes[2] === 0x44 && pdfBytes[3] === 0x46 && pdfBytes[4] === 0x2d;
+  if (!isPdf) {
+    const text = new TextDecoder('utf-8').decode(pdfBytes.subarray(0, 1024));
+    let serverMsg = '';
+    try { serverMsg = JSON.parse(text)?.message || ''; } catch {}
+    const err = new Error(serverMsg || 'INVALID_PDF_RESPONSE');
+    err.userMessage = serverMsg || 'Dữ liệu xem trước trả về không phải định dạng PDF hợp lệ.';
+    throw err;
+  }
   const headers = getContractSignPreviewHeaders(response.headers);
   p.sourceHash = headers.sourceHash; p.previewPath = headers.previewPath; p.previewToken = headers.previewToken;
-  const blob = response.data instanceof Blob ? response.data : new Blob([response.data], { type: 'application/pdf' });
-  p.objectUrl = URL.createObjectURL(blob);
-  p.pdf = await pdfjsLib.getDocument({ url: p.objectUrl }).promise;
+  p.pdf = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
   p.total = p.pdf.numPages || 1;
   const anchor = await detectPartyASignaturePlacement(p.pdf);
   p.partyAAnchor = anchor;
@@ -5182,9 +5585,14 @@ const openContractSignModal = async () => {
     await loadContractSignPreview(contract.id);
   } catch (error) {
     previewFailed = true;
+    console.error("[contracts] Failed to load sign preview:", error);
     const body = await readContractApiErrorBody(error);
     const apiErrors = Array.isArray(body?.errors) ? body.errors : [];
-    renderContractSignErrors(apiErrors.length ? apiErrors : [body?.message || "Không thể tải bản xem trước PDF để ký."]);
+    const fallbackMsg =
+      error?.code === "ECONNABORTED" || /timeout/i.test(String(error?.message || ""))
+        ? "Hết thời gian chờ tạo bản xem trước PDF. Vui lòng thử lại."
+        : error?.userMessage || "Không thể tải bản xem trước PDF để ký.";
+    renderContractSignErrors(apiErrors.length ? apiErrors : [body?.message || fallbackMsg]);
   }
 
   const savedPng = await savedSigPromise;
@@ -5432,6 +5840,7 @@ const loadContracts = async (user) => {
       Boolean(payload.can_manage) &&
       hasPermission("HR.CONTRACT_MANAGE", user) &&
       hasPermission("HR.PROFILE_MANAGE", user);
+    state.canRenew = canManageContractRenewals(user);
     state.canApprove = Boolean(payload.can_approve);
   state.canSign =
     Boolean(payload.can_sign) &&
@@ -6209,6 +6618,13 @@ const bindEvents = (user) => {
         return;
       }
 
+      const openReplacementBtn = event.target.closest("[data-open-contract-id]");
+      if (openReplacementBtn) {
+        const nextId = Number(openReplacementBtn.dataset.openContractId);
+        if (nextId > 0) openContractDetail(nextId, "info");
+        return;
+      }
+
       if (event.target.closest("#contractDetailApprove")) {
         openContractReviewModal("APPROVE");
         return;
@@ -6261,8 +6677,49 @@ const bindEvents = (user) => {
         return;
       }
 
-      if (event.target.closest("#btnSubmitContractApproval")) {
+      if (event.target.closest("#contractDetailSendToEmployee") || event.target.closest("[data-detail-send-employee]")) {
+        openContractSendEmployeeModal();
+        return;
+      }
+
+      if (event.target.closest("#btnSubmitContractApproval") || event.target.closest("#contractDetailSubmitApproval")) {
         openContractSubmitModal();
+        return;
+      }
+
+      const reworkBtn = event.target.closest("[data-rework-action]");
+      if (reworkBtn) {
+        const reworkAction = reworkBtn.dataset.reworkAction;
+        if (reworkAction === "edit-info") {
+          state.detailTab = "info";
+          state.detailEditingInfo = true;
+          renderContractDetail();
+        } else if (reworkAction === "edit-docx") {
+          state.detailTab = "file";
+          renderContractDetail();
+          openContractDetailDocxEditor();
+        } else if (reworkAction === "upload-file") {
+          state.detailTab = "file";
+          renderContractDetail();
+          window.setTimeout(() => document.getElementById("contractFileUploadInput")?.click(), 0);
+        }
+        return;
+      }
+
+      if (event.target.closest("#btnToggleContractInfoEdit")) {
+        state.detailEditingInfo = !state.detailEditingInfo;
+        renderContractDetail();
+        return;
+      }
+
+      if (event.target.closest("#btnCancelContractInfoEdit")) {
+        state.detailEditingInfo = false;
+        renderContractDetail();
+        return;
+      }
+
+      if (event.target.closest("#btnSaveInfoAndEditDocx")) {
+        saveContractDetailInfo(null, { openDocxAfter: true });
         return;
       }
 
@@ -6288,16 +6745,39 @@ const bindEvents = (user) => {
         viewContractDetailFile();
       } else if (fileAction.dataset.detailFileAction === "download") {
         downloadContractDetailFile();
+      } else if (fileAction.dataset.detailFileAction === "preview-generated") {
+        previewGeneratedDetailContract(fileAction);
+      } else if (fileAction.dataset.detailFileAction === "export-docx") {
+        exportGeneratedDetailContract("docx", fileAction);
+      } else if (fileAction.dataset.detailFileAction === "export-pdf") {
+        exportGeneratedDetailContract("pdf", fileAction);
       }
     });
 
   document
     .getElementById("modal-contract-detail")
     ?.addEventListener("change", (event) => {
-      if (event.target.id !== "contractFileUploadInput") return;
-      const file = event.target.files?.[0] || null;
-      event.target.value = "";
-      uploadContractDetailFile(file);
+      if (event.target.id === "contractFileUploadInput") {
+        const file = event.target.files?.[0] || null;
+        event.target.value = "";
+        uploadContractDetailFile(file);
+        return;
+      }
+      if (event.target.id === "contractDetailEditType") {
+        const endInput = document.getElementById("contractDetailEditEndDate");
+        if (!endInput) return;
+        const noEndDate = ["INDEFINITE", "FREELANCE"].includes(String(event.target.value || "").toUpperCase());
+        endInput.disabled = noEndDate;
+        if (noEndDate) endInput.value = "";
+      }
+    });
+
+  document
+    .getElementById("modal-contract-detail")
+    ?.addEventListener("submit", (event) => {
+      if (event.target.id === "contractDetailInfoEditForm") {
+        saveContractDetailInfo(event, { openDocxAfter: false });
+      }
     });
 
   document

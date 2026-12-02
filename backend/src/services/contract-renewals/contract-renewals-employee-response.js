@@ -15,6 +15,7 @@ import {
   insertRenewalResponseNotification,
   resolveRenewalResponseHr,
 } from "./contract-renewals-employee-notification.js";
+import { discardRenewalDraftContract } from "./contract-renewals-new-contract.js";
 
 export const submitEmployeeRenewalResponse = async (user, body = {}) => {
   const caseId = parsePositiveInt(body.case_id);
@@ -50,6 +51,7 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
            cr.status,
            cr.current_stage,
            cr.old_contract_id AS contract_id,
+           c.contract_code,
            cr.employee_id,
            cr.employee_intent,
            cr.employee_responded_at,
@@ -60,12 +62,21 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
              FROM contract_renewal_logs sent
              WHERE sent.renewal_case_id = cr.id
                AND sent.action_code = ?
-           ) AS request_sent
-         FROM contract_renewals cr
+           ) AS request_sent,
+           (
+             SELECT sent.recipient_user_id
+             FROM contract_renewal_logs sent
+             WHERE sent.renewal_case_id = cr.id
+               AND sent.action_code = ?
+             ORDER BY sent.id DESC
+             LIMIT 1
+           ) AS request_recipient_user_id
+          FROM contract_renewals cr
          INNER JOIN employees e ON e.id = cr.employee_id
+         LEFT JOIN contracts c ON c.id = cr.old_contract_id
          WHERE cr.id = ? AND cr.employee_id = ? AND cr.is_open = 1
          FOR UPDATE`,
-        [INTENT_REQUEST_ACTION_CODE, caseId, employeeId],
+        [INTENT_REQUEST_ACTION_CODE, INTENT_REQUEST_ACTION_CODE, caseId, employeeId],
       );
     } catch (error) {
       if (isSchemaMissingError(error)) {
@@ -78,26 +89,47 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
     }
 
     const row = rows[0];
+    const actorUserId = Number(user?.user_id ?? user?.id) || null;
     if (!row) {
       throw fail("Không tìm thấy yêu cầu tái ký của bạn", 404);
     }
     if (!Number(row.request_sent)) {
       throw fail("Yêu cầu xác nhận nguyện vọng chưa được gửi", 409);
     }
+    if (
+      row.request_recipient_user_id &&
+      Number(row.request_recipient_user_id) !== actorUserId
+    ) {
+      throw fail("Yêu cầu tái ký này không được gửi cho tài khoản của bạn", 403);
+    }
     if (row.employee_responded_at) {
       throw fail("Yêu cầu tái ký này đã được phản hồi", 409);
     }
 
-    const actorUserId = Number(user?.user_id ?? user?.id) || null;
+    const hr = await resolveRenewalResponseHr(connection, caseId);
+
     await connection.query(
       `UPDATE contract_renewals
           SET employee_intent = ?,
               employee_intent_note = ?,
               employee_responded_at = NOW(),
+              current_stage = ?,
+              current_assignee_user_id = COALESCE(?, current_assignee_user_id),
               updated_by_user_id = ?
         WHERE id = ?`,
-      [employeeIntent, note || null, actorUserId, caseId],
+      [
+        employeeIntent,
+        note || null,
+        EMPLOYEE_RESPONSE_STAGE_CODE,
+        hr?.user_id ? Number(hr.user_id) : null,
+        actorUserId,
+        caseId,
+      ],
     );
+
+    if (employeeIntent === "Không đồng ý") {
+      await discardRenewalDraftContract(connection, caseId, actorUserId);
+    }
 
     const [updatedRows] = await connection.query(
       `SELECT
@@ -112,7 +144,6 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
       [caseId],
     );
     const updated = updatedRows[0] || {};
-    const hr = await resolveRenewalResponseHr(connection, caseId);
     const comment = note ? `${employeeIntent}: ${note}` : employeeIntent;
     const payloadAfter = JSON.stringify({
       action_code: EMPLOYEE_RESPONSE_ACTION_CODE,
@@ -158,7 +189,6 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
           row.contract_id || null,
           hr?.user_id ? Number(hr.user_id) : null,
           hr?.employee_id ? Number(hr.employee_id) : null,
-          comment,
         ],
       );
     } catch (error) {
@@ -172,9 +202,22 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
     }
 
     const logId = Number(logResult.insertId);
+    await connection.query(
+      `UPDATE notifications
+          SET is_resolved = 1, is_read = 1,
+              read_at = COALESCE(read_at, NOW()),
+              resolved_at = COALESCE(resolved_at, NOW())
+        WHERE recipient_user_id = ?
+          AND type = 'CONTRACT_RENEWAL_STEP_3_INTENT_REQUEST'
+          AND target_id = ?
+          AND is_resolved = 0`,
+      [actorUserId, caseId],
+    );
     const notification = await insertRenewalResponseNotification(connection, hr, {
       caseId,
       caseCode: updated.case_code || row.case_code,
+      contractId: row.contract_id,
+      contractCode: row.contract_code || null,
       actionCode: EMPLOYEE_RESPONSE_ACTION_CODE,
       employeeId,
       employeeCode: row.employee_code,

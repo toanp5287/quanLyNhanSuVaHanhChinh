@@ -117,18 +117,29 @@ export const resolveDetailAccess = async (user, employee, caseId = null) => {
     hasPermission(permissions, "ESS.SELF_PROFILE");
   const isHr =
     inScope && hasAnyPermission(permissions, DETAIL_HR_PERMISSIONS);
+  const managerEmployeeId = Number(user.employee_id) || 0;
+  let directManagerId = Number(employee.manager_id) || 0;
+  if (caseId) {
+    const [caseRows] = await db.query(
+      `SELECT manager_employee_id_snapshot FROM contract_renewals WHERE id = ? LIMIT 1`,
+      [caseId],
+    );
+    const snapshotId = Number(caseRows[0]?.manager_employee_id_snapshot) || 0;
+    if (snapshotId > 0) directManagerId = snapshotId;
+  }
   const isManager =
-    hasAnyPermission(permissions, DETAIL_MANAGER_PERMISSIONS) &&
-    Number(user.employee_id) > 0 &&
-    Number(employee.manager_id) === Number(user.employee_id);
+    managerEmployeeId > 0 &&
+    managerEmployeeId !== employeeId &&
+    directManagerId === managerEmployeeId;
   const isCb =
     Boolean(caseId) &&
     hasAnyPermission(permissions, DETAIL_CB_PERMISSIONS) &&
     hasStage(assignments, CB_REVIEW_STAGE_CODE);
   const isApprover =
-    Boolean(caseId) &&
-    hasAnyPermission(permissions, DETAIL_APPROVAL_PERMISSIONS) &&
-    hasStage(assignments, APPROVAL_STAGE_CODE);
+    isManager ||
+    (Boolean(caseId) &&
+      hasAnyPermission(permissions, DETAIL_APPROVAL_PERMISSIONS) &&
+      hasStage(assignments, APPROVAL_STAGE_CODE));
   const isDrafter =
     Boolean(caseId) &&
     hasAnyPermission(permissions, [...DETAIL_HR_PERMISSIONS, ...DETAIL_CB_PERMISSIONS]) &&

@@ -132,7 +132,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
           </td>
           <td class="px-4 py-3 whitespace-nowrap">
             <div class="font-medium">${time(s.start_time)} - ${time(s.end_time)}</div>
-            <div class="text-xs text-on-surface-variant mt-0.5">Nghỉ: ${time(s.break_start)} - ${time(s.break_end)}</div>
+            <div class="text-xs text-on-surface-variant mt-0.5">${Number(s.has_break ?? 1) && !isBlankTimeValue(s.break_start) && !isBlankTimeValue(s.break_end) ? `Nghỉ: ${time(s.break_start)} - ${time(s.break_end)}` : "Không nghỉ giữa ca"}</div>
           </td>
           <td class="px-4 py-3 text-xs sm:text-sm">
             <div>Vào: <span class="font-medium">${time(s.checkin_start)}</span> → <span class="font-medium">${checkinEndLabel(s)}</span></div>
@@ -175,13 +175,14 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     q("#shiftCheckinEnd").value = timeInput(shift?.checkin_end) || "";
     q("#shiftCheckoutStart").value = timeInput(shift?.checkout_start) || "";
     q("#shiftCheckoutEnd").value = timeInput(shift?.checkout_end) || "";
-    q("#shiftBreakStart").value = timeInput(shift?.break_start) || "12:00";
-    q("#shiftBreakEnd").value = timeInput(shift?.break_end) || "13:30";
+    const hasBreak = shift ? Boolean(Number(shift?.has_break ?? 1)) : true;
+    q("#shiftBreakStart").value = timeInput(shift?.break_start) || (shift ? "" : "12:00");
+    q("#shiftBreakEnd").value = timeInput(shift?.break_end) || (shift ? "" : "13:30");
     q("#shiftGrace").value = shift?.grace_period_minutes ?? shift?.grace_period ?? shift?.grace_minutes ?? 15;
     q("#shiftMinOt").value = shift?.min_ot_minutes ?? 30;
     q("#shiftStandardHours").value = shift?.standard_hours ?? 8;
     q("#shiftWorkdayValue").value = String(workdayValue(shift));
-    q("#shiftHasBreak").checked = shift ? Boolean(Number(shift?.has_break ?? 1)) : true;
+    q("#shiftHasBreak").checked = hasBreak;
     q("#shiftRequireBreakPunch").checked = Boolean(Number(shift?.require_break_punch));
     q("#shiftIsOvernight").checked = Boolean(Number(shift?.is_overnight));
     q("#shiftAllowCheckoutAnytime").checked = shift
@@ -293,7 +294,13 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       }
     }
     shiftSelect.value = assign?.shift_id || "";
-    q("#assignFrom").value = assign?.effective_from || new Date().toISOString().slice(0, 10);
+    const todayVn = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    q("#assignFrom").value = assign?.effective_from || todayVn;
     q("#assignTo").value = assign?.effective_to || "";
     q("#assignFormTitle").textContent = assign ? "Sửa phân ca" : "Phân ca nhân viên";
     q("#assignFormWrap")?.classList.remove("hidden");
@@ -402,7 +409,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       <td class="px-2 py-2"><input data-field="cap" type="number" min="0" max="1" step="0.05" placeholder="Không giới hạn" value="${escapeHtml(tier.workday_cap ?? "")}" class="w-28 rounded border px-2 py-1" /></td>
       <td class="px-2 py-2"><input data-field="label" maxlength="255" value="${escapeHtml(tier.label || "")}" class="w-40 rounded border px-2 py-1" /></td>
       <td class="px-2 py-2"><button type="button" data-remove-penalty class="text-error hover:underline">Xóa</button></td>
-    </tr > `;
+    </tr>`;
 
   const renderPenaltyTiers = (tiers = []) => {
     const body = q("#penaltyTiersBody");
@@ -412,12 +419,12 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
 
   const readPenaltyTiers = () =>
     qa("[data-penalty-tier]").map((row, index) => {
-      const field = (name) => row.querySelector(`[data - field="${name}"]`)?.value ?? "";
+      const field = (name) => row.querySelector(`[data-field="${name}"]`)?.value ?? "";
       const min = Math.max(1, Math.floor(Number(field("min")) || 1));
       const to = String(field("max")).trim();
       const cap = String(field("cap")).trim();
       return {
-        id: String(row.dataset.tierId || "").trim() || `tier_${index + 1} `,
+        id: String(row.dataset.tierId || "").trim() || `tier_${index + 1}`,
         label: String(field("label")).trim(),
         min_minutes: min,
         max_minutes: to === "" ? null : Math.max(min, Math.floor(Number(to) || min)),
@@ -458,8 +465,8 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
         return [];
       }
     })(),
-    grace_minutes: Number(q("#policyGrace").value || 5),
-    grace_late_minutes: Number(q("#policyGrace").value || 5),
+    grace_minutes: Number(q("#penaltyGraceMinutes")?.value ?? q("#policyGrace")?.value ?? 5),
+    grace_late_minutes: Number(q("#penaltyGraceMinutes")?.value ?? q("#policyGrace")?.value ?? 5),
     late_penalty_rules: readPenaltyTiers(),
     late_penalty: {
       enabled: true,
@@ -498,9 +505,9 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
         });
         const data = res.data?.data || {};
         resultEl.textContent = data.note
-          ? `${data.amount ? `${Number(data.amount).toLocaleString("vi-VN")}đ • ` : ""}${data.note} `
+          ? `${data.amount ? `${Number(data.amount).toLocaleString("vi-VN")}đ • ` : ""}${data.note}`
           : "Không có bậc phạt phù hợp.";
-        resultEl.className = `text - sm font - semibold ${data.matched ? "text-primary" : "text-on-surface-variant"} `;
+        resultEl.className = `text-sm font-semibold ${data.matched ? "text-primary" : "text-on-surface-variant"}`;
       } catch (err) {
         resultEl.textContent = apiErrorMessage(err);
         resultEl.className = "text-sm font-semibold text-error";
@@ -538,10 +545,16 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
   };
 
   const fillPenaltyRules = (data = state.penaltyRules) => {
-    if (!data) return;
-    q("#policyGrace").value = data.grace_minutes ?? 5;
-    q("#policyPenaltyEnabled").checked = true;
-    renderPenaltyTiers(data.late_penalty_rules || []);
+    q("#penaltyRoleHint")?.classList.toggle("hidden", canManagePenaltyRules);
+    const defaultPolicy = state.policies.find((p) => Number(p.is_default)) || state.policies[0] || null;
+    const fallbackRules = defaultPolicy?.rules || defaultPolicy?.rules_json || {};
+    const grace = data?.grace_minutes ?? fallbackRules.grace_minutes ?? fallbackRules.grace_late_minutes ?? 5;
+    const tiers = data?.late_penalty_rules || fallbackRules.late_penalty_rules || DEFAULT_PENALTY_RULES;
+    if (q("#penaltyGraceMinutes")) q("#penaltyGraceMinutes").value = grace;
+    if (q("#policyGrace")) q("#policyGrace").value = grace;
+    if (q("#policyPenaltyEnabled")) q("#policyPenaltyEnabled").checked = true;
+    renderPenaltyTiers(tiers);
+    previewPenalty();
   };
 
   const fillKioskConfigForm = () => {
@@ -612,11 +625,11 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
 
     if (delBtn) {
       const shift = state.shifts.find((s) => String(s.id) === String(delBtn.dataset.delShift));
-      const label = shift ? `${shift.code} - ${shift.name} ` : `#${delBtn.dataset.delShift} `;
-      if (!window.confirm(`Xóa ca làm việc "${label}" ?\n\nNếu ca đã được phân công hoặc đã phát sinh dữ liệu chấm công, hệ thống sẽ từ chối xóa(hãy chuyển sang "Ngừng áp dụng").`)) return;
+      const label = shift ? `${shift.code} - ${shift.name}` : `#${delBtn.dataset.delShift}`;
+      if (!window.confirm(`Xóa ca làm việc "${label}"?\n\nNếu ca đã được phân công hoặc đã phát sinh dữ liệu chấm công, hệ thống sẽ từ chối xóa (hãy chuyển sang "Ngừng áp dụng").`)) return;
       try {
         setBusy(true);
-        await api.delete(`/ attendance / shifts / ${delBtn.dataset.delShift} `);
+        await api.delete(`/attendance/shifts/${delBtn.dataset.delShift}`);
         setNotice("Đã xóa ca làm việc.", "success");
         await loadShifts();
         renderShifts();
@@ -663,7 +676,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     };
     try {
       setBusy(true);
-      if (id) await api.put(`/ attendance / shifts / ${id} `, payload);
+      if (id) await api.put(`/attendance/shifts/${id}`, payload);
       else await api.post("/attendance/shifts", payload);
       setNotice(id ? "Đã cập nhật ca làm việc." : "Đã tạo ca làm việc.", "success");
       closeShiftForm();
@@ -705,8 +718,8 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       if (!window.confirm("Xóa phân ca này?")) return;
       try {
         setBusy(true);
-        await api.delete(`/ attendance / shift - assignments / ${delBtn.dataset.delAssign} `);
-        setNotice("Đã xóa phân ca.", "success");
+        const res = await api.delete(`/attendance/shift-assignments/${delBtn.dataset.delAssign}`);
+        setNotice(res.data?.message || "Đã xóa phân ca.", "success");
         await loadAssignments();
         renderAssignments();
       } catch (err) {
@@ -729,9 +742,10 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     };
     try {
       setBusy(true);
-      if (id) await api.put(`/ attendance / shift - assignments / ${id} `, payload);
-      else await api.post("/attendance/shift-assignments", payload);
-      setNotice(id ? "Đã cập nhật phân ca." : "Đã phân ca cho nhân viên.", "success");
+      const res = id
+        ? await api.put(`/attendance/shift-assignments/${id}`, payload)
+        : await api.post("/attendance/shift-assignments", payload);
+      setNotice(res.data?.message || (id ? "Đã cập nhật phân ca." : "Đã phân ca cho nhân viên."), "success");
       closeAssignForm();
       await loadAssignments();
       renderAssignments();
@@ -759,6 +773,10 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     previewPenalty();
   });
   q("#penaltyTiersBody")?.addEventListener("input", previewPenalty);
+  q("#penaltyGraceMinutes")?.addEventListener("input", () => {
+    if (q("#policyGrace")) q("#policyGrace").value = q("#penaltyGraceMinutes").value;
+    previewPenalty();
+  });
   q("#policyPenaltyEnabled")?.addEventListener("change", previewPenalty);
   q("#penaltyTestMinutes")?.addEventListener("input", previewPenalty);
   q("#btnSavePenaltyRules")?.addEventListener("click", async () => {
@@ -769,8 +787,9 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       setNotice(validation, "error");
       return;
     }
+    const graceValue = Number(q("#penaltyGraceMinutes")?.value ?? q("#policyGrace")?.value ?? 5);
     const payload = {
-      grace_minutes: Number(q("#policyGrace").value || 5),
+      grace_minutes: graceValue,
       late_penalty_rules: tiers,
     };
     try {
@@ -804,10 +823,10 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     }
     if (del) {
       const policy = state.policies.find((p) => String(p.id) === String(del.dataset.delPolicy));
-      if (!window.confirm(`Xóa quy chế "${policy?.code || del.dataset.delPolicy}" ? `)) return;
+      if (!window.confirm(`Xóa quy chế "${policy?.code || del.dataset.delPolicy}"?`)) return;
       try {
         setBusy(true);
-        await api.delete(`/ attendance / policies / ${del.dataset.delPolicy} `);
+        await api.delete(`/attendance/policies/${del.dataset.delPolicy}`);
         setNotice("Đã xóa quy chế tính công.", "success");
         await loadPolicies();
         renderPolicies();
@@ -845,7 +864,7 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     const id = q("#policyId").value;
     try {
       setBusy(true);
-      if (id) await api.put(`/ attendance / policies / ${id} `, payload);
+      if (id) await api.put(`/attendance/policies/${id}`, payload);
       else await api.post("/attendance/policies", payload);
       setNotice(id ? "Đã cập nhật quy chế." : "Đã tạo quy chế.", "success");
       q("#policyFormWrap")?.classList.add("hidden");
