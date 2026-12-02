@@ -2513,8 +2513,8 @@ const syncEndDateState = ({ compute = false, typeChanged = false } = {}) => {
       "hidden sm:inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2.5 py-0.5 font-label-sm text-label-sm font-medium text-on-surface-variant";
   }
   if (endHint) {
-    endHint.textContent = "Không tự động điền thời gian — vui lòng chọn ngày kết thúc thủ công.";
-    endHint.className = "mt-1 font-body-sm text-body-sm text-on-surface-variant";
+    endHint.textContent = "";
+    endHint.className = "hidden";
   }
 };
 
