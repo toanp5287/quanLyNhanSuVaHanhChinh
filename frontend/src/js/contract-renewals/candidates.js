@@ -1,13 +1,7 @@
 import api from "../../services/api.js";
 import { STATUS_META, renewalUiActions, state } from "./state.js";
 import { esc, fmtDate, fmtMoney, setText } from "./format.js";
-import {
-  openContractRenewalDetail,
-  openEmployeeView,
-  openNewContractView,
-  openOldContractView,
-  openRenewalStartPage,
-} from "./navigation.js";
+import { openContractRenewalDetail } from "./navigation.js";
 
 const statusOf = (item) => {
   const c = item?.contract || {};
@@ -67,19 +61,34 @@ const renderPagination = () => {
   }
 };
 
+const CONTRACT_TYPE_LABELS = {
+  FIXED_TERM: "Xác định thời hạn",
+  FIXED_TERM_1Y: "XĐTH 1 năm",
+  FIXED_TERM_2Y: "XĐTH 2 năm",
+  FIXED_TERM_3Y: "XĐTH 3 năm",
+  INDEFINITE: "Không XĐTH",
+  PROBATION: "Thử việc",
+  INTERNSHIP: "Thực tập",
+};
+
+const formatContractType = (value) =>
+  CONTRACT_TYPE_LABELS[String(value || "").trim().toUpperCase()] ||
+  value ||
+  "-";
+
 const renderBody = () => {
   const body = document.getElementById("crBody");
   if (!body) return;
   if (state.loading) {
-    body.innerHTML = `<tr><td colspan="9" class="px-3 py-8 text-center text-on-surface-variant">Đang tải danh sách tái ký...</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" class="px-3 py-8 text-center text-on-surface-variant">Đang tải danh sách tái ký...</td></tr>`;
     return;
   }
   if (state.error) {
-    body.innerHTML = `<tr><td colspan="9" class="px-3 py-8 text-center text-error">${esc(state.error)}</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" class="px-3 py-8 text-center text-error">${esc(state.error)}</td></tr>`;
     return;
   }
   if (!state.candidates.length) {
-    body.innerHTML = `<tr><td colspan="9" class="px-3 py-8 text-center text-on-surface-variant">Không có hợp đồng cần xem xét tái ký.</td></tr>`;
+    body.innerHTML = `<tr><td colspan="8" class="px-3 py-8 text-center text-on-surface-variant">Không có hợp đồng cần xem xét tái ký.</td></tr>`;
     return;
   }
   body.innerHTML = state.candidates
@@ -100,22 +109,32 @@ const renderBody = () => {
             ? `Quá ${Math.abs(days)} ngày`
             : `Còn ${days} ngày`;
       const count = review.definite_term_signed_count;
-      return `<tr class="hover:bg-surface-container-low/50">
-        <td class="px-3 py-2 font-medium text-primary">${esc(c.contract_code || "-")}<div class="text-label-sm text-on-surface-variant">${item.renewal_case?.case_code ? `Hồ sơ: ${esc(item.renewal_case.case_code)}` : "Chưa có hồ sơ"}</div>${item.renewal_case?.employee_responded_at ? `<div class="text-label-sm ${String(item.renewal_case.employee_intent) === "Không đồng ý" ? "text-error" : "text-primary"}">Phản hồi: ${esc(item.renewal_case.employee_intent || "-")}${item.renewal_case.employee_intent_note ? ` · ${esc(String(item.renewal_case.employee_intent_note).slice(0, 60))}` : ""}</div>` : ""}</td>
-        <td class="px-3 py-2"><div class="font-medium text-on-surface">${esc(e.full_name || "-")}</div><div class="text-label-sm text-on-surface-variant">${esc(e.employee_code || "-")}</div></td>
-        <td class="px-3 py-2 text-on-surface-variant">${esc(e.department?.name || "-")}</td>
-        <td class="px-3 py-2 text-on-surface-variant">${esc(c.contract_type || "-")}</td>
-        <td class="px-3 py-2 whitespace-nowrap">${fmtDate(c.end_date)}<div class="text-label-sm text-on-surface-variant">${esc(daysText)}</div></td>
-        <td class="px-3 py-2"><span class="inline-flex px-2 py-0.5 rounded-full text-label-sm ${meta.badge}">${esc(meta.label)}</span></td>
-        <td class="px-3 py-2 text-center">${count === null || count === undefined ? "-" : esc(count)}</td>
-        <td class="px-3 py-2 text-right whitespace-nowrap">${fmtMoney(c.signed_salary)}</td>
-        <td class="px-3 py-2"><div class="flex items-center justify-center gap-1">
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-case" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Chi tiết</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-source" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Xem HĐ cũ</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-contract" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Xem HĐ</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-surface-container-high hover:bg-surface-container-highest" data-action="view-employee" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Xem NV</button>
-          <button type="button" class="cr-action px-2 py-1 rounded text-label-sm bg-primary text-on-primary hover:bg-primary-container" data-action="${item.renewal_case?.id ? "send-intent" : "start-renewal"}" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Tái ký hợp đồng</button>
-        </div></td>
+      const caseCode = item.renewal_case?.case_code || "";
+      return `<tr class="group hover:bg-surface-container-low/50 align-top">
+        <td class="px-2.5 py-2 max-w-[165px]">
+          <div class="font-medium font-mono text-primary truncate" title="${esc(c.contract_code || "-")}">${esc(c.contract_code || "-")}</div>
+          <div class="text-label-sm text-on-surface-variant truncate" title="${esc(caseCode || "Chưa có hồ sơ")}">${caseCode ? `HS: ${esc(caseCode)}` : "Chưa có hồ sơ"}</div>
+          ${item.renewal_case?.employee_responded_at ? `<div class="text-label-sm truncate ${String(item.renewal_case.employee_intent) === "Không đồng ý" ? "text-error" : "text-primary"}" title="${esc(item.renewal_case.employee_intent_note || item.renewal_case.employee_intent || "")}">PH: ${esc(item.renewal_case.employee_intent || "-")}</div>` : ""}
+        </td>
+        <td class="px-2.5 py-2 max-w-[200px]">
+          <div class="font-medium text-on-surface truncate" title="${esc(e.full_name || "-")}">${esc(e.full_name || "-")}</div>
+          <div class="text-label-sm text-on-surface-variant truncate" title="${esc(`${e.employee_code || "-"} · ${e.department?.name || "-"}`)}">${esc(e.employee_code || "-")} · ${esc(e.department?.name || "-")}</div>
+        </td>
+        <td class="px-2.5 py-2 text-on-surface-variant max-w-[140px]">
+          <span class="block truncate" title="${esc(formatContractType(c.contract_type))}">${esc(formatContractType(c.contract_type))}</span>
+        </td>
+        <td class="px-2.5 py-2 whitespace-nowrap">
+          <div>${fmtDate(c.end_date)}</div>
+          <div class="text-label-sm text-on-surface-variant">${esc(daysText)}</div>
+        </td>
+        <td class="px-2.5 py-2 whitespace-nowrap">
+          <span class="inline-flex px-2 py-0.5 rounded-full text-label-sm font-medium ${meta.badge}">${esc(meta.label)}</span>
+        </td>
+        <td class="px-2 py-2 text-center whitespace-nowrap">${count === null || count === undefined ? "-" : esc(count)}</td>
+        <td class="px-2.5 py-2 text-right whitespace-nowrap font-medium">${fmtMoney(c.signed_salary)}</td>
+        <td class="sticky right-0 bg-surface-container-lowest group-hover:bg-surface-container-low border-l border-surface-variant/60 px-2.5 py-2 text-center whitespace-nowrap">
+          <button type="button" class="cr-action px-2.5 py-1 rounded bg-primary text-on-primary text-label-sm font-medium hover:bg-primary-container whitespace-nowrap" data-action="view-case" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Chi tiết</button>
+        </td>
       </tr>`;
     })
     .join("");
@@ -187,35 +206,22 @@ export const bindCandidateEvents = () => {
   section.dataset.renewalBound = "1";
   state.mounted = true;
   section.addEventListener("click", async (event) => {
+    if (event.target.closest("#crOpenHistoryBtn")) {
+      event.preventDefault();
+      event.stopPropagation();
+      const { openRenewalHistoryModal } = await import(
+        "../contract-renewal-history-modal.js"
+      );
+      void openRenewalHistoryModal("PROCESSED");
+      return;
+    }
     const actionBtn = event.target.closest("[data-action]");
     if (actionBtn) {
       const action = actionBtn.getAttribute("data-action");
       const contractId = actionBtn.getAttribute("data-contract-id");
-      const employeeId = actionBtn.getAttribute("data-employee-id");
       const caseId = actionBtn.getAttribute("data-case-id");
       if (action === "view-case") {
         openContractRenewalDetail(contractId, caseId);
-        return;
-      }
-      if (action === "view-source") {
-        openOldContractView(contractId, employeeId);
-        return;
-      }
-      if (action === "view-contract") {
-        openNewContractView(contractId, caseId, employeeId);
-        return;
-      }
-      if (action === "view-employee") {
-        openEmployeeView(contractId, employeeId);
-        return;
-      }
-      if (
-        action === "send-intent" ||
-        action === "start-renewal" ||
-        action === "create-case"
-      ) {
-        openRenewalStartPage(contractId, caseId);
-        return;
       }
       return;
     }

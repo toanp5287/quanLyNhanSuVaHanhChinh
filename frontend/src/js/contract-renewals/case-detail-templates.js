@@ -103,7 +103,9 @@ const renderItems = (value) => {
   if (!items.length) {
     return `<div class="px-3 py-2 text-label-sm text-on-surface-variant">Chưa có dữ liệu</div>`;
   }
-  const keys = Object.keys(items[0]).filter((key) => !key.startsWith("payload"));
+  const keys = Object.keys(items[0]).filter(
+    (key) => !key.startsWith("payload") && key !== "completion_status",
+  );
   return `<div class="overflow-x-auto"><table class="w-full text-left text-label-sm"><thead><tr class="bg-surface-container-low">${keys.map((key) => `<th class="px-2 py-1 whitespace-nowrap">${esc(LABELS[key] || key)}</th>`).join("")}</tr></thead><tbody>${items.map((item) => `<tr class="border-t border-surface-container-high">${keys.map((key) => `<td class="px-2 py-1 align-top">${displayValue(key, item[key])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 };
 

@@ -1,5 +1,5 @@
 import api from "../../services/api.js";
-import { getCurrentUser, hasPermission } from "../../services/auth.service.js";
+import { canManageContractRenewals } from "./permissions.js";
 import { renewalUiActions, state } from "./state.js";
 import { setText } from "./format.js";
 import {
@@ -58,19 +58,34 @@ const togglePanel = (id, visible) => {
 };
 
 export const setWorkflowVisibility = (data) => {
-  const canManage = hasPermission("HR.CONTRACT_MANAGE", getCurrentUser());
+  const canManage = canManageContractRenewals();
   const processing = data?.groups?.processing_history || {};
   const currentCase = processing.current_case?.items?.[0] || {};
   const proposal = processing.approved_proposal?.items?.[0] || {};
   const hasCase = Boolean(data?.case_id);
-  const employeeAgreed = /đồng\s*ý/i.test(String(currentCase.employee_intent || ""));
+  const employeeAgreed =
+    String(currentCase.employee_intent || "").trim() === "Đồng ý";
   const employeeResponded = Boolean(
     currentCase.employee_responded_at || currentCase.employee_intent,
   );
-  const evaluationReady = hasCase && employeeResponded;
-  const proposalReady = hasCase && employeeAgreed;
+  const stageCode = String(currentCase.current_stage || "");
+  const stepMatch = stageCode.match(/STEP_(\d+)/);
+  const stepNum = stepMatch ? Number(stepMatch[1]) : 0;
+  const atEvaluationStage = stageCode.startsWith("STEP_5");
+  const evaluationReady = hasCase && employeeResponded && atEvaluationStage;
+  const proposalReady =
+    hasCase &&
+    employeeAgreed &&
+    stepNum >= 5 &&
+    stepNum <= 8;
+  const managerContinue = ["Tiếp tục tái ký", "Đề xuất tiếp tục sử dụng"].includes(
+    String(currentCase.manager_recommendation || "").trim(),
+  );
   const draftReady =
-    proposal.approval_status === "APPROVED" || Boolean(proposal.draft_status);
+    proposal.approval_status === "APPROVED" ||
+    Boolean(proposal.draft_status) ||
+    stepNum >= 9 ||
+    (employeeAgreed && managerContinue);
   togglePanel("crEvaluationPanel", canManage && evaluationReady);
   togglePanel("crProposalPanel", canManage && proposalReady);
   togglePanel("crDraftSection", canManage && draftReady);
@@ -85,10 +100,6 @@ const prepareActionButton = (data, mode) => {
   if (data?.can_create_case) {
     button.textContent = "Tái ký hợp đồng";
     button.dataset.mode = "create";
-    button.classList.remove("hidden");
-  } else if (data?.can_send_intent) {
-    button.textContent = "Gửi yêu cầu xác nhận tái ký";
-    button.dataset.mode = "intent";
     button.classList.remove("hidden");
   }
 };
@@ -177,10 +188,6 @@ export const bindSourceEvents = () => {
     }
     if (kind !== "create" || state.sourceLoading || !state.selectedSource) return;
     const { item, data } = state.selectedSource;
-    if (action.dataset.mode === "intent") {
-      renewalUiActions.openIntentForm?.(item);
-      return;
-    }
     if (data?.can_create_case && renewalUiActions.createRenewalCase) {
       await renewalUiActions.createRenewalCase(item, action);
       await refreshCurrentSource(item?.contract?.id);

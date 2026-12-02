@@ -14,7 +14,7 @@ export const CONTRACT_STATUS = {
   EXPIRING_SOON: { label: "Sắp hết hạn", classes: "bg-amber-50 text-amber-900" },
   EXPIRED: { label: "Quá hạn", classes: "bg-red-50 text-red-700" },
   TERMINATED: {
-    label: "Đã thanh lý",
+    label: "Đã chấm dứt",
     classes: "bg-surface-container-high text-on-surface-variant",
   },
   SIGNED: { label: "Đã ký chính thức", classes: "bg-emerald-50 text-emerald-800" },
@@ -29,6 +29,16 @@ export const CONTRACT_STATUS = {
     label: "Nháp",
     classes: "bg-surface-container-high text-on-surface-variant",
   },
+};
+
+export const CONTRACT_TYPE_LABELS = {
+  INTERNSHIP: "Hợp đồng thực tập",
+  PROBATION: "Hợp đồng thử việc",
+  FIXED_TERM: "Hợp đồng xác định thời hạn",
+  FIXED_TERM_1Y: "Hợp đồng xác định thời hạn 1 năm",
+  FIXED_TERM_2Y: "Hợp đồng xác định thời hạn 2 năm",
+  FIXED_TERM_3Y: "Hợp đồng xác định thời hạn 3 năm",
+  INDEFINITE: "Hợp đồng không xác định thời hạn",
 };
 
 export const ACTION_TYPE = {

@@ -7,6 +7,9 @@ import {
 } from "../services/auth.service.js";
 import { getUiAccess } from "../utils/uiAccess.js";
 import { bindFaceEnrollModal, openFaceEnrollModal } from "./home.js";
+import { RENEWAL_INTENT_NOTIFICATION_TYPE, openRenewalIntentRequest } from "./contract-renewal-employee-notification.js";
+import { EVALUATION_REQUEST_NOTIFICATION_TYPE } from "./contract-renewals/evaluation-request.js";
+import { openManagerEvaluationModal } from "./contract-renewal-manager-evaluation-modal.js";
 import {
   openMySalaryDetailDrawer,
   openSalaryDetailDrawer,
@@ -149,6 +152,7 @@ const navigate = (url) => {
   if (url.startsWith("#/")) {
     if (window.location.hash === url) {
       window.dispatchEvent(new Event("hashchange"));
+      window.dispatchEvent(new CustomEvent("hrm:renewal-route-refresh"));
     } else {
       window.location.hash = url;
     }
@@ -157,17 +161,160 @@ const navigate = (url) => {
   window.location.href = url;
 };
 
+const KNOWN_SPA_PREFIXES = [
+  "#/ho-so-ca-nhan",
+  "#/don-tu",
+  "#/duyet-don",
+  "#/hr-don-tu",
+  "#/giam-doc-don-tu",
+  "#/thanh-ly-hop-dong",
+  "#/hop-dong",
+  "#/tai-ky-hop-dong",
+  "#/contract-renewals",
+  "#/nhan-vien",
+  "#/so-do-phong-ban",
+  "#/thong-tin-noi-bo",
+  "#/cham-cong",
+  "#/diem-danh",
+  "#/quan-ly-ca-lam",
+  "#/lam-them-gio",
+  "#/lich-su-cham-cong",
+  "#/giai-trinh-di-muon",
+  "#/soan-van-ban",
+  "#/phan-quyen",
+  "#/quan-ly-thiet-bi",
+  "#/trang-chu",
+];
+
+const isSupportedActionUrl = (url) => {
+  const raw = String(url || "").trim();
+  if (!raw) return false;
+  if (!raw.startsWith("#/")) return true;
+  return KNOWN_SPA_PREFIXES.some((prefix) => raw === prefix || raw.startsWith(`${prefix}/`) || raw.startsWith(`${prefix}?`));
+};
+
+const closeNotificationDetailModal = () => {
+  const modal = document.getElementById("hrmNotificationDetailModal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  modal.classList.remove("flex");
+  modal.innerHTML = "";
+};
+
+const formatDateTime = (value) => {
+  if (!value) return "-";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString("vi-VN");
+};
+
+const openNotificationDetailModal = (item) => {
+  if (!item) return;
+  let modal = document.getElementById("hrmNotificationDetailModal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "hrmNotificationDetailModal";
+    modal.className = "hidden fixed inset-0 z-[250] items-center justify-center bg-black/50 backdrop-blur-sm p-4";
+    modal.style.zIndex = "250";
+    document.body.appendChild(modal);
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) closeNotificationDetailModal();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !modal.classList.contains("hidden")) {
+        closeNotificationDetailModal();
+      }
+    });
+  }
+
+  const p = item.payload && typeof item.payload === "object" ? item.payload : {};
+  const metaRows = [
+    p.case_code ? ["Mã hồ sơ", p.case_code] : null,
+    p.new_contract_code || p.contract_code ? ["Mã hợp đồng", p.new_contract_code || p.contract_code] : null,
+    p.effective_date ? ["Ngày hiệu lực", p.effective_date] : null,
+    p.signed_at ? ["Thời điểm ký", p.signed_at] : null,
+    p.result ? ["Kết quả", p.result] : null,
+    p.reason ? ["Lý do", p.reason] : null,
+  ].filter(Boolean);
+
+  const pendingAction = Boolean(item.require_action && !item.is_resolved);
+  const statusTag = pendingAction
+    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800">Chưa xác nhận</span>`
+    : item.is_resolved
+      ? `<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-emerald-50 text-emerald-700">Đã xử lý</span>`
+      : `<span class="px-2 py-0.5 rounded text-[11px] font-semibold bg-surface-container-high text-on-surface-variant">Thông báo</span>`;
+  const canNavigate = isSupportedActionUrl(item.action_url);
+
+  modal.innerHTML = `
+    <div class="bg-surface-container-lowest rounded-lg shadow-2xl border border-outline-variant w-[540px] max-w-full max-h-[85vh] overflow-y-auto p-5">
+      <div class="flex items-start justify-between gap-3 pb-3 border-b border-outline-variant">
+        <div>
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
+            <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container text-on-primary-container">${escapeHtml(scopeLabel[scopeOf(item)])}</span>
+            ${statusTag}
+          </div>
+          <h3 class="mt-2 font-headline-sm text-headline-sm font-bold text-on-surface">${escapeHtml(item.title || "Thông báo")}</h3>
+          <p class="mt-0.5 text-xs text-on-surface-variant">${escapeHtml(formatDateTime(item.created_at))}</p>
+        </div>
+        <button type="button" data-notif-detail-close class="h-8 w-8 rounded border border-outline-variant flex items-center justify-center text-on-surface-variant hover:text-on-surface shrink-0" aria-label="Đóng">✕</button>
+      </div>
+      <div class="mt-4 text-sm text-on-surface whitespace-pre-line leading-relaxed">${escapeHtml(item.message || "")}</div>
+      ${
+        metaRows.length
+          ? `<div class="mt-4 rounded-lg bg-surface-container-low p-3 grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-on-surface-variant">${metaRows
+              .map(([label, val]) => `<div><span>${escapeHtml(label)}:</span> <strong class="text-on-surface">${escapeHtml(val)}</strong></div>`)
+              .join("")}</div>`
+          : ""
+      }
+      <div class="mt-5 pt-3 border-t border-outline-variant flex flex-wrap justify-end gap-2">
+        ${pendingAction ? `<button type="button" data-notif-detail-resolve class="h-9 px-4 rounded bg-emerald-700 text-white text-sm font-semibold">Xác nhận đã xử lý</button>` : ""}
+        ${canNavigate ? `<button type="button" data-notif-detail-nav class="h-9 px-4 rounded bg-primary text-on-primary text-sm font-semibold">${escapeHtml(item.action_label || "Mở trang liên quan")}</button>` : ""}
+        <button type="button" data-notif-detail-close class="h-9 px-4 rounded border border-outline-variant text-sm font-medium text-on-surface">Đóng</button>
+      </div>
+    </div>
+  `;
+
+  modal.classList.remove("hidden");
+  modal.classList.add("flex");
+  modal.querySelectorAll("[data-notif-detail-close]").forEach((btn) => {
+    btn.addEventListener("click", closeNotificationDetailModal);
+  });
+  modal.querySelector("[data-notif-detail-resolve]")?.addEventListener("click", async () => {
+    await resolveBlocking(item);
+    closeNotificationDetailModal();
+  });
+  modal.querySelector("[data-notif-detail-nav]")?.addEventListener("click", () => {
+    closeNotificationDetailModal();
+    navigate(item.action_url);
+  });
+};
+
 const handleAction = (item) => {
   if (!item) return;
+  document.getElementById("hrmNotificationDropdown")?.classList.add("hidden");
+  if (state.blocking.some((entry) => String(entry.id) === String(item.id))) {
+    state.actionDismissedId = String(item.id);
+    renderAll();
+  }
   if (
     item.type === RENEWAL_INTENT_NOTIFICATION_TYPE &&
     openRenewalIntentRequest(item)
   ) {
     return;
   }
-  if (state.blocking.some((entry) => String(entry.id) === String(item.id))) {
-    state.actionDismissedId = String(item.id);
-    renderAll();
+  if (item.type === EVALUATION_REQUEST_NOTIFICATION_TYPE && openManagerEvaluationModal(item)) return;
+  if (
+    item.type === APPROVAL_REQUEST_NOTIFICATION_TYPE &&
+    openManagerApprovalModal(item)
+  ) {
+    return;
+  }
+  if (
+    item.type === EMPLOYEE_DRAFT_REVIEW_NOTIFICATION_TYPE &&
+    openEmployeeDraftReviewModal(item)
+  ) {
+    return;
   }
   if (isFaceAlert(item)) {
     const enrollModal = document.getElementById("modal-faceid-enroll");
@@ -323,12 +470,16 @@ const renderModal = () => {
 const renderDropdown = () => {
   const dropdown = document.getElementById("hrmNotificationDropdown");
   if (!dropdown) return;
-  const items = state.notifications.slice(0, 20);
+  const items = state.notifications.slice(0, 50);
+  const pendingCount = state.notifications.filter(
+    (item) => item.require_action && !item.is_resolved,
+  ).length;
+  const unreadOnlyCount = state.notifications.filter((item) => !item.is_read).length;
   dropdown.innerHTML = `
     <div class="flex items-center justify-between px-4 py-3 border-b border-outline-variant">
       <div>
         <p class="font-bold text-on-surface">Thông báo</p>
-        <p class="text-xs text-on-surface-variant">${state.unread} chưa đọc</p>
+        <p class="text-xs text-on-surface-variant">${unreadOnlyCount} chưa đọc${pendingCount ? ` · <span class="text-amber-700 font-semibold">${pendingCount} chờ xác nhận</span>` : ""}</p>
       </div>
       ${state.unread > 0 ? '<button type="button" data-mark-all class="text-xs font-semibold text-primary hover:underline">Đánh dấu đã đọc</button>' : ""}
     </div>
@@ -359,8 +510,8 @@ const renderDropdown = () => {
     element.addEventListener("click", () => {
       const item = itemFromDom(element);
       if (!item) return;
-      markRead(item.id);
       handleAction(item);
+      void markRead(item.id);
     });
   });
 };
@@ -373,16 +524,23 @@ const itemFromDom = (element) => {
 const showToast = (item) => {
   const container = document.getElementById("hrmNotificationToasts");
   if (!container || !item || item.display_mode === "INBOX_ONLY") return;
-  const sticky = item.priority === "CRITICAL" || item.priority === "HIGH";
+  const existing = container.querySelector(`[data-toast-id="${CSS.escape(String(item.id))}"]`);
+  if (existing) existing.remove();
+  const needsConfirmation = Boolean(item.require_action && !item.is_resolved);
+  const sticky = item.priority === "CRITICAL" || item.priority === "HIGH" || needsConfirmation;
   const toast = document.createElement("div");
-  toast.className = `hrm-notif-in pointer-events-auto rounded-lg border border-outline-variant bg-surface-container-lowest shadow-xl p-3`;
+  toast.dataset.toastId = String(item.id);
+  toast.className = `hrm-notif-in pointer-events-auto rounded-lg border ${needsConfirmation ? "border-amber-400" : "border-outline-variant"} bg-surface-container-lowest shadow-xl p-3 cursor-pointer hover:bg-surface-container-low transition-colors`;
   toast.innerHTML = `
     <div class="flex items-start gap-3">
       <span class="px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
       <div class="min-w-0 flex-1">
-        <p class="font-semibold text-sm text-on-surface">${escapeHtml(item.title)}</p>
+        <div class="flex items-center gap-1.5">
+          <p class="font-semibold text-sm text-on-surface">${escapeHtml(item.title)}</p>
+          ${needsConfirmation ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">Chưa xác nhận</span>` : ""}
+        </div>
         <p class="text-xs text-on-surface-variant mt-0.5">${escapeHtml(item.message)}</p>
-        ${item.action_url ? `<button type="button" data-toast-action class="mt-2 text-xs font-bold text-primary hover:underline">${escapeHtml(item.action_label || "Xem chi tiết")}</button>` : ""}
+        ${item.action_url || item.require_action ? `<button type="button" data-toast-action class="mt-2 text-xs font-bold text-primary hover:underline">${escapeHtml(item.action_label || "Xem & xác nhận")}</button>` : ""}
       </div>
       <button type="button" data-toast-close class="text-on-surface-variant hover:text-on-surface shrink-0" aria-label="Đóng">
         <span class="material-symbols-outlined text-[18px]">close</span>
@@ -397,7 +555,9 @@ const showToast = (item) => {
     .querySelector("[data-toast-close]")
     ?.addEventListener("click", () => toast.remove());
   container.appendChild(toast);
-  window.setTimeout(() => toast.remove(), sticky ? 10000 : 5000);
+  if (!needsConfirmation) {
+    window.setTimeout(() => toast.remove(), sticky ? 10000 : 5000);
+  }
 };
 
 const isPayrollNotification = (item) =>
@@ -447,7 +607,7 @@ const markAllRead = async () => {
     state.notifications.forEach((item) => {
       item.is_read = true;
     });
-    state.unread = 0;
+    state.unread = computeUnreadCount();
     renderAll();
   } catch {
     return;
@@ -490,9 +650,13 @@ const handleResolved = (payload) => {
   state.blocking = state.blocking.filter(
     (entry) => String(entry.id) !== id && !(type && entry.type === type),
   );
-  state.notifications = state.notifications.filter(
-    (entry) => String(entry.id) !== id && !(type && entry.type === type),
+  state.notifications = state.notifications.map((entry) =>
+    String(entry.id) === id || (type && entry.type === type)
+      ? { ...entry, is_resolved: true, is_read: true }
+      : entry,
   );
+  state.unread = computeUnreadCount();
+  document.querySelector(`[data-toast-id="${CSS.escape(id)}"]`)?.remove();
   renderAll();
 };
 

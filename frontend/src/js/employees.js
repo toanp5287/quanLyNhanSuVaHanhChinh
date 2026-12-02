@@ -65,6 +65,34 @@ const GENDER_LABELS = {
   OTHER: "Khác",
 };
 
+const CONTRACT_TYPE_LABELS = {
+  INTERNSHIP: "Hợp đồng thực tập",
+  PROBATION: "Hợp đồng thử việc",
+  FIXED_TERM: "Hợp đồng xác định thời hạn",
+  FIXED_TERM_1Y: "Hợp đồng xác định thời hạn 1 năm",
+  FIXED_TERM_2Y: "Hợp đồng xác định thời hạn 2 năm",
+  FIXED_TERM_3Y: "Hợp đồng xác định thời hạn 3 năm",
+  INDEFINITE: "Hợp đồng không xác định thời hạn",
+};
+
+const formatContractType = (value) =>
+  CONTRACT_TYPE_LABELS[String(value || "").trim().toUpperCase()] ||
+  value ||
+  "—";
+
+const renderRenewalBadge = (employee) => {
+  if (!Number(employee?.has_renewed_contract)) return "";
+  const title = employee.latest_contract_code
+    ? `Đã tái ký hợp đồng ${employee.latest_contract_code}`
+    : "Đã tái ký hợp đồng";
+  return `
+    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold" title="${escapeHtml(title)}">
+      <span class="material-symbols-outlined text-[13px]">autorenew</span>
+      Đã tái ký
+    </span>
+  `;
+};
+
 const SCOPE_LABELS = {
   ALL: "Toàn công ty",
   DEPARTMENT: "Phòng ban của tôi",
@@ -465,7 +493,15 @@ const renderTable = (user) => {
             ${salaryCell(employee)}
           </td>
           <td class="px-3 py-2.5 align-top text-center">
-            ${renderStatusBadge(employee.work_status)}
+            <div class="flex flex-col items-center gap-1">
+              ${renderStatusBadge(employee.work_status)}
+              ${renderRenewalBadge(employee)}
+              ${
+                Number(employee.has_renewed_contract) && employee.latest_contract_code
+                  ? `<span class="font-mono text-[11px] text-primary">${escapeHtml(employee.latest_contract_code)}</span>`
+                  : ""
+              }
+            </div>
           </td>
           <td class="px-3 py-2.5 align-top text-center">
             ${renderFaceStatusBadge(employee)}
@@ -554,7 +590,10 @@ const openEmployeeDetail = (employee) => {
             ${escapeHtml(employee.position_title || "—")}
             ${employee.grade_level ? ` • Ngạch ${escapeHtml(employee.grade_level)}` : ""}
           </p>
-          <div class="mt-1">${renderStatusBadge(employee.work_status)}</div>
+          <div class="mt-1 flex flex-wrap items-center gap-1.5">
+            ${renderStatusBadge(employee.work_status)}
+            ${renderRenewalBadge(employee)}
+          </div>
         </div>
       </div>
 
@@ -575,6 +614,67 @@ const openEmployeeDetail = (employee) => {
         ${detailItem("Ngày vào làm", formatDate(employee.hire_date))}
         ${detailItem("Ngày nghỉ việc", formatDate(employee.resign_date))}
       </div>
+
+      ${
+        employee.latest_contract_code || Number(employee.has_renewed_contract)
+          ? `<div class="mt-space-md rounded-lg border border-surface-variant bg-surface-container-low p-space-md">
+               <div class="flex flex-wrap items-center justify-between gap-2 mb-space-sm">
+                 <span class="font-label-md text-label-md font-bold text-on-surface uppercase tracking-wide">
+                   Thông tin hợp đồng &amp; tái ký
+                 </span>
+                 ${renderRenewalBadge(employee)}
+               </div>
+               <div class="grid grid-cols-1 sm:grid-cols-2 gap-space-sm">
+                 ${detailItem("Mã hợp đồng hiện hành", `<span class="font-mono font-semibold text-primary">${escapeHtml(employee.latest_contract_code || "—")}</span>`)}
+                 ${detailItem("Loại hợp đồng", escapeHtml(formatContractType(employee.latest_contract_type)))}
+                 ${detailItem(
+                   "Thời hạn hợp đồng",
+                   employee.latest_contract_start_date
+                     ? `${formatDate(employee.latest_contract_start_date)} → ${employee.latest_contract_end_date ? formatDate(employee.latest_contract_end_date) : "Không xác định"}`
+                     : "—",
+                 )}
+                 ${detailItem("Ngày hiệu lực", formatDate(employee.latest_contract_effective_date || employee.latest_contract_start_date))}
+                 ${detailItem("Ngày ký hợp đồng", formatDateTime(employee.latest_contract_signed_at))}
+                 ${
+                   Number(employee.has_renewed_contract)
+                     ? detailItem(
+                         "Tái ký từ hợp đồng cũ",
+                         escapeHtml(
+                           employee.latest_contract_previous_code ||
+                             employee.latest_renewal_old_contract_code ||
+                             "—",
+                         ),
+                       )
+                     : ""
+                 }
+                 ${
+                   employee.latest_renewal_case_code
+                     ? detailItem("Mã hồ sơ tái ký", `<span class="font-mono">${escapeHtml(employee.latest_renewal_case_code)}</span>`)
+                     : ""
+                 }
+                 ${
+                   employee.latest_renewal_completed_at
+                     ? detailItem("Hoàn tất tái ký lúc", formatDateTime(employee.latest_renewal_completed_at))
+                     : ""
+                 }
+                 ${
+                   state.showSalary &&
+                   employee.latest_contract_signed_salary !== null &&
+                   employee.latest_contract_signed_salary !== undefined
+                     ? detailItem("Lương ký HĐ", formatCurrency(employee.latest_contract_signed_salary))
+                     : ""
+                 }
+                 ${
+                   state.showSalary &&
+                   employee.latest_contract_insurance_salary !== null &&
+                   employee.latest_contract_insurance_salary !== undefined
+                     ? detailItem("Lương BHXH HĐ", formatCurrency(employee.latest_contract_insurance_salary))
+                     : ""
+                 }
+               </div>
+             </div>`
+          : ""
+      }
 
       ${
         state.showSalary

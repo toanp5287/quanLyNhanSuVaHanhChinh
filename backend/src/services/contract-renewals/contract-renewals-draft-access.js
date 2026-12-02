@@ -3,11 +3,13 @@ import { hasAnyPermission } from "../../utils/helper.js";
 import {
   buildScopeClause,
   fail,
+  isContinueEvaluationResult,
   normalizeText,
 } from "./contract-renewals-common.js";
 import { assertStageActor } from "./contract-renewals-proposals-access.js";
 import {
   DRAFT_PERMISSIONS,
+  DRAFTER_PERMISSIONS,
   fileGroupCode,
 } from "./contract-renewals-draft-common.js";
 import { schemaFailure } from "./contract-renewals-proposals-common.js";
@@ -21,6 +23,8 @@ const CASE_FIELDS = `
   cr.approval_status,
   cr.approved_at,
   cr.employee_id,
+  cr.employee_intent,
+  cr.manager_recommendation,
   cr.draft_status,
   cr.employee_review_status,
   cr.sign_status,
@@ -55,8 +59,15 @@ export const loadCaseForDraft = async (connection, caseId, user, lock = true) =>
 };
 
 export const assertApprovedProposal = (row) => {
-  if (normalizeText(row.approval_status) !== "APPROVED") {
-    throw fail("Đề xuất chưa được phê duyệt để soạn thảo hợp đồng.", 409);
+  const approval = normalizeText(row.approval_status);
+  if (approval === "REJECTED") {
+    throw fail("Đề xuất tái ký đã bị từ chối.", 409);
+  }
+  const managerApproved =
+    normalizeText(row.employee_intent) === "Đồng ý" &&
+    isContinueEvaluationResult(row.manager_recommendation);
+  if (approval !== "APPROVED" && !managerApproved) {
+    throw fail("Hồ sơ chưa được quản lý đề xuất tiếp tục tái ký hoặc chưa được phê duyệt.", 409);
   }
 };
 

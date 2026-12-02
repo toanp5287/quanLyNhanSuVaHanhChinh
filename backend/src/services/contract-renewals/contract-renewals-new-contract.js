@@ -5,6 +5,7 @@ import {
 import { insertDraftLog } from "./contract-renewals-draft-access.js";
 import {
   fail,
+  isContinueEvaluationResult,
   normalizeText,
 } from "./contract-renewals-common.js";
 import { schemaFailure } from "./contract-renewals-proposals-common.js";
@@ -12,7 +13,7 @@ import { schemaFailure } from "./contract-renewals-proposals-common.js";
 const CASE_SQL = `
   SELECT cr.id AS case_id, cr.case_code, cr.employee_id,
          cr.old_contract_id, cr.new_contract_id,
-         cr.approval_status,
+         cr.approval_status, cr.employee_intent, cr.manager_recommendation,
          cr.proposed_contract_type,
          DATE_FORMAT(cr.proposed_start_date, '%Y-%m-%d') AS proposed_start_date,
          DATE_FORMAT(cr.proposed_end_date, '%Y-%m-%d') AS proposed_end_date,
@@ -117,8 +118,12 @@ const promoteDraftContract = async (connection, row, contract, actorUserId) => {
 export const ensureRenewalContract = async (connection, caseId, actorUserId) => {
   try {
     const row = await loadCase(connection, caseId);
-    if (normalizeText(row.approval_status) !== "APPROVED") {
-      throw fail("Đề xuất chưa được phê duyệt để tạo hợp đồng mới.", 409);
+    const approval = normalizeText(row.approval_status);
+    const managerApproved =
+      normalizeText(row.employee_intent) === "Đồng ý" &&
+      isContinueEvaluationResult(row.manager_recommendation);
+    if (approval === "REJECTED" || (approval !== "APPROVED" && !managerApproved)) {
+      throw fail("Hồ sơ chưa đủ điều kiện phê duyệt để tạo hợp đồng mới.", 409);
     }
     if (row.new_contract_id) {
       const [existingRows] = await connection.query(
@@ -247,6 +252,12 @@ export const activateRenewalContract = async (
         signatures.EMPLOYEE?.signer_name || null,
         contractId,
       ],
+    );
+    await connection.query(
+      `UPDATE contracts
+          SET superseded_at = COALESCE(superseded_at, NOW())
+        WHERE id = ?`,
+      [row.old_contract_id],
     );
     const salaryUpdated = effectiveDate <= new Date().toISOString().slice(0, 10);
     if (salaryUpdated) {

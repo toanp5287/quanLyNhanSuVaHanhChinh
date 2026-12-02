@@ -1,4 +1,5 @@
 import {
+  EVALUATION_STAGE_CODE,
   buildScopeClause,
   fail,
   normalizeText,
@@ -18,6 +19,11 @@ const CASE_FIELDS = `
   cr.status AS case_status,
   cr.current_stage,
   cr.proposal_status,
+  cr.employee_id,
+  cr.old_contract_id,
+  COALESCE(cr.manager_employee_id_snapshot, e.manager_id) AS direct_manager_employee_id,
+  e.employee_code,
+  e.full_name AS employee_name,
   cr.proposed_signed_salary,
   cr.proposed_insurance_salary,
   cr.proposed_allowances_json,
@@ -26,12 +32,32 @@ const CASE_FIELDS = `
   cr.detected_by_user_id,
   cr.current_assignee_user_id,
   DATE_FORMAT(cr.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
+  c.contract_code,
   c.signed_salary,
   c.insurance_salary
 `;
 
-export const loadCaseForProposal = async (connection, caseId, user) => {
-  const scope = buildScopeClause(user);
+export const loadCaseForProposal = async (
+  connection,
+  caseId,
+  user,
+  options = {},
+) => {
+  let scopeClause;
+  let scopeParams;
+  if (options.directManagerOnly) {
+    const managerEmployeeId = Number(user?.employee_id || 0);
+    if (!managerEmployeeId) {
+      throw fail("Tài khoản chưa liên kết hồ sơ nhân sự để xác định quản lý trực tiếp.", 403);
+    }
+    scopeClause =
+      "COALESCE(cr.manager_employee_id_snapshot, e.manager_id) = ? AND cr.employee_id <> ?";
+    scopeParams = [managerEmployeeId, managerEmployeeId];
+  } else {
+    const scope = buildScopeClause(user);
+    scopeClause = scope.clause;
+    scopeParams = scope.params;
+  }
   const [rows] = await connection.query(
     `SELECT ${CASE_FIELDS}
        FROM contract_renewals cr
@@ -42,12 +68,25 @@ export const loadCaseForProposal = async (connection, caseId, user) => {
         AND COALESCE(cr.completion_status, '') <> 'COMPLETED'
         AND cr.employee_intent = 'Đồng ý'
         AND cr.employee_responded_at IS NOT NULL
-        AND ${scope.clause}
+        AND cr.current_stage IN (?, ?, ?, ?)
+        AND ${scopeClause}
       FOR UPDATE`,
-    [caseId, ...scope.params],
+    [
+      caseId,
+      EVALUATION_STAGE_CODE,
+      PROPOSAL_STAGE_CODE,
+      "STEP_7_CB_REVIEW",
+      "STEP_8_APPROVAL",
+      ...scopeParams,
+    ],
   );
   if (!rows.length) {
-    throw fail("Không tìm thấy hồ sơ đề xuất trong phạm vi của bạn.", 404);
+    throw fail(
+      options.directManagerOnly
+        ? "Chỉ quản lý trực tiếp của nhân viên mới có quyền duyệt đơn tái ký này."
+        : "Không tìm thấy hồ sơ đề xuất trong phạm vi của bạn.",
+      options.directManagerOnly ? 403 : 404,
+    );
   }
   return rows[0];
 };
@@ -166,6 +205,7 @@ export const buildActorContext = (user, caseId) => ({
   actorUserId: actorIdOf(user),
   actorEmployeeId: Number(user?.employee_id) || null,
   actorRoleId: normalizeText(user?.role_id).slice(0, 30) || null,
+  actorName: normalizeText(user?.full_name || user?.username || "").slice(0, 150) || null,
 });
 
 export const runProposalWrite = async (operation, context) => {
