@@ -2,6 +2,7 @@ import api from "../services/api.js";
 import { canManageContractRenewals } from "./contract-renewals/permissions.js";
 import { LEGACY_EVALUATION_LABELS } from "./contract-renewals/evaluation-templates.js";
 import { esc, fmtDate, fmtMoney } from "./contract-renewals/format.js";
+import { openContractPreviewModal } from "./contract-preview-modal.js";
 
 const OVERLAY_ID = "contractRenewalHistoryModal";
 
@@ -171,6 +172,28 @@ const ensureOverlay = () => {
       const fileId = Number(draftFileBtn.getAttribute("data-crh-draft-file"));
       const fileName = draftFileBtn.getAttribute("data-file-name") || "hop-dong.pdf";
       if (caseId && fileId) void downloadDraftFile(caseId, fileId, fileName);
+      return;
+    }
+    const exportBtn = event.target.closest("[data-crh-export-contract]");
+    if (exportBtn) {
+      const contractId = Number(exportBtn.getAttribute("data-crh-export-contract"));
+      const format = exportBtn.getAttribute("data-export-format") || "docx";
+      const contractCode = exportBtn.getAttribute("data-contract-code") || "";
+      if (contractId) {
+        void exportGeneratedContract(contractId, format, contractCode, exportBtn);
+      }
+      return;
+    }
+    const previewBtn = event.target.closest("[data-crh-preview-contract]");
+    if (previewBtn) {
+      const contractId = Number(previewBtn.getAttribute("data-crh-preview-contract"));
+      const contractCode = previewBtn.getAttribute("data-contract-code") || "";
+      if (contractId) {
+        void openContractPreviewModal({
+          contractId,
+          contractCode,
+        });
+      }
     }
   });
 
@@ -187,25 +210,15 @@ const ensureOverlay = () => {
 };
 
 const openContractPdf = async (contractId) => {
-  try {
-    const response = await api.get(`/contracts/${contractId}/file`, {
-      responseType: "blob",
-    });
-    const blob = response.data;
-    const url = URL.createObjectURL(
-      new Blob([blob], { type: blob.type || "application/pdf" }),
-    );
-    const link = document.createElement("a");
-    link.href = url;
-    link.target = "_blank";
-    link.rel = "noopener";
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  } catch (error) {
-    window.alert(
-      error.response?.data?.message || "Không thể mở tệp hợp đồng này.",
-    );
-  }
+  await openContractPreviewModal({
+    contractId,
+    subtitle: "Tệp hợp đồng đã lưu trong hệ thống",
+    customFetch: () =>
+      api.get(`/contracts/${contractId}/file`, {
+        responseType: "blob",
+        params: { _: Date.now() },
+      }),
+  });
 };
 
 const downloadDraftFile = async (caseId, fileId, fileName) => {
@@ -226,6 +239,70 @@ const downloadDraftFile = async (caseId, fileId, fileName) => {
     window.alert(
       error.response?.data?.message || "Không thể tải tệp hợp đồng này.",
     );
+  }
+};
+
+const parseBlobErrorMessage = async (error, fallback) => {
+  const data = error?.response?.data;
+  if (data instanceof Blob) {
+    try {
+      const text = await data.text();
+      const parsed = JSON.parse(text);
+      if (parsed?.message) return parsed.message;
+    } catch {
+      // ignore parse failure
+    }
+  }
+  return error?.response?.data?.message || fallback;
+};
+
+const extractDownloadFileName = (headers, fallback) => {
+  const disposition = String(headers?.["content-disposition"] || "");
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      // fallback below
+    }
+  }
+  const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+  return plainMatch?.[1]?.trim() || fallback;
+};
+
+const exportGeneratedContract = async (contractId, format, contractCode, button) => {
+  const normalizedFormat = String(format || "docx").toLowerCase();
+  const originalHtml = button ? button.innerHTML : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Đang soạn file...";
+  }
+  try {
+    const response = await api.get(`/contracts/${contractId}/export`, {
+      params: { format: normalizedFormat },
+      responseType: "blob",
+    });
+    const fallbackName = `Hop-dong-${contractCode || contractId}.${normalizedFormat}`;
+    const fileName = extractDownloadFileName(response.headers, fallbackName);
+    const url = URL.createObjectURL(response.data);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  } catch (error) {
+    const message = await parseBlobErrorMessage(
+      error,
+      "Không thể soạn và xuất file hợp đồng này.",
+    );
+    window.alert(message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = originalHtml;
+    }
   }
 };
 
@@ -370,15 +447,47 @@ const renderDetailView = () => {
   const c = d.case || {};
   const emp = d.employee || {};
   const oldC = d.old_contract || {};
-  const newC = d.new_contract || null;
+  const newC =
+    c.outcome_type === "DECLINED" ||
+    String(d.new_contract?.status || "").toUpperCase() === "CANCELLED"
+      ? null
+      : d.new_contract || null;
   const evalItems =
     c.manager_evaluation_items && typeof c.manager_evaluation_items === "object"
       ? Object.entries(c.manager_evaluation_items).filter(([, v]) => String(v || "").trim())
       : [];
 
+  const renderExportActions = (contractId, contractCode, accentEmerald) => {
+    if (!contractId) return "";
+    const viewCls = accentEmerald
+      ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+      : "border-primary bg-primary text-on-primary hover:opacity-90";
+    const docxCls = accentEmerald
+      ? "border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+      : "border-primary/30 bg-primary/5 text-primary hover:bg-primary/10";
+    const pdfCls = accentEmerald
+      ? "border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50"
+      : "border-surface-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low";
+    return `
+      <div class="flex flex-wrap items-center gap-1.5 pt-1">
+        <button type="button" data-crh-preview-contract="${esc(contractId)}" data-contract-code="${esc(contractCode || "")}" class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${viewCls}">
+          <span class="material-symbols-outlined text-[14px]">visibility</span>
+          <span>Xem file</span>
+        </button>
+        <button type="button" data-crh-export-contract="${esc(contractId)}" data-export-format="docx" data-contract-code="${esc(contractCode || "")}" class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${docxCls}">
+          <span class="material-symbols-outlined text-[14px]">description</span>
+          <span>Xuất Word (.docx)</span>
+        </button>
+        <button type="button" data-crh-export-contract="${esc(contractId)}" data-export-format="pdf" data-contract-code="${esc(contractCode || "")}" class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${pdfCls}">
+          <span class="material-symbols-outlined text-[14px]">picture_as_pdf</span>
+          <span>Xuất PDF</span>
+        </button>
+      </div>`;
+  };
+
   const renderFilesList = (files, contractId, isDraft) => {
     if (!files?.length) {
-      return `<div class="text-xs text-on-surface-variant italic">Chưa có tệp đính kèm được lưu.</div>`;
+      return "";
     }
     return files
       .map(
@@ -511,6 +620,7 @@ const renderDetailView = () => {
           <div class="mt-2.5 pt-2 border-t border-surface-variant/60 space-y-1.5">
             <div class="text-[11px] font-semibold text-on-surface-variant">Tệp hợp đồng cũ</div>
             ${renderFilesList(oldC.files, oldC.id, false)}
+            ${renderExportActions(oldC.id, oldC.contract_code, false)}
           </div>
         </div>
 
@@ -538,6 +648,7 @@ const renderDetailView = () => {
                 <div class="mt-2.5 pt-2 border-t border-emerald-200/70 space-y-1.5">
                   <div class="text-[11px] font-semibold text-emerald-900">Tệp hợp đồng mới</div>
                   ${renderFilesList(newC.files, newC.id, true)}
+                  ${renderExportActions(newC.id, newC.contract_code, true)}
                 </div>`
               : `<div class="py-6 text-center text-xs text-on-surface-variant">Hồ sơ này không tạo hợp đồng mới (${esc(c.outcome_label)}). Hợp đồng cũ và toàn bộ lịch sử được bảo toàn.</div>`
           }
@@ -597,9 +708,15 @@ const render = () => {
   overlay.innerHTML = `
     <div class="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-surface-container-lowest shadow-2xl">
       <div class="flex shrink-0 items-start justify-between gap-space-md border-b border-outline-variant px-space-lg py-space-md">
-        <div class="min-w-0">
-          <h2 class="truncate font-headline-md text-headline-md text-on-surface">${esc(title)}</h2>
-          <p class="mt-0.5 truncate font-body-sm text-body-sm text-on-surface-variant">${esc(subtitle)}</p>
+        <div class="flex min-w-0 items-start gap-2.5">
+          <button type="button" ${state.mode === "DETAIL" ? "data-crh-back" : "data-crh-close"} class="mt-0.5 inline-flex h-8 shrink-0 items-center gap-1 rounded border border-surface-variant bg-surface-container-lowest px-2.5 text-xs font-medium text-on-surface hover:bg-surface-container-low">
+            <span class="material-symbols-outlined text-[16px]">arrow_back</span>
+            <span>Quay lại</span>
+          </button>
+          <div class="min-w-0">
+            <h2 class="truncate font-headline-md text-headline-md text-on-surface">${esc(title)}</h2>
+            <p class="mt-0.5 truncate font-body-sm text-body-sm text-on-surface-variant">${esc(subtitle)}</p>
+          </div>
         </div>
         <button type="button" data-crh-close class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-on-surface-variant hover:bg-surface-container-high" aria-label="Đóng">
           <span class="material-symbols-outlined">close</span>

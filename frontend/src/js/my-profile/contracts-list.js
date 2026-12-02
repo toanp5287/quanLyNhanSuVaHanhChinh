@@ -46,36 +46,43 @@ const renderContracts = (rows) => {
         .map((row) => {
           const contractId = Number(row.id);
           const signedAt = formatDate(row.official?.signed_at || row.signed_at);
-          const hasFile = Boolean(row.official?.file_name);
           const superseded = isSupersededRow(row);
           const renewed = isRenewedContractRow(row);
           const renewalMetaHtml = superseded
             ? row.renewed_to_contract_code
-              ? `<span class="block text-primary font-medium mt-0.5">Đã tái ký sang ${escapeHtml(row.renewed_to_contract_code)}</span>`
+              ? `<span class="block text-primary font-medium mt-0.5">Hợp đồng cũ · Đã tái ký sang ${escapeHtml(row.renewed_to_contract_code)}</span>`
               : `<span class="block text-on-surface-variant mt-0.5">Hợp đồng cũ đã được tái ký</span>`
             : renewed
-              ? `<span class="block text-emerald-700 font-medium mt-0.5">Hợp đồng tái ký${row.previous_contract_code ? ` từ ${escapeHtml(row.previous_contract_code)}` : ""}${row.effective_date ? ` · Hiệu lực từ ${formatDate(row.effective_date)}` : ""}</span>`
+              ? `<span class="block text-emerald-700 font-medium mt-0.5">Hợp đồng mới (tái ký${row.previous_contract_code ? ` từ ${escapeHtml(row.previous_contract_code)}` : ""})${row.effective_date ? ` · Hiệu lực từ ${formatDate(row.effective_date)}` : ""}</span>`
               : "";
-          const actionHtml = hasFile
-            ? `<div class="flex items-center gap-1.5">
+          const actionHtml = `<div class="flex flex-wrap items-center gap-1.5">
                   <button
-                    class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1"
+                    class="h-8 px-space-sm rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1"
                     data-view-my-contract="${contractId}"
                     type="button"
                   >
                     <span class="material-symbols-outlined text-[16px]">visibility</span>
-                    Xem
+                    Xem file
                   </button>
                   <button
-                    class="h-8 px-space-sm rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1"
+                    class="h-8 px-space-sm rounded border border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1"
                     data-download-my-contract="${contractId}"
+                    data-export-format="docx"
                     type="button"
                   >
-                    <span class="material-symbols-outlined text-[16px]">download</span>
-                    Tải
+                    <span class="material-symbols-outlined text-[16px]">description</span>
+                    Word
                   </button>
-                </div>`
-            : `<span class="text-label-sm text-on-surface-variant">Đã lưu hệ thống</span>`;
+                  <button
+                    class="h-8 px-space-sm rounded border border-surface-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label-sm text-label-sm inline-flex items-center gap-1"
+                    data-download-my-contract="${contractId}"
+                    data-export-format="pdf"
+                    type="button"
+                  >
+                    <span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                    PDF
+                  </button>
+                </div>`;
 
           return `
             <tr class="hover:bg-surface-container-low align-top ${superseded ? "opacity-80" : ""}">
@@ -141,7 +148,12 @@ export const bindMyContracts = () => {
     }
 
     if (downloadButton) {
-      downloadMyContractFile(downloadButton.dataset.downloadMyContract);
+      const format = downloadButton.dataset.exportFormat || "";
+      downloadMyContractFile(
+        downloadButton.dataset.downloadMyContract,
+        format,
+        downloadButton,
+      );
     }
   });
 

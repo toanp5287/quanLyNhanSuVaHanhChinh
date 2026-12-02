@@ -2595,6 +2595,7 @@ export const getMyOfficialContracts = async (user) => {
     LEFT JOIN contracts prev_c ON prev_c.id = c.previous_contract_id
     LEFT JOIN contract_renewals cr_new ON cr_new.id = c.renewal_case_id
     WHERE c.employee_id = ?
+      AND COALESCE(c.status, '') NOT IN ('DRAFT', 'CANCELLED')
       AND (
         EXISTS (
           SELECT 1 FROM contract_signatures cs2
@@ -2603,11 +2604,13 @@ export const getMyOfficialContracts = async (user) => {
              AND cs2.official_file_path IS NOT NULL
              AND cs2.official_file_name IS NOT NULL
         )
-        OR (c.approval_status = 'SIGNED' AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'SIGNED'))
+        OR c.approval_status = 'SIGNED'
+        OR c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'SIGNED', 'TERMINATED')
+        OR c.superseded_at IS NOT NULL
       )
     ORDER BY
       is_superseded ASC,
-      COALESCE(c.signed_at, c.created_at) DESC,
+      COALESCE(c.signed_at, c.start_date, c.created_at) DESC,
       c.id DESC`,
     [employeeId],
   );

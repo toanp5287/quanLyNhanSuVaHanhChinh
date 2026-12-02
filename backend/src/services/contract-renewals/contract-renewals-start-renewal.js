@@ -216,75 +216,15 @@ export const startRenewalFromContract = async (user, body = {}) => {
       ],
     );
     const caseId = Number(caseResult.insertId);
-    const contractCode = await makeContractCode(connection, caseId, dates.start);
-    const [draftResult] = await connection.query(
-      `INSERT INTO contracts
-        (contract_code, employee_id, contract_type, start_date, end_date,
-         signed_salary, insurance_salary, status, approval_status, note,
-         renewal_case_id, previous_contract_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'DRAFT', ?, ?, ?)`,
-      [
-        contractCode,
-        Number(oldContract.employee_id),
-        oldContract.contract_type,
-        dates.start,
-        dates.end,
-        oldContract.signed_salary,
-        oldContract.insurance_salary ?? null,
-        normalizeText(oldContract.old_note).slice(0, 20000) || null,
-        caseId,
-        contractId,
-      ],
-    );
-    const draftContractId = Number(draftResult.insertId);
-    let inheritedFileId = null;
-    if (oldContract.old_file_path) {
-      const [fileResult] = await connection.query(
-        `INSERT INTO contract_files
-          (contract_id, renewal_case_id, version_no, file_name, stored_name,
-           file_path, file_ext, mime_type, file_size, uploaded_by,
-           uploaded_by_user_id, file_category, file_group_code,
-           is_current, checksum_sha256, note)
-         VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT_REFERENCE', 'RENEWAL_DRAFT', 1, ?, ?)`,
-        [
-          draftContractId,
-          caseId,
-          oldContract.old_file_name,
-          oldContract.old_stored_name || oldContract.old_file_name,
-          oldContract.old_file_path,
-          oldContract.old_file_ext || null,
-          oldContract.old_mime_type || null,
-          oldContract.old_file_size || null,
-          oldContract.old_uploaded_by || null,
-          actor.actorUserId,
-          oldContract.old_checksum || null,
-          `Kế thừa từ hợp đồng ${oldContract.contract_code}; không thay đổi file gốc.`,
-        ],
-      );
-      inheritedFileId = Number(fileResult.insertId);
-    }
-    await connection.query(
-      "UPDATE contract_renewals SET new_contract_id = ?, updated_by_user_id = ? WHERE id = ?",
-      [draftContractId, actor.actorUserId, caseId],
-    );
     const response = {
       case_id: caseId,
       case_code: caseCode,
       status: "DETECTED",
       current_stage: "STEP_1_DETECTED",
       old_contract: inherited.contract,
-      draft_contract: {
-        id: draftContractId,
-        contract_code: contractCode,
-        status: "DRAFT",
-        approval_status: "DRAFT",
-        start_date: dates.start,
-        end_date: dates.end,
-        signed_salary: oldContract.signed_salary,
-        insurance_salary: oldContract.insurance_salary ?? null,
-      },
+      draft_contract: null,
       inherited,
-      inherited_file_id: inheritedFileId,
+      inherited_file_id: null,
       next_action: "POST /contract-renewals/intent-requests",
     };
     await insertDraftLog(connection, {
@@ -294,9 +234,9 @@ export const startRenewalFromContract = async (user, body = {}) => {
       actionCode: "RENEWAL_STARTED_FROM_CONTRACT",
       fromStatus: null,
       toStatus: "DETECTED",
-      relatedContractId: draftContractId,
-      relatedFileId: inheritedFileId,
-      comment: `Bắt đầu tái ký từ hợp đồng ${oldContract.contract_code}; tạo dự thảo ${contractCode}, giữ nguyên hợp đồng gốc.`,
+      relatedContractId: contractId,
+      relatedFileId: null,
+      comment: `Bắt đầu hồ sơ tái ký ${caseCode} từ hợp đồng ${oldContract.contract_code}; chưa tạo hợp đồng mới cho tới khi nhân viên đồng ý và quản lý trực tiếp phê duyệt.`,
       payloadAfter: response,
     });
     return response;
