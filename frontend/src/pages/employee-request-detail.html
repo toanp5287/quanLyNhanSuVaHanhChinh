@@ -44,13 +44,21 @@
     </div>
 
     <div class="flex flex-col gap-space-lg hidden" id="employeeRequestDetailContent">
+      <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-primary/30 p-space-md" id="detailProgressSection">
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-sm">
+          <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Tiến trình duyệt đơn</h2>
+          <span class="font-label-sm text-label-sm text-on-surface-variant" id="detailProgressSubtitle">Nhân viên gửi đơn → Trưởng phòng tiếp nhận → Giám đốc ký duyệt</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-space-sm" id="detailProgressSteps"></div>
+      </section>
+
       <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md">
         <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
           <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">Thông tin đơn</h2>
           <span class="font-label-sm text-label-sm text-on-surface-variant" id="employeeRequestDetailUpdatedAt"></span>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-space-md">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-space-md">
           <div>
             <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Loại đơn</p>
             <p class="font-body-md text-body-md text-on-surface font-semibold" id="detailType">—</p>
@@ -62,14 +70,6 @@
           <div>
             <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Phòng ban (lúc gửi)</p>
             <p class="font-body-md text-body-md text-on-surface font-semibold" id="detailDepartment">—</p>
-          </div>
-          <div>
-            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ngày bắt đầu</p>
-            <p class="font-body-md text-body-md text-on-surface font-semibold" id="detailStartDate">—</p>
-          </div>
-          <div>
-            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ngày kết thúc</p>
-            <p class="font-body-md text-body-md text-on-surface font-semibold" id="detailEndDate">—</p>
           </div>
           <div>
             <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Ngày gửi</p>
@@ -112,6 +112,17 @@
             id="detailDocumentContent"
           ></div>
         </div>
+      </section>
+
+      <section
+        class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"
+        id="detailAttachmentSection"
+      >
+        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
+          <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface" id="detailAttachmentHeading">File đính kèm</h2>
+          <span class="font-label-sm text-label-sm text-on-surface-variant" id="detailAttachmentCount"></span>
+        </div>
+        <div class="flex flex-col gap-space-xs" id="detailAttachmentList"></div>
       </section>
 
       <section
@@ -374,14 +385,6 @@
         </div>
       </section>
 
-      <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md">
-        <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
-          <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">File đính kèm</h2>
-          <span class="font-label-sm text-label-sm text-on-surface-variant" id="detailAttachmentCount"></span>
-        </div>
-        <div class="flex flex-col gap-space-xs" id="detailAttachmentList"></div>
-      </section>
-
       <section
         class="hidden bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"
         id="detailSignaturesSection"
@@ -396,18 +399,13 @@
       </section>
 
       <section
-        class="bg-surface-container-lowest rounded-lg shadow-sm border border-primary/30 p-space-md"
+        class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant p-space-md"
         id="detailApprovalHistorySection"
       >
         <div class="flex items-center justify-between gap-space-sm flex-wrap mb-space-md">
-          <div>
-            <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">
-              Lịch sử duyệt các cấp trước
-            </h2>
-            <p class="font-body-sm text-body-sm text-on-surface-variant">
-              Thứ tự xử lý từ người gửi, quản lý, HR đến Giám đốc (nếu đã trình).
-            </p>
-          </div>
+          <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface">
+            Lịch sử duyệt các cấp trước
+          </h2>
           <button
             class="h-8 px-space-sm rounded border border-surface-variant text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1"
             id="btnReloadEmployeeRequestDetail"
@@ -417,7 +415,7 @@
             <span>Làm mới</span>
           </button>
         </div>
-        <div class="flex flex-col" id="detailApprovalHistory"></div>
+        <div id="detailApprovalHistory"></div>
       </section>
 
       <div
@@ -444,6 +442,10 @@
             <div
               class="hidden rounded-lg border border-error/30 bg-error-container px-space-md py-space-sm font-body-sm text-body-sm text-on-error-container"
               id="directorRejectError"
+            ></div>
+            <div
+              class="hidden rounded-lg border border-surface-variant bg-surface-container-low p-space-sm"
+              id="directorRejectSummary"
             ></div>
             <div
               class="hidden rounded-lg border border-surface-variant bg-surface-container-low p-space-sm"
@@ -504,6 +506,14 @@
               <p class="font-label-sm text-label-sm text-on-surface-variant" id="detailAttachmentViewerMeta"></p>
             </div>
             <div class="flex shrink-0 items-center gap-space-xs">
+              <button
+                class="h-8 px-space-sm rounded border border-primary/40 text-primary hover:bg-primary-fixed font-label-sm text-label-sm hidden items-center gap-1"
+                id="btnOpenDetailAttachmentNewTab"
+                type="button"
+              >
+                <span class="material-symbols-outlined text-[16px]">open_in_new</span>
+                <span>Mở tab mới</span>
+              </button>
               <button
                 class="h-8 px-space-sm rounded border border-surface-variant text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm flex items-center gap-1"
                 id="btnDownloadDetailAttachmentViewer"

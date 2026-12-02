@@ -3,9 +3,15 @@ import {
   notifyEmployee,
   notifyUsers,
   publishNotificationRow,
+  resolveLiquidationRoleNotifications,
   resolveLiquidationStageNotifications,
+  resolveRequestReadyForLiquidationNotifications,
 } from "../notifications/notification.service.js";
 import { buildEmployeeScope } from "../../utils/helper.js";
+import {
+  selectEmployeeContractSummary,
+  selectEmployeeProfileSummary,
+} from "../../utils/employeeContractSummary.js";
 import { upsertUserSignature } from "../signatures/signature.service.js";
 
 const fail = (message, status = 400) =>
@@ -583,11 +589,18 @@ export const createLiquidationRequest = async (user, payload = {}) => {
         liquidationId: result.insertId,
         employeeId,
         code,
+        sourceRequestId,
       },
     };
   }).then(({ created, notifyContext }) => {
     setImmediate(async () => {
       try {
+        if (notifyContext.sourceRequestId) {
+          await resolveRequestReadyForLiquidationNotifications(
+            db,
+            notifyContext.sourceRequestId,
+          );
+        }
         const createdNotifications = await notifyEmployee(
           db,
           notifyContext.employeeId,
@@ -714,28 +727,37 @@ export const getLiquidationRequestDetail = async (user, id) => {
   );
   if (!rows.length) throw fail("Không tìm thấy đề xuất thanh lý", 404);
 
-  const [history] = await db.query(
-    `SELECT wa.id AS id, wa.action, wa.from_status, wa.to_status, wa.comment, wa.created_at,
-             COALESCE(e.full_name, u.username) AS actor_name
-       FROM workflow_actions wa
-       LEFT JOIN users u ON u.id = wa.actor_id
-       LEFT JOIN employees e ON e.id = u.employee_id
-      WHERE wa.entity_type = 'LIQUIDATION' AND wa.entity_id = ?
-      ORDER BY wa.created_at ASC, wa.id ASC`,
-    [liquidationId],
-  );
-  const [signatures] = await db.query(
-    `SELECT id, user_id, role_id, signer_name, signature_data, stage, signed_at
-       FROM liquidation_signatures
-      WHERE liquidation_id = ?
-      ORDER BY signed_at ASC, id ASC`,
-    [liquidationId],
-  );
+  const request = normalizeLiquidationRow(rows[0]);
+  const [historyResult, signaturesResult, employeeProfile, contractSummary] =
+    await Promise.all([
+      db.query(
+        `SELECT wa.id AS id, wa.action, wa.from_status, wa.to_status, wa.comment, wa.created_at,
+                COALESCE(e.full_name, u.username) AS actor_name
+           FROM workflow_actions wa
+           LEFT JOIN users u ON u.id = wa.actor_id
+           LEFT JOIN employees e ON e.id = u.employee_id
+          WHERE wa.entity_type = 'LIQUIDATION' AND wa.entity_id = ?
+          ORDER BY wa.created_at ASC, wa.id ASC`,
+        [liquidationId],
+      ),
+      db.query(
+        `SELECT id, user_id, role_id, signer_name, signature_data, stage, signed_at
+           FROM liquidation_signatures
+          WHERE liquidation_id = ?
+          ORDER BY signed_at ASC, id ASC`,
+        [liquidationId],
+      ),
+      selectEmployeeProfileSummary(db, request.employee_id, user),
+      selectEmployeeContractSummary(db, request.employee_id, user),
+    ]);
 
   return {
-    request: normalizeLiquidationRow(rows[0]),
-    history,
-    signatures,
+    request,
+    history: historyResult[0],
+    signatures: signaturesResult[0],
+    employee_profile: employeeProfile,
+    current_contract: contractSummary.current_contract,
+    contracts: contractSummary.contracts,
   };
 };
 
@@ -1015,6 +1037,7 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
             })),
           );
         } else if (act === "HR_CHECK" && ns === "PENDING_HR") {
+          await resolveLiquidationRoleNotifications(db, lid, ["HR_ADMIN"]);
           processNotifications.push(
             ...(await notifyRoles(db, ["OFFICE_ADMIN"], {
               type: "LIQUIDATION_PENDING_HR",
@@ -1029,6 +1052,7 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
             })),
           );
         } else if (act === "ADMIN_CHECK" && ns === "PENDING_HR") {
+          await resolveLiquidationRoleNotifications(db, lid, ["OFFICE_ADMIN"]);
           processNotifications.push(
             ...(await notifyRoles(db, ["HR_ADMIN"], {
               type: "LIQUIDATION_PENDING_HR",
@@ -1084,6 +1108,7 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
                   : "Đề xuất thanh lý bị từ chối",
               message: `Đề xuất thanh lý ${code} đã ${ns === "COMPLETED" ? "hoàn tất" : "bị từ chối"}.`,
               priority: "MEDIUM",
+              display_mode: "INBOX_ONLY",
               action_url: `#/chi-tiet-thanh-ly/${lid}`,
               action_label: "Xem chi tiết thanh lý",
               dedupe_key: `LIQUIDATION_RESULT:${lid}:${ns}`,
@@ -1097,6 +1122,7 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
                   : `Từ chối thanh lý ${code}`,
               message: `Đề xuất thanh lý ${code} của ${employeeName} đã ${ns === "COMPLETED" ? "hoàn tất thanh lý hợp đồng" : "bị từ chối"}.`,
               priority: "MEDIUM",
+              display_mode: "INBOX_ONLY",
               action_url: `#/chi-tiet-thanh-ly/${lid}`,
               action_label: "Xem hồ sơ thanh lý",
               dedupe_key: `LIQUIDATION_RESULT_STAFF:${lid}:${ns}`,

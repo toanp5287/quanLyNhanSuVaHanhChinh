@@ -66,7 +66,6 @@
             >
               <option value="">Loại đơn: Tất cả</option>
               <option value="RESIGNATION">Đơn xin nghỉ việc</option>
-              <option value="TEMPORARY_LEAVE">Đơn xin tạm nghỉ</option>
             </select>
             <span class="material-symbols-outlined absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant text-[18px]">arrow_drop_down</span>
           </div>
@@ -82,7 +81,6 @@
               <th class="min-w-[220px] px-3 py-2.5">Tiêu đề</th>
               <th class="min-w-[180px] px-3 py-2.5">Người gửi</th>
               <th class="min-w-[140px] px-3 py-2.5">Phòng ban</th>
-              <th class="min-w-[110px] px-3 py-2.5">Ngày bắt đầu</th>
               <th class="min-w-[150px] px-3 py-2.5 text-center">Trạng thái</th>
               <th class="min-w-[130px] px-3 py-2.5">Ngày gửi</th>
               <th class="min-w-[210px] px-3 py-2.5 text-center">Thao tác</th>
@@ -93,7 +91,7 @@
             id="requestApprovalsBody"
           >
             <tr>
-              <td class="px-3 py-6 text-center text-on-surface-variant" colspan="9">Đang tải danh sách đơn cần duyệt...</td>
+              <td class="px-3 py-6 text-center text-on-surface-variant" colspan="8">Đang tải danh sách đơn cần duyệt...</td>
             </tr>
           </tbody>
         </table>
@@ -131,6 +129,10 @@
       <div
         class="hidden rounded-lg border border-error/30 bg-error-container px-space-md py-space-sm font-body-sm text-body-sm text-on-error-container"
         id="rejectRequestError"
+      ></div>
+      <div
+        class="hidden rounded-lg border border-surface-variant bg-surface-container-low p-space-sm"
+        id="rejectRequestSummary"
       ></div>
       <div
         class="hidden rounded-lg border border-surface-variant bg-surface-container-low p-space-sm"

@@ -2,6 +2,7 @@ import liquidationDetailHtml from "../pages/liquidation-detail.html?raw";
 import api from "../services/api.js";
 import { getCurrentUser, logout } from "../services/auth.service.js";
 import { openSignatureModal, setupShell } from "./home.js";
+import { resolveReturnTarget } from "../utils/returnNavigation.js";
 
 const DETAIL_DOCUMENT_CONTEXT_KEY = "hrm.documentEditor.requestContext";
 const HANDOVER_DETAIL_DRAFT_KEY = "hrm.liquidation.handoverDetailDraft";
@@ -42,13 +43,51 @@ const ACTION_LABELS = {
   REJECT: "Từ chối",
 };
 
+const WORK_STATUS_LABEL = {
+  WORKING: "Đang làm việc",
+  MATERNITY: "Nghỉ thai sản",
+  RESIGNED: "Đã nghỉ việc",
+};
+
+const CONTRACT_TYPE_LABELS = {
+  INTERNSHIP: "Hợp đồng thực tập",
+  PROBATION: "Hợp đồng thử việc",
+  FIXED_TERM: "Hợp đồng xác định thời hạn",
+  FIXED_TERM_1Y: "Hợp đồng xác định thời hạn (12 tháng)",
+  FIXED_TERM_2Y: "Hợp đồng xác định thời hạn (24 tháng)",
+  FIXED_TERM_3Y: "Hợp đồng xác định thời hạn (36 tháng)",
+  INDEFINITE: "Hợp đồng không xác định thời hạn",
+  FREELANCE: "Hợp đồng cộng tác viên / thời vụ",
+  OFFICIAL: "Hợp đồng chính thức",
+  PART_TIME: "Hợp đồng bán thời gian",
+};
+
+const CONTRACT_STATUS_META = {
+  ACTIVE: { label: "Hiệu lực", badge: "bg-emerald-100 text-emerald-700" },
+  EXPIRING_SOON: { label: "Sắp hết hạn", badge: "bg-amber-100 text-amber-700" },
+  EXPIRED: { label: "Hết hạn", badge: "bg-red-100 text-red-700" },
+  TERMINATED: { label: "Chấm dứt", badge: "bg-surface-container-high text-on-surface-variant" },
+  CANCELLED: { label: "Đã hủy", badge: "bg-surface-container-high text-on-surface-variant" },
+  DRAFT: { label: "Nháp", badge: "bg-surface-container-high text-on-surface-variant" },
+};
+
+const contractTypeLabel = (value) => {
+  const raw = String(value || "").trim();
+  if (!raw) return "—";
+  return CONTRACT_TYPE_LABELS[raw.toUpperCase()] || raw;
+};
+
 const state = {
   request: null,
   history: [],
   signatures: [],
+  employeeProfile: null,
+  currentContract: null,
+  contracts: [],
   currentUser: null,
   requestSeq: 0,
   rejectAction: null,
+  processing: false,
 };
 
 export const getLiquidationDetailIdFromHash = (
@@ -86,6 +125,13 @@ const formatDateTime = (value) => {
   });
 };
 
+const formatMoney = (value) => {
+  if (value === null || value === undefined || value === "") return "—";
+  const number = Number(value);
+  if (Number.isNaN(number)) return escapeHtml(value);
+  return `${new Intl.NumberFormat("vi-VN").format(number)} đ`;
+};
+
 const setText = (selector, value = "—") => {
   const element = document.querySelector(selector);
   if (element) element.textContent = String(value ?? "—");
@@ -98,6 +144,10 @@ const showNotice = (message, isError = false) => {
   notice.className = isError
     ? "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-error/30 bg-error-container text-on-error-container"
     : "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-primary/30 bg-primary-fixed text-on-primary-fixed";
+  const rect = notice.getBoundingClientRect();
+  if (rect.top < 80 || rect.bottom > window.innerHeight) {
+    notice.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 };
 
 const hideNotice = () => {
@@ -328,7 +378,7 @@ const renderActions = (request) => {
       if (!canHrCheck && HR_ROLES.includes(role) && !adminChecked) {
         statusHint =
           '<span class="font-body-sm text-body-sm text-emerald-700 font-medium mr-auto">✓ Chuyên viên Nhân sự đã kiểm tra &amp; ký — đang chờ Chuyên viên Hành chính kiểm tra lại.</span>';
-      } else if (!canAdminCheck && role === "OFFICE_ADMIN" && !hrChecked) {
+      } else if (!canAdminCheck && OFFICE_ADMIN_ROLES.includes(role) && !hrChecked) {
         statusHint =
           '<span class="font-body-sm text-body-sm text-emerald-700 font-medium mr-auto">✓ Chuyên viên Hành chính đã kiểm tra &amp; ký — đang chờ Chuyên viên Nhân sự kiểm tra lại.</span>';
       }
@@ -358,6 +408,173 @@ const renderActions = (request) => {
   container.innerHTML =
     statusHint + buttons.join("") ||
     '<span class="font-body-sm text-body-sm text-on-surface-variant">Không có thao tác nào cho đề xuất này.</span>';
+};
+
+const formatContractPeriod = (contract) => {
+  const start = formatDate(contract?.start_date);
+  const isIndefinite =
+    String(contract?.contract_type || "").toUpperCase() === "INDEFINITE" &&
+    !contract?.end_date;
+  const end = isIndefinite ? "Không thời hạn" : formatDate(contract?.end_date);
+  return `${start} — ${end}`;
+};
+
+const renderEmployeeProfileSection = (
+  request,
+  profile,
+  currentContract,
+  contracts = [],
+) => {
+  const section = document.getElementById("liqDetailProfileSection");
+  const content = document.getElementById("liqDetailProfileContent");
+  if (!section || !content) return;
+
+  const mergedProfile = {
+    full_name: profile?.full_name || request.full_name || "—",
+    employee_code: profile?.employee_code || request.employee_code || "—",
+    position_title: profile?.position_title || request.position_name || "—",
+    department_name: profile?.department_name || request.department_name || "—",
+    work_status: profile?.work_status || "",
+    hire_date: profile?.hire_date || null,
+    phone: profile?.phone || "—",
+    email: profile?.email || "—",
+    grade_level: profile?.grade_level || "—",
+    citizen_id: profile?.citizen_id || null,
+  };
+
+  setText(
+    "#liqDetailProfileEmployee",
+    `${mergedProfile.full_name} (${mergedProfile.employee_code})`,
+  );
+
+  const infoRows = [
+    ["Họ tên", mergedProfile.full_name],
+    ["Mã nhân viên", mergedProfile.employee_code],
+    ["Chức danh", mergedProfile.position_title],
+    ["Phòng ban", mergedProfile.department_name],
+    [
+      "Trạng thái",
+      WORK_STATUS_LABEL[mergedProfile.work_status] ||
+        mergedProfile.work_status ||
+        "—",
+    ],
+    ["Ngày vào làm", formatDate(mergedProfile.hire_date)],
+    ["Điện thoại", mergedProfile.phone],
+    ["Email", mergedProfile.email],
+    ["Cấp bậc", mergedProfile.grade_level],
+  ];
+  if (mergedProfile.citizen_id) {
+    infoRows.push(["CCCD/Hộ chiếu", mergedProfile.citizen_id]);
+  }
+
+  const infoBlock = `
+    <div class="rounded-lg border border-surface-variant p-space-md">
+      <h3 class="font-label-lg text-label-lg font-bold text-on-surface mb-space-sm">
+        Thông tin hồ sơ
+      </h3>
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-space-md">
+        ${infoRows
+          .map(
+            ([label, value]) => `
+              <div>
+                <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">${escapeHtml(label)}</p>
+                <p class="font-body-md text-body-md text-on-surface font-semibold">${escapeHtml(value ?? "—")}</p>
+              </div>
+            `,
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+
+  const primaryContract =
+    currentContract || (Array.isArray(contracts) ? contracts[0] : null) || null;
+  const otherContracts = (Array.isArray(contracts) ? contracts : [])
+    .filter((item) => !primaryContract || Number(item.id) !== Number(primaryContract.id))
+    .slice(0, 2);
+
+  let contractBody = `
+    <p class="font-body-sm text-body-sm text-on-surface-variant">
+      Chưa có hợp đồng lao động nào được ghi nhận.
+    </p>
+  `;
+
+  if (primaryContract) {
+    const primaryMeta = CONTRACT_STATUS_META[primaryContract.status] || {
+      label: primaryContract.status || "—",
+      badge: "bg-surface-container-high text-on-surface-variant",
+    };
+    const salaryText =
+      primaryContract.signed_salary != null
+        ? ` • ${formatMoney(primaryContract.signed_salary)}`
+        : "";
+    const signedAtText = primaryContract.signed_at
+      ? ` · Ký lúc ${formatDateTime(primaryContract.signed_at)}`
+      : "";
+    contractBody = `
+      <div class="rounded-lg border border-primary/30 bg-primary-fixed/25 px-space-md py-space-sm flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+        <div>
+          <p class="font-body-md text-body-md font-bold text-on-surface">
+            ${escapeHtml(primaryContract.contract_code || "Hợp đồng")} • ${escapeHtml(contractTypeLabel(primaryContract.contract_type))}
+          </p>
+          <p class="font-label-sm text-label-sm text-on-surface-variant mt-0.5">
+            ${escapeHtml(formatContractPeriod(primaryContract))}${escapeHtml(salaryText)}${escapeHtml(signedAtText)}
+          </p>
+        </div>
+        <span class="inline-flex items-center self-start sm:self-center rounded-full px-2.5 py-0.5 font-label-sm text-label-sm shrink-0 ${primaryMeta.badge}">
+          ${escapeHtml(primaryMeta.label)}
+        </span>
+      </div>
+      ${
+        otherContracts.length
+          ? `
+            <div class="mt-space-sm flex flex-col gap-space-xs">
+              <p class="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">Hợp đồng khác</p>
+              ${otherContracts
+                .map((contract) => {
+                  const meta = CONTRACT_STATUS_META[contract.status] || {
+                    label: contract.status || "—",
+                    badge: "bg-surface-container-high text-on-surface-variant",
+                  };
+                  const contractSalary =
+                    contract.signed_salary != null
+                      ? ` • ${formatMoney(contract.signed_salary)}`
+                      : "";
+                  return `
+                    <div class="flex items-center justify-between gap-space-sm rounded bg-surface-container-low px-space-sm py-space-xs">
+                      <div>
+                        <p class="font-body-md text-body-md font-semibold text-on-surface">
+                          ${escapeHtml(contract.contract_code || "Hợp đồng")} • ${escapeHtml(contractTypeLabel(contract.contract_type))}
+                        </p>
+                        <p class="font-label-sm text-label-sm text-on-surface-variant">
+                          ${escapeHtml(formatContractPeriod(contract))}${escapeHtml(contractSalary)}
+                        </p>
+                      </div>
+                      <span class="inline-flex items-center rounded-full px-2 py-0.5 font-label-sm text-label-sm shrink-0 ${meta.badge}">
+                        ${escapeHtml(meta.label)}
+                      </span>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+          : ""
+      }
+    `;
+  }
+
+  const contractBlock = `
+    <div class="rounded-lg border border-surface-variant p-space-md">
+      <h3 class="font-label-lg text-label-lg font-bold text-on-surface mb-space-sm">
+        Hợp đồng hiện tại
+      </h3>
+      ${contractBody}
+    </div>
+  `;
+
+  content.innerHTML = `${infoBlock}${contractBlock}`;
+  section.classList.remove("hidden");
 };
 
 const renderDetail = () => {
@@ -413,14 +630,20 @@ const renderDetail = () => {
     request.termination_document_html,
   );
   renderProgressSteps(request);
+  renderEmployeeProfileSection(
+    request,
+    state.employeeProfile,
+    state.currentContract,
+    state.contracts,
+  );
   renderActions(request);
   renderHistory(state.history);
   renderSignatures(state.signatures);
 };
 
-const loadDetail = async (id) => {
+const loadDetail = async (id, { preserveNotice = false } = {}) => {
   const sequence = ++state.requestSeq;
-  hideNotice();
+  if (!preserveNotice) hideNotice();
   document.getElementById("liquidationDetailLoading")?.classList.remove("hidden");
   document.getElementById("liquidationDetailContent")?.classList.add("hidden");
   try {
@@ -430,6 +653,9 @@ const loadDetail = async (id) => {
     state.request = data.request || null;
     state.history = Array.isArray(data.history) ? data.history : [];
     state.signatures = Array.isArray(data.signatures) ? data.signatures : [];
+    state.employeeProfile = data.employee_profile || null;
+    state.currentContract = data.current_contract || null;
+    state.contracts = Array.isArray(data.contracts) ? data.contracts : [];
     if (!state.request) throw new Error("Không tìm thấy đề xuất thanh lý");
     renderDetail();
     document.getElementById("liquidationDetailContent")?.classList.remove("hidden");
@@ -552,8 +778,23 @@ const openDocument = (kind) => {
   window.location.hash = EDITOR_HASH;
 };
 
+const showRejectModalError = (message) => {
+  const errorEl = document.getElementById("liqDetailRejectError");
+  if (!errorEl) return;
+  errorEl.textContent = message;
+  errorEl.classList.remove("hidden");
+};
+
+const hideRejectModalError = () => {
+  const errorEl = document.getElementById("liqDetailRejectError");
+  if (!errorEl) return;
+  errorEl.textContent = "";
+  errorEl.classList.add("hidden");
+};
+
 const openRejectModal = (action) => {
   state.rejectAction = action;
+  hideRejectModalError();
   const isReturn = action === "RETURN_HANDOVER";
   setText(
     "#liqDetailRejectModalTitle",
@@ -574,10 +815,12 @@ const openRejectModal = (action) => {
   if (!modal) return;
   modal.classList.remove("hidden");
   modal.classList.add("flex");
+  input?.focus();
 };
 
 const closeRejectModal = () => {
   state.rejectAction = null;
+  hideRejectModalError();
   const modal = document.getElementById("modal-liquidation-detail-reject");
   if (!modal) return;
   modal.classList.add("hidden");
@@ -591,28 +834,54 @@ const ACTIONS_REQUIRING_SIGNATURE = [
   "COMPLETE",
 ];
 
-const processRequest = async (action, rejectReason = "") => {
-  const request = state.request;
-  if (!request) return;
-  hideNotice();
-
-  if (ACTIONS_REQUIRING_SIGNATURE.includes(action)) {
-    try {
-      const sigRes = await api.get("/signatures/me");
-      if (!sigRes.data?.data?.signature_data) {
-        showNotice(
-          "Bạn chưa tạo chữ ký cá nhân. Vui lòng vẽ hoặc tải ảnh chữ ký rồi thực hiện lại thao tác này.",
-          true,
-        );
-        openSignatureModal();
-        return;
-      }
-    } catch {
-      // Backend will validate
+const setActionButtonBusy = (button, busy, busyLabel = "Đang xử lý...") => {
+  if (!button) return;
+  if (busy) {
+    if (!button.dataset.originalHtml) {
+      button.dataset.originalHtml = button.innerHTML;
+    }
+    button.disabled = true;
+    button.classList.add("opacity-70", "cursor-wait");
+    button.innerHTML = `<span>${escapeHtml(busyLabel)}</span>`;
+  } else {
+    button.disabled = false;
+    button.classList.remove("opacity-70", "cursor-wait");
+    if (button.dataset.originalHtml) {
+      button.innerHTML = button.dataset.originalHtml;
+      delete button.dataset.originalHtml;
     }
   }
+};
+
+const processRequest = async (
+  action,
+  rejectReason = "",
+  triggerButton = null,
+) => {
+  const request = state.request;
+  if (!request || state.processing) return;
+  state.processing = true;
+  hideNotice();
+  hideRejectModalError();
+  setActionButtonBusy(triggerButton, true);
 
   try {
+    if (ACTIONS_REQUIRING_SIGNATURE.includes(action)) {
+      try {
+        const sigRes = await api.get("/signatures/me");
+        if (!sigRes.data?.data?.signature_data) {
+          showNotice(
+            "Bạn chưa tạo chữ ký cá nhân. Vui lòng vẽ hoặc tải ảnh chữ ký rồi thực hiện lại thao tác này.",
+            true,
+          );
+          openSignatureModal();
+          return;
+        }
+      } catch {
+        // Backend will validate
+      }
+    }
+
     const handoverInput = document
       .getElementById("liqEmployeeHandoverInput")
       ?.value?.trim();
@@ -644,18 +913,31 @@ const processRequest = async (action, rejectReason = "") => {
       msg = "Giám đốc đã ký và hoàn tất thanh lý hợp đồng.";
     }
     showNotice(msg);
-    await loadDetail(request.id);
+    await loadDetail(request.id, { preserveNotice: true });
   } catch (error) {
     const msg =
       error?.response?.data?.message || "Không thể xử lý đề xuất thanh lý.";
+    showRejectModalError(msg);
     showNotice(msg, true);
     if (msg.toLowerCase().includes("chữ ký")) openSignatureModal();
+  } finally {
+    state.processing = false;
+    setActionButtonBusy(triggerButton, false);
   }
 };
 
 const bindEvents = () => {
-  bindOnce(document.getElementById("btnBackLiquidationList"), "click", () => {
-    window.location.hash = LIST_HASH;
+  const currentHash = window.location.hash;
+  const returnTarget = resolveReturnTarget(
+    currentHash,
+    LIST_HASH,
+    "Danh sách đề xuất thanh lý",
+  );
+  const backBtn = document.getElementById("btnBackLiquidationList");
+  const backLabel = backBtn?.querySelector("span:last-child");
+  if (backLabel) backLabel.textContent = returnTarget.label;
+  bindOnce(backBtn, "click", () => {
+    window.location.hash = returnTarget.hash;
   });
   bindOnce(document.getElementById("btnLiqOpenMySignature"), "click", () => {
     openSignatureModal();
@@ -668,25 +950,37 @@ const bindEvents = () => {
   });
   bindOnce(document.getElementById("liqDetailActions"), "click", (event) => {
     const button = event.target.closest("[data-liq-action]");
-    if (!button) return;
+    if (!button || button.disabled || state.processing) return;
     const action = button.getAttribute("data-liq-action");
     if (action === "REJECT" || action === "RETURN_HANDOVER") {
       openRejectModal(action);
       return;
     }
-    processRequest(action);
+    processRequest(action, "", button);
   });
-  bindOnce(document.getElementById("btnCancelLiquidationDetailReject"), "click", closeRejectModal);
+  bindOnce(document.getElementById("liqDetailRejectInput"), "input", () => {
+    hideRejectModalError();
+  });
+  bindOnce(document.getElementById("btnCancelLiquidationDetailReject"), "click", () => {
+    if (!state.processing) closeRejectModal();
+  });
   bindOnce(document.getElementById("modal-liquidation-detail-reject"), "click", (event) => {
-    if (event.target === event.currentTarget) closeRejectModal();
+    if (event.target === event.currentTarget && !state.processing) closeRejectModal();
   });
-  bindOnce(document.getElementById("btnConfirmLiquidationDetailReject"), "click", () => {
+  bindOnce(document.getElementById("btnConfirmLiquidationDetailReject"), "click", (event) => {
+    if (state.processing) return;
+    const action = state.rejectAction || "REJECT";
     const reason = document.getElementById("liqDetailRejectInput")?.value || "";
     if (!reason.trim()) {
-      showNotice("Vui lòng nhập lý do từ chối.", true);
+      showRejectModalError(
+        action === "RETURN_HANDOVER"
+          ? "Vui lòng nhập nội dung yêu cầu bàn giao lại."
+          : "Vui lòng nhập lý do từ chối.",
+      );
+      document.getElementById("liqDetailRejectInput")?.focus();
       return;
     }
-    processRequest(state.rejectAction || "REJECT", reason);
+    processRequest(action, reason, event.currentTarget);
   });
 };
 
@@ -707,6 +1001,7 @@ export const initLiquidationDetail = (
   if (!window.__HRM_SPA__) setupShell(user);
 
   state.currentUser = user;
+  state.processing = false;
   bindEvents();
   loadDetail(id);
 };

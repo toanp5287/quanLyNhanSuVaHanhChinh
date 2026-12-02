@@ -10,6 +10,30 @@ const DISPLAY_MODE = {
   CRITICAL: "MODAL",
 };
 
+export const PROCESSED_INBOX_ONLY_TYPES = new Set([
+  "EMPLOYEE_REQUEST_RESULT",
+  "EMPLOYEE_REQUEST_APPROVED_HR",
+  "EMPLOYEE_REQUEST_FORWARDED_DIRECTOR",
+  "LIQUIDATION_RESULT",
+  "LEAVE_APPROVED",
+  "LEAVE_REJECTED",
+  "OVERTIME_APPROVED",
+  "OVERTIME_REJECTED",
+]);
+
+const parsePayloadObject = (raw) => {
+  if (!raw) return {};
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return typeof raw === "object" ? raw : {};
+};
+
 const columnCache = new Map();
 let schemaPromise;
 const legacyColumns = { body: false, target_type: false, target_id: false, event_key: false };
@@ -117,43 +141,37 @@ const streams = new Map();
 const streamCleanups = new Set();
 const streamCleanupByClient = new WeakMap();
 
-const parsePayload = (raw) => {
-  if (!raw) return {};
-  if (typeof raw === "object") return raw;
-  try {
-    return JSON.parse(raw) || {};
-  } catch {
-    return {};
-  }
+export const normalizeNotification = (row) => {
+  const type = row.type;
+  const displayMode = PROCESSED_INBOX_ONLY_TYPES.has(type)
+    ? "INBOX_ONLY"
+    : row.display_mode || DISPLAY_MODE[row.priority] || "TOAST";
+  return {
+    id: row.id,
+    title: row.title,
+    message: row.message ?? row.body ?? "",
+    type,
+    audience_scope: AUDIENCE_SCOPES.includes(String(row.audience_scope || "").toUpperCase())
+      ? String(row.audience_scope).toUpperCase()
+      : String(row.target_type || "").toUpperCase() === "COMPANY"
+        ? "COMPANY"
+        : String(row.target_type || "").toUpperCase() === "DEPARTMENT"
+          ? "DEPARTMENT"
+          : "INDIVIDUAL",
+    target_department_id: row.target_department_id ?? null,
+    target_role_id: row.target_role_id ?? null,
+    priority: row.priority,
+    priority_rank: Number(row.priority_rank ?? PRIORITY_RANK[row.priority] ?? 2),
+    display_mode: displayMode,
+    payload: parsePayloadObject(row.payload),
+    action_url: row.action_url || null,
+    action_label: row.action_label || null,
+    require_action: Boolean(row.require_action),
+    is_read: Boolean(row.is_read),
+    is_resolved: Boolean(row.is_resolved),
+    created_at: row.created_at,
+  };
 };
-
-const normalizeNotification = (row) => ({
-  id: row.id,
-  title: row.title,
-  message: row.message ?? row.body ?? "",
-  type: row.type,
-  audience_scope: AUDIENCE_SCOPES.includes(String(row.audience_scope || "").toUpperCase())
-    ? String(row.audience_scope).toUpperCase()
-    : String(row.target_type || "").toUpperCase() === "COMPANY"
-      ? "COMPANY"
-      : String(row.target_type || "").toUpperCase() === "DEPARTMENT"
-        ? "DEPARTMENT"
-        : "INDIVIDUAL",
-  target_department_id: row.target_department_id ?? null,
-  target_role_id: row.target_role_id ?? null,
-  target_type: row.target_type || null,
-  target_id: row.target_id ?? null,
-  priority: row.priority,
-  priority_rank: Number(row.priority_rank ?? PRIORITY_RANK[row.priority] ?? 2),
-  display_mode: row.display_mode || DISPLAY_MODE[row.priority] || "TOAST",
-  payload: parsePayload(row.payload),
-  action_url: row.action_url || null,
-  action_label: row.action_label || null,
-  require_action: Boolean(row.require_action),
-  is_read: Boolean(row.is_read),
-  is_resolved: Boolean(row.is_resolved),
-  created_at: row.created_at,
-});
 
 export const registerNotificationStream = (userId, response) => {
   const key = String(userId);
@@ -338,7 +356,9 @@ export const createNotification = async (connection, data = {}) => {
     data.target_role_id ? String(data.target_role_id).slice(0, 40) : null,
     priority,
     PRIORITY_RANK[priority],
-    data.display_mode || DISPLAY_MODE[priority],
+    PROCESSED_INBOX_ONLY_TYPES.has(notificationType)
+      ? "INBOX_ONLY"
+      : data.display_mode || DISPLAY_MODE[priority],
     JSON.stringify(data.payload || {}),
     data.action_url ? String(data.action_url).slice(0, 255) : null,
     data.action_label ? String(data.action_label).slice(0, 80) : null,
@@ -463,6 +483,62 @@ const REQUEST_STAGE_NOTIFICATION_TYPES = {
   PENDING_DIRECTOR: "EMPLOYEE_REQUEST_PENDING_DIRECTOR",
 };
 
+const resolveNotificationsByEntity = async (
+  connection,
+  { types, payloadKey, entityId, roleIds = null },
+) => {
+  const typeList = (Array.isArray(types) ? types : [types]).filter(Boolean);
+  const numericId = Number(entityId);
+  if (!typeList.length || !Number.isSafeInteger(numericId) || numericId <= 0) {
+    return [];
+  }
+  await ensureNotificationSchema();
+
+  const typePlaceholders = typeList.map(() => "?").join(", ");
+  const params = [...typeList, numericId];
+  let roleJoin = "";
+  let roleFilter = "";
+  if (Array.isArray(roleIds) && roleIds.length) {
+    const normalizedRoles = [...new Set(roleIds.map(String).filter(Boolean))];
+    if (normalizedRoles.length) {
+      roleJoin = "JOIN users u ON u.id = n.recipient_user_id";
+      roleFilter = `AND u.role_id IN (${normalizedRoles.map(() => "?").join(", ")})`;
+      params.push(...normalizedRoles);
+    }
+  }
+
+  const [rows] = await connection.query(
+    `SELECT n.id, n.recipient_user_id
+       FROM notifications n
+       ${roleJoin}
+      WHERE n.is_resolved = 0
+        AND n.type IN (${typePlaceholders})
+        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(n.payload, '$.${payloadKey}')) AS UNSIGNED) = ?
+        ${roleFilter}`,
+    params,
+  );
+  if (!rows.length) return [];
+
+  const placeholders = rows.map(() => "?").join(", ");
+  await connection.query(
+    `UPDATE notifications
+        SET is_resolved = 1, is_read = 1,
+            resolved_at = COALESCE(resolved_at, NOW()),
+            read_at = COALESCE(read_at, NOW())
+      WHERE id IN (${placeholders})`,
+    rows.map((row) => row.id),
+  );
+
+  for (const row of rows) {
+    if (!row.recipient_user_id) continue;
+    writeEvent(row.recipient_user_id, "notification:resolved", {
+      id: row.id,
+      [payloadKey]: numericId,
+    });
+  }
+  return rows;
+};
+
 const resolveStageNotifications = async (
   connection,
   entityId,
@@ -472,35 +548,11 @@ const resolveStageNotifications = async (
 ) => {
   const type = typeMap[status];
   if (!type) return [];
-  await ensureNotificationSchema();
-
-  const [rows] = await connection.query(
-    `SELECT id, recipient_user_id
-       FROM notifications
-      WHERE is_resolved = 0
-        AND type = ?
-        AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.${payloadKey}')) AS UNSIGNED) = ?`,
-    [type, Number(entityId)],
-  );
-  if (!rows.length) return [];
-
-  const placeholders = rows.map(() => "?").join(", ");
-  await connection.query(
-    `UPDATE notifications
-        SET is_resolved = 1, is_read = 1,
-            resolved_at = NOW(), read_at = COALESCE(read_at, NOW())
-      WHERE id IN (${placeholders})`,
-    rows.map((row) => row.id),
-  );
-
-  for (const row of rows) {
-    if (!row.recipient_user_id) continue;
-    writeEvent(row.recipient_user_id, "notification:resolved", {
-      id: row.id,
-      [payloadKey]: Number(entityId),
-    });
-  }
-  return rows;
+  return resolveNotificationsByEntity(connection, {
+    types: [type],
+    payloadKey,
+    entityId,
+  });
 };
 
 export const resolveRequestStageNotifications = async (
@@ -515,6 +567,16 @@ export const resolveRequestStageNotifications = async (
     REQUEST_STAGE_NOTIFICATION_TYPES,
     "request_id",
   );
+
+export const resolveRequestReadyForLiquidationNotifications = async (
+  connection,
+  requestId,
+) =>
+  resolveNotificationsByEntity(connection, {
+    types: ["EMPLOYEE_REQUEST_READY_FOR_LIQUIDATION"],
+    payloadKey: "request_id",
+    entityId: requestId,
+  });
 
 const LIQUIDATION_STAGE_NOTIFICATION_TYPES = {
   PENDING_EMPLOYEE_HANDOVER: "LIQUIDATION_PENDING_EMPLOYEE_HANDOVER",
@@ -535,18 +597,492 @@ export const resolveLiquidationStageNotifications = async (
     "liquidation_id",
   );
 
+export const resolveLiquidationRoleNotifications = async (
+  connection,
+  liquidationId,
+  roleIds = [],
+) =>
+  resolveNotificationsByEntity(connection, {
+    types: ["LIQUIDATION_PENDING_HR"],
+    payloadKey: "liquidation_id",
+    entityId: liquidationId,
+    roleIds,
+  });
+
+export const resolveLeaveRequestNotifications = async (
+  connection,
+  leaveRequestId,
+) =>
+  resolveNotificationsByEntity(connection, {
+    types: ["LEAVE_PENDING"],
+    payloadKey: "leave_request_id",
+    entityId: leaveRequestId,
+  });
+
+export const resolveOvertimeRequestNotifications = async (
+  connection,
+  overtimeRequestId,
+) =>
+  resolveNotificationsByEntity(connection, {
+    types: ["OVERTIME_PENDING"],
+    payloadKey: "overtime_request_id",
+    entityId: overtimeRequestId,
+  });
+
+const positiveInt = (value) => {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+
+export const findStaleProcessedNotificationIds = (
+  notifications = [],
+  user = {},
+  stateMaps = {},
+) => {
+  const {
+    requestsById = new Map(),
+    liquidationsById = new Map(),
+    leavesById = new Map(),
+    overtimesById = new Map(),
+  } = stateMaps;
+  const roleId = String(user?.role_id || "").toUpperCase();
+  const staleIds = [];
+
+  for (const item of notifications) {
+    if (!item || item.is_resolved) continue;
+    const payload = parsePayloadObject(item.payload);
+    switch (item.type) {
+      case "EMPLOYEE_REQUEST_PENDING": {
+        const rid = positiveInt(payload.request_id);
+        if (!rid) break;
+        const req = requestsById.get(rid);
+        if (!req || req.status !== "PENDING_DEPARTMENT") staleIds.push(item.id);
+        break;
+      }
+      case "EMPLOYEE_REQUEST_PENDING_HR": {
+        const rid = positiveInt(payload.request_id);
+        if (!rid) break;
+        const req = requestsById.get(rid);
+        if (!req || req.status !== "PENDING_HR") staleIds.push(item.id);
+        break;
+      }
+      case "EMPLOYEE_REQUEST_PENDING_DIRECTOR": {
+        const rid = positiveInt(payload.request_id);
+        if (!rid) break;
+        const req = requestsById.get(rid);
+        if (!req || req.status !== "PENDING_DIRECTOR") staleIds.push(item.id);
+        break;
+      }
+      case "EMPLOYEE_REQUEST_READY_FOR_LIQUIDATION": {
+        const rid = positiveInt(payload.request_id);
+        if (!rid) break;
+        const req = requestsById.get(rid);
+        if (!req || req.status !== "APPROVED" || Boolean(req.has_liquidation)) {
+          staleIds.push(item.id);
+        }
+        break;
+      }
+      case "LIQUIDATION_PENDING_EMPLOYEE_HANDOVER": {
+        const lid = positiveInt(payload.liquidation_id);
+        if (!lid) break;
+        const liq = liquidationsById.get(lid);
+        if (!liq || liq.status !== "PENDING_EMPLOYEE_HANDOVER") {
+          staleIds.push(item.id);
+        }
+        break;
+      }
+      case "LIQUIDATION_PENDING_DIRECTOR": {
+        const lid = positiveInt(payload.liquidation_id);
+        if (!lid) break;
+        const liq = liquidationsById.get(lid);
+        if (!liq || liq.status !== "PENDING_DIRECTOR") {
+          staleIds.push(item.id);
+        }
+        break;
+      }
+      case "LIQUIDATION_PENDING_HR": {
+        const lid = positiveInt(payload.liquidation_id);
+        if (!lid) break;
+        const liq = liquidationsById.get(lid);
+        if (
+          !liq ||
+          liq.status !== "PENDING_HR" ||
+          (roleId === "HR_ADMIN" && Boolean(liq.hr_checked)) ||
+          (roleId === "OFFICE_ADMIN" && Boolean(liq.admin_checked))
+        ) {
+          staleIds.push(item.id);
+        }
+        break;
+      }
+      case "LEAVE_PENDING": {
+        const leaveId = positiveInt(payload.leave_request_id);
+        if (!leaveId) break;
+        const leave = leavesById.get(leaveId);
+        if (!leave || leave.status !== "PENDING") staleIds.push(item.id);
+        break;
+      }
+      case "OVERTIME_PENDING": {
+        const otId = positiveInt(payload.overtime_request_id);
+        if (!otId) break;
+        const ot = overtimesById.get(otId);
+        if (!ot || ot.status !== "PENDING") staleIds.push(item.id);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return staleIds;
+};
+
+const reconcileProcessedNotifications = async (connection, user, notifications) => {
+  const unresolved = notifications.filter((item) => item && !item.is_resolved);
+  if (!unresolved.length) return [];
+
+  const requestIds = new Set();
+  const liquidationIds = new Set();
+  const leaveIds = new Set();
+  const overtimeIds = new Set();
+
+  for (const item of unresolved) {
+    const payload = parsePayloadObject(item.payload);
+    if (
+      [
+        "EMPLOYEE_REQUEST_PENDING",
+        "EMPLOYEE_REQUEST_PENDING_HR",
+        "EMPLOYEE_REQUEST_PENDING_DIRECTOR",
+        "EMPLOYEE_REQUEST_READY_FOR_LIQUIDATION",
+      ].includes(item.type)
+    ) {
+      const id = positiveInt(payload.request_id);
+      if (id) requestIds.add(id);
+    } else if (
+      [
+        "LIQUIDATION_PENDING_EMPLOYEE_HANDOVER",
+        "LIQUIDATION_PENDING_HR",
+        "LIQUIDATION_PENDING_DIRECTOR",
+      ].includes(item.type)
+    ) {
+      const id = positiveInt(payload.liquidation_id);
+      if (id) liquidationIds.add(id);
+    } else if (item.type === "LEAVE_PENDING") {
+      const id = positiveInt(payload.leave_request_id);
+      if (id) leaveIds.add(id);
+    } else if (item.type === "OVERTIME_PENDING") {
+      const id = positiveInt(payload.overtime_request_id);
+      if (id) overtimeIds.add(id);
+    }
+  }
+
+  const requestsById = new Map();
+  if (requestIds.size) {
+    const ids = [...requestIds];
+    const placeholders = ids.map(() => "?").join(", ");
+    let queriedRequests = false;
+    try {
+      const [rows] = await connection.query(
+        `SELECT id, status FROM employee_requests WHERE id IN (${placeholders})`,
+        ids,
+      );
+      queriedRequests = true;
+      for (const row of rows) {
+        requestsById.set(Number(row.id), {
+          id: Number(row.id),
+          status: row.status,
+          has_liquidation: false,
+        });
+      }
+    } catch {
+      queriedRequests = false;
+    }
+    if (queriedRequests) {
+      try {
+        const [liqRows] = await connection.query(
+          `SELECT DISTINCT source_request_id
+             FROM liquidation_requests
+            WHERE source_request_id IN (${placeholders})
+              AND status <> 'REJECTED'`,
+          ids,
+        );
+        for (const row of liqRows) {
+          const entry = requestsById.get(Number(row.source_request_id));
+          if (entry) entry.has_liquidation = true;
+        }
+      } catch {
+        // Optional table or column; skip has_liquidation enrichment if absent
+      }
+    } else {
+      for (const item of unresolved) {
+        if (item.type.startsWith("EMPLOYEE_REQUEST_")) {
+          const rid = positiveInt(parsePayloadObject(item.payload).request_id);
+          if (rid) {
+            requestsById.set(rid, {
+              id: rid,
+              status:
+                item.type === "EMPLOYEE_REQUEST_PENDING"
+                  ? "PENDING_DEPARTMENT"
+                  : item.type === "EMPLOYEE_REQUEST_PENDING_HR"
+                    ? "PENDING_HR"
+                    : item.type === "EMPLOYEE_REQUEST_PENDING_DIRECTOR"
+                      ? "PENDING_DIRECTOR"
+                      : "APPROVED",
+              has_liquidation: false,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const liquidationsById = new Map();
+  if (liquidationIds.size) {
+    const ids = [...liquidationIds];
+    const placeholders = ids.map(() => "?").join(", ");
+    let queriedLiquidations = false;
+    try {
+      const [rows] = await connection.query(
+        `SELECT id, status FROM liquidation_requests WHERE id IN (${placeholders})`,
+        ids,
+      );
+      queriedLiquidations = true;
+      for (const row of rows) {
+        liquidationsById.set(Number(row.id), {
+          id: Number(row.id),
+          status: row.status,
+          hr_checked: false,
+          admin_checked: false,
+        });
+      }
+    } catch {
+      queriedLiquidations = false;
+    }
+    if (queriedLiquidations) {
+      try {
+        const [sigRows] = await connection.query(
+          `SELECT liquidation_id, stage
+             FROM liquidation_signatures
+            WHERE liquidation_id IN (${placeholders})
+              AND stage IN ('HR_CHECK', 'PENDING_HR', 'ADMIN_CHECK')`,
+          ids,
+        );
+        for (const row of sigRows) {
+          const entry = liquidationsById.get(Number(row.liquidation_id));
+          if (!entry) continue;
+          if (row.stage === "ADMIN_CHECK") entry.admin_checked = true;
+          else entry.hr_checked = true;
+        }
+      } catch {
+        // Skip signature enrichment if unavailable
+      }
+    } else {
+      for (const item of unresolved) {
+        if (item.type.startsWith("LIQUIDATION_PENDING_")) {
+          const lid = positiveInt(parsePayloadObject(item.payload).liquidation_id);
+          if (lid) {
+            liquidationsById.set(lid, {
+              id: lid,
+              status: item.type.replace("LIQUIDATION_", ""),
+              hr_checked: false,
+              admin_checked: false,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  const leavesById = new Map();
+  if (leaveIds.size) {
+    const ids = [...leaveIds];
+    const placeholders = ids.map(() => "?").join(", ");
+    try {
+      const [rows] = await connection.query(
+        `SELECT id, status FROM leave_requests WHERE id IN (${placeholders})`,
+        ids,
+      );
+      for (const row of rows) {
+        leavesById.set(Number(row.id), { id: Number(row.id), status: row.status });
+      }
+    } catch {
+      for (const id of ids) leavesById.set(id, { id, status: "PENDING" });
+    }
+  }
+
+  const overtimesById = new Map();
+  if (overtimeIds.size) {
+    const ids = [...overtimeIds];
+    const placeholders = ids.map(() => "?").join(", ");
+    try {
+      const [rows] = await connection.query(
+        `SELECT id, status FROM overtime_requests WHERE id IN (${placeholders})`,
+        ids,
+      );
+      for (const row of rows) {
+        overtimesById.set(Number(row.id), { id: Number(row.id), status: row.status });
+      }
+    } catch {
+      for (const id of ids) overtimesById.set(id, { id, status: "PENDING" });
+    }
+  }
+
+  const staleIds = findStaleProcessedNotificationIds(notifications, user, {
+    requestsById,
+    liquidationsById,
+    leavesById,
+    overtimesById,
+  });
+  if (!staleIds.length) return [];
+
+  const staleSet = new Set(staleIds.map(String));
+  const placeholders = staleIds.map(() => "?").join(", ");
+  await connection.query(
+    `UPDATE notifications
+        SET is_resolved = 1, is_read = 1,
+            resolved_at = COALESCE(resolved_at, NOW()),
+            read_at = COALESCE(read_at, NOW())
+      WHERE recipient_user_id = ?
+        AND id IN (${placeholders})`,
+    [user.user_id, ...staleIds],
+  );
+  for (const item of notifications) {
+    if (staleSet.has(String(item.id))) {
+      item.is_resolved = true;
+      item.is_read = true;
+    }
+  }
+  return staleIds;
+};
+
+export const isActiveBootstrapNotification = (item) =>
+  Boolean(
+    item &&
+      !item.is_resolved &&
+      item.display_mode !== "INBOX_ONLY" &&
+      (!item.is_read || Boolean(item.require_action)),
+  );
+
+export const selectBootstrapPopups = (notifications = []) => {
+  const activePopupCandidates = notifications.filter(isActiveBootstrapNotification);
+  return {
+    blocking_alerts: activePopupCandidates.filter(
+      (item) => item.priority === "CRITICAL",
+    ),
+    startup_popup:
+      activePopupCandidates.find((item) => item.display_mode === "MODAL") ||
+      activePopupCandidates.find((item) => Boolean(item.require_action)) ||
+      null,
+    pending_actions: activePopupCandidates.filter((item) =>
+      Boolean(item.require_action),
+    ),
+  };
+};
+
+export const findMissingReadyForLiquidationRequests = (
+  pendingResignations = [],
+  existingUnresolvedNotifications = [],
+) => {
+  const coveredRequestIds = new Set();
+  for (const item of existingUnresolvedNotifications) {
+    if (!item || item.is_resolved) continue;
+    if (item.type !== "EMPLOYEE_REQUEST_READY_FOR_LIQUIDATION") continue;
+    const rid = positiveInt(parsePayloadObject(item.payload).request_id);
+    if (rid) coveredRequestIds.add(rid);
+  }
+  return pendingResignations.filter((row) => {
+    const rid = positiveInt(row?.id);
+    return Boolean(rid && !coveredRequestIds.has(rid));
+  });
+};
+
+const ensurePendingHrLiquidationNotifications = async (connection, user) => {
+  if (String(user?.role_id || "").toUpperCase() !== "HR_ADMIN") return;
+  const userId = positiveInt(user?.user_id);
+  if (!userId) return;
+
+  try {
+    const [pendingResignations] = await connection.query(
+      `SELECT r.id,
+              COALESCE(r.full_name_snapshot, e.full_name, 'nhân viên') AS employee_name
+         FROM employee_requests r
+         LEFT JOIN employees e ON e.id = r.employee_id
+        WHERE r.request_type = 'RESIGNATION'
+          AND r.status = 'APPROVED'
+          AND NOT EXISTS (
+            SELECT 1 FROM liquidation_requests lq
+            WHERE lq.source_request_id = r.id
+              AND lq.status <> 'REJECTED'
+          )
+        ORDER BY r.id DESC
+        LIMIT 20`,
+    );
+    if (!pendingResignations.length) return;
+
+    const [existingRows] = await connection.query(
+      `SELECT id, type, is_resolved, payload
+         FROM notifications
+        WHERE recipient_user_id = ?
+          AND is_resolved = 0
+          AND type = 'EMPLOYEE_REQUEST_READY_FOR_LIQUIDATION'`,
+      [userId],
+    );
+
+    const missing = findMissingReadyForLiquidationRequests(
+      pendingResignations,
+      existingRows,
+    );
+    for (const req of missing) {
+      const requestId = Number(req.id);
+      await createNotification(connection, {
+        recipient_user_id: userId,
+        type: "EMPLOYEE_REQUEST_READY_FOR_LIQUIDATION",
+        title: "Giám đốc đã ký đơn nghỉ việc — Lập đề xuất thanh lý & bàn giao",
+        message: `Giám đốc đã ký duyệt đơn xin nghỉ việc #${requestId} của ${req.employee_name}. Hệ thống đã tự chuyển về HR để lập đề xuất thanh lý hợp đồng và bàn giao công việc.`,
+        priority: "CRITICAL",
+        display_mode: "MODAL",
+        action_url: `#/thanh-ly-hop-dong?from_request=${requestId}`,
+        action_label: "Lập thanh lý & bàn giao",
+        require_action: true,
+        dedupe_key: `EMPLOYEE_REQUEST_APPROVED_HR:${requestId}:${userId}`,
+        payload: {
+          request_id: requestId,
+          request_type: "RESIGNATION",
+          status: "APPROVED",
+        },
+      });
+    }
+  } catch {
+    // Optional schema or tables; skip silently during bootstrap
+  }
+};
+
 export const getBootstrap = async (user) => {
   await ensureNotificationSchema();
+  await ensurePendingHrLiquidationNotifications(db, user);
   const [recentRows] = await db.query(
     `SELECT * FROM notifications
-      WHERE recipient_user_id = ? AND is_resolved = 0
+      WHERE recipient_user_id = ?
         AND (expires_at IS NULL OR expires_at > NOW())
-      ORDER BY is_read ASC, priority_rank DESC, created_at DESC
+      ORDER BY is_resolved ASC, is_read ASC, priority_rank DESC, created_at DESC
       LIMIT 50`,
     [user.user_id],
   );
   const notifications = recentRows.map(normalizeNotification);
-  const unread = notifications.filter((item) => !item.is_read);
+  await reconcileProcessedNotifications(db, user, notifications);
+  notifications.sort((a, b) => {
+    if (Boolean(a.is_resolved) !== Boolean(b.is_resolved)) {
+      return a.is_resolved ? 1 : -1;
+    }
+    if (Boolean(a.is_read) !== Boolean(b.is_read)) {
+      return a.is_read ? 1 : -1;
+    }
+    if (Number(b.priority_rank) !== Number(a.priority_rank)) {
+      return Number(b.priority_rank) - Number(a.priority_rank);
+    }
+    return new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime();
+  });
+
+  const { blocking_alerts, startup_popup, pending_actions } =
+    selectBootstrapPopups(notifications);
   const [countRows] = await db.query(
     `SELECT COUNT(*) AS total FROM notifications
       WHERE recipient_user_id = ?
@@ -555,8 +1091,9 @@ export const getBootstrap = async (user) => {
     [user.user_id],
   );
   return {
-    blocking_alerts: unread.filter((item) => item.priority === "CRITICAL"),
-    startup_popup: unread.find((item) => item.display_mode === "MODAL") || null,
+    blocking_alerts,
+    startup_popup,
+    pending_actions,
     notifications,
     unread_count: Number(countRows[0]?.total || 0),
   };

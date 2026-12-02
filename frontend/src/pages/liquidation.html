@@ -59,15 +59,22 @@
       </button>
     </div>
 
-    <div class="rounded-lg border border-primary/30 bg-primary-fixed/50 px-space-md py-space-sm flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm" id="liqResignationBanner">
-      <div class="flex items-center gap-space-sm">
-        <span class="material-symbols-outlined text-primary text-[22px]">assignment_return</span>
-        <div>
-          <p class="font-label-md text-label-md font-semibold text-on-primary-fixed" id="liqResignationHint">Đơn nghỉ việc Giám đốc đã ký — chờ HR lập thanh lý &amp; bàn giao</p>
-          <p class="font-body-sm text-body-sm text-on-primary-fixed/80" id="liqResignationDetail">Đang kiểm tra...</p>
+    <div class="rounded-lg border border-primary/30 bg-primary-fixed/50 p-space-md flex flex-col gap-space-sm" id="liqResignationBanner">
+      <div class="flex items-start justify-between gap-space-sm flex-wrap">
+        <div class="flex items-start gap-space-sm">
+          <span class="material-symbols-outlined text-primary text-[22px] shrink-0 mt-0.5">assignment_return</span>
+          <div>
+            <div class="flex items-center gap-2 flex-wrap">
+              <p class="font-label-md text-label-md font-semibold text-on-primary-fixed" id="liqResignationHint">
+                Đơn nghỉ việc Giám đốc đã ký — chờ HR lập thanh lý &amp; bàn giao
+              </p>
+              <span class="hidden inline-flex items-center px-2 py-0.5 rounded-full bg-primary text-on-primary font-label-sm text-label-sm font-semibold" id="liqResignationCount">0 đơn</span>
+            </div>
+            <p class="font-body-sm text-body-sm text-on-primary-fixed/80 mt-0.5" id="liqResignationDetail">Đang kiểm tra...</p>
+          </div>
         </div>
       </div>
-      <button class="h-8 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-sm text-label-sm" id="btnUseResignation" type="button">Lập từ đơn này</button>
+      <div class="hidden flex flex-col gap-2 max-h-64 overflow-y-auto pr-0.5" id="liqResignationList"></div>
     </div>
 
     <section class="bg-surface-container-lowest rounded-lg shadow-sm border border-surface-variant overflow-hidden">
@@ -141,9 +148,11 @@
     <form id="liquidationForm" class="p-space-md flex flex-col gap-space-md" novalidate>
       <div class="hidden rounded-lg border border-error/30 bg-error-container px-space-md py-space-sm font-body-sm text-body-sm text-on-error-container" id="liquidationFormError"></div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
-        <div class="flex flex-col gap-1">
-          <label class="font-label-md text-label-md font-semibold text-on-surface" for="liqEmployee">Nhân viên <span class="text-error">*</span></label>
-          <select class="h-10 px-3 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none" id="liqEmployee" required></select>
+        <div class="relative flex flex-col gap-1">
+          <label class="font-label-md text-label-md font-semibold text-on-surface" for="liqEmployeeSearch">Nhân viên <span class="text-error">*</span></label>
+          <input class="h-10 px-3 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none" id="liqEmployeeSearch" type="text" autocomplete="off" placeholder="Nhập mã, tên hoặc phòng ban để tìm..." role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="liqEmployeeOptions" />
+          <input type="hidden" id="liqEmployee" />
+          <div class="hidden absolute left-0 right-0 top-full z-30 mt-1 max-h-64 overflow-y-auto rounded-lg border border-surface-variant bg-surface-container-lowest shadow-lg" id="liqEmployeeOptions" role="listbox"></div>
         </div>
         <div class="flex flex-col gap-1">
           <label class="font-label-md text-label-md font-semibold text-on-surface" for="liqSourceType">Nguồn đề xuất <span class="text-error">*</span></label>
@@ -182,16 +191,48 @@
           <textarea class="px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none" id="liqSettlementNote" rows="2"></textarea>
         </div>
       </div>
-      <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm">
+      <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md flex flex-col gap-space-sm">
         <div>
           <p class="font-label-md text-label-md font-semibold text-on-surface">Văn bản đính kèm</p>
-          <p class="font-body-sm text-body-sm text-on-surface-variant">Gồm biên bản bàn giao và biên bản thanh lý; nếu chưa soạn thủ công, hệ thống sẽ tự tạo bản chuẩn theo thông tin đề xuất.</p>
-          <p class="font-body-sm text-body-sm mt-1" id="liqHandoverDocStatus">Biên bản bàn giao: tự động sinh bản chuẩn (hoặc bấm Soạn)</p>
-          <p class="font-body-sm text-body-sm" id="liqTerminationDocStatus">Biên bản thanh lý: tự động sinh bản chuẩn (hoặc bấm Soạn)</p>
+          <p class="font-body-sm text-body-sm text-on-surface-variant">
+            Gồm biên bản bàn giao và biên bản thanh lý; nếu chưa soạn thủ công, hệ thống sẽ tự tạo bản chuẩn theo thông tin đề xuất.
+          </p>
         </div>
-        <div class="flex flex-wrap gap-space-xs">
-          <button class="h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-sm text-label-sm" id="btnEditHandoverDoc" type="button">Soạn bàn giao</button>
-          <button class="h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-sm text-label-sm" id="btnEditTerminationDoc" type="button">Soạn thanh lý</button>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-space-sm">
+          <div class="rounded-lg border border-surface-variant bg-surface-container-lowest p-space-sm flex flex-col justify-between gap-space-sm">
+            <div class="flex items-start gap-space-xs">
+              <span class="material-symbols-outlined text-primary text-[20px] shrink-0 mt-0.5">assignment_turned_in</span>
+              <div class="min-w-0">
+                <p class="font-label-md text-label-md font-semibold text-on-surface">Biên bản bàn giao</p>
+                <p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5" id="liqHandoverDocStatus">Tự tạo bản chuẩn theo thông tin đề xuất</p>
+              </div>
+            </div>
+            <button
+              class="w-full h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed transition-colors font-label-md text-label-md font-medium flex items-center justify-center gap-1.5 whitespace-nowrap"
+              id="btnEditHandoverDoc"
+              type="button"
+            >
+              <span class="material-symbols-outlined text-[16px]">edit_document</span>
+              <span>Soạn bàn giao</span>
+            </button>
+          </div>
+          <div class="rounded-lg border border-surface-variant bg-surface-container-lowest p-space-sm flex flex-col justify-between gap-space-sm">
+            <div class="flex items-start gap-space-xs">
+              <span class="material-symbols-outlined text-primary text-[20px] shrink-0 mt-0.5">description</span>
+              <div class="min-w-0">
+                <p class="font-label-md text-label-md font-semibold text-on-surface">Biên bản thanh lý</p>
+                <p class="font-body-sm text-body-sm text-on-surface-variant mt-0.5" id="liqTerminationDocStatus">Tự tạo bản chuẩn theo thông tin đề xuất</p>
+              </div>
+            </div>
+            <button
+              class="w-full h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed transition-colors font-label-md text-label-md font-medium flex items-center justify-center gap-1.5 whitespace-nowrap"
+              id="btnEditTerminationDoc"
+              type="button"
+            >
+              <span class="material-symbols-outlined text-[16px]">edit_document</span>
+              <span>Soạn thanh lý</span>
+            </button>
+          </div>
         </div>
       </div>
       <div class="flex items-center justify-end gap-space-xs">

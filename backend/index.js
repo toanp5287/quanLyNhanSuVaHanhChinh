@@ -56,7 +56,12 @@ app.use(
   cors({
     origin: allowedOrigins.length === 1 ? allowedOrigins[0] : allowedOrigins,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
-    exposedHeaders: ["X-Sign-Preview-Hash", "X-Sign-Preview-Path", "X-Sign-Preview-Token"],
+    exposedHeaders: [
+      "X-Sign-Preview-Hash",
+      "X-Sign-Preview-Path",
+      "X-Sign-Preview-Token",
+      "Content-Disposition",
+    ],
     credentials: true,
   }),
 );

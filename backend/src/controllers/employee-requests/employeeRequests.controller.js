@@ -60,6 +60,30 @@ export const postRequestFiles = handle(
   "Đã tải file đính kèm",
 );
 
+export const buildAttachmentResponseHeaders = (
+  file,
+  dispositionMode,
+  byteLength,
+) => {
+  const disposition = dispositionMode === "download" ? "attachment" : "inline";
+  const rawName =
+    String(file?.file_name || "file")
+      .replace(/[\r\n"]/g, "_")
+      .trim() || "file";
+  const asciiName = rawName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+  const encodedName = encodeURIComponent(rawName).replace(
+    /['()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+
+  return {
+    "Content-Type": file?.mime_type || "application/octet-stream",
+    "Content-Length": String(byteLength),
+    "Cache-Control": "no-store",
+    "Content-Disposition": `${disposition}; filename="${asciiName}"; filename*=UTF-8''${encodedName}`,
+  };
+};
+
 export const downloadRequestFile = async (req, res) => {
   try {
     const file = await downloadEmployeeRequestFile(
@@ -67,13 +91,18 @@ export const downloadRequestFile = async (req, res) => {
       req.params.id,
       req.params.fileId,
     );
-    const fileName = encodeURIComponent(
-      String(file.file_name || "file").replace(/[\r\n"]/g, "_"),
+    const buffer = Buffer.isBuffer(file.file_data)
+      ? file.file_data
+      : Buffer.from(file.file_data || "");
+    const headers = buildAttachmentResponseHeaders(
+      file,
+      req.query.disposition,
+      buffer.length,
     );
-    const disposition = req.query.disposition === "download" ? "attachment" : "inline";
-    res.setHeader("Content-Type", file.mime_type || "application/octet-stream");
-    res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${fileName}`);
-    return res.send(file.file_data);
+    Object.entries(headers).forEach(([key, value]) => {
+      res.setHeader(key, value);
+    });
+    return res.status(200).end(buffer);
   } catch (error) {
     if (!error.status) console.error("Tải file đính kèm đơn từ", error);
     return res.status(error.status || 500).json({
