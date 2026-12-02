@@ -1,6 +1,7 @@
 import api from "../../services/api.js";
 import { getCurrentUser, hasPermission } from "../../services/auth.service.js";
 import { openManagerApprovalModal } from "../contract-renewal-manager-approval-modal.js";
+import { openManagerEvaluationModal } from "../contract-renewal-manager-evaluation-modal.js";
 import { confirmAction } from "./confirm.js";
 import { esc, fmtDate, fmtMoney } from "./format.js";
 import {
@@ -78,7 +79,14 @@ const statusClass = (item) => {
 
 const evaluationText = (evaluation) => {
   if (!evaluation?.result) return "-";
-  return `${evaluation.result}${evaluation.evaluated_at ? ` · ${evaluation.evaluated_at}` : ""}`;
+  const scorePart =
+    evaluation.scores?.total_score != null
+      ? ` · Điểm: ${Number(evaluation.scores.total_score).toFixed(2)}/5.0`
+      : "";
+  const flagPart = evaluation.is_discrepancy_flagged
+    ? " [⚠ Lệch số liệu]"
+    : "";
+  return `${evaluation.result}${scorePart}${flagPart}${evaluation.evaluated_at ? ` · ${evaluation.evaluated_at}` : ""}`;
 };
 
 const evaluationDetailLines = (label, evaluation) => {
@@ -272,6 +280,10 @@ const setFormEditable = (panel, editable, role) => {
 };
 
 const openForm = async (role, caseId) => {
+  if (role === "MANAGER") {
+    openManagerEvaluationModal({ case_id: Number(caseId) });
+    return;
+  }
   const config = configByRole[role];
   const panel = document.getElementById(config.panel);
   const item = stateByRole[role].cases.find(
@@ -500,6 +512,12 @@ window.addEventListener("hrm:open-manager-evaluation", (event) => {
 });
 
 window.addEventListener("hrm:manager-evaluation-submitted", () => {
+  if (document.getElementById(configByRole.MANAGER.body)) {
+    void loadCases("MANAGER");
+  }
+  if (document.getElementById(configByRole.HR.body)) {
+    void loadCases("HR");
+  }
   if (document.getElementById(configByRole.MANAGER.panel)) {
     void openPendingManagerCase();
   }

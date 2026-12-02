@@ -19,8 +19,10 @@ import {
   canUseEvaluationRole,
   formatManagerReason,
   normalizeEvaluationInput,
+  normalizeManagerTransparentEvaluationInput,
   parseEvaluationJson,
 } from "./contract-renewals-evaluations-common.js";
+import { buildEvaluationEvidenceBundle } from "./contract-renewals-evidence.service.js";
 import {
   insertManagerEvaluationResultNotification,
   resolveEvaluationHr,
@@ -46,6 +48,8 @@ const CASE_FIELDS = `
   e.full_name AS employee_name,
   COALESCE(cr.manager_employee_id_snapshot, e.manager_id) AS manager_employee_id,
   c.contract_code,
+  c.contract_type,
+  DATE_FORMAT(c.start_date, '%Y-%m-%d') AS contract_start_date,
   DATE_FORMAT(c.end_date, '%Y-%m-%d') AS contract_end_date
 `;
 
@@ -196,34 +200,147 @@ const submitEvaluation = async (user, payload, role) => {
   if (!canUseEvaluationRole(user, role)) {
     throw fail("Bạn không có quyền thực hiện đánh giá tái ký.", 403);
   }
-  const input = normalizeEvaluationInput(payload, role);
+  const hrInput = role === "HR" ? normalizeEvaluationInput(payload, role) : null;
+  const caseId =
+    role === "HR" ? hrInput.caseId : parsePositiveInt(payload?.case_id, null);
+  if (!caseId) throw fail("Mã hồ sơ đánh giá không hợp lệ.");
+
   const actorUserId = Number(user?.user_id ?? user?.employee_id);
   const actorEmployeeId = Number(user?.employee_id) || null;
   if (!actorUserId) throw fail("Không xác định được tài khoản người đánh giá.", 403);
 
   const completed = await runInTransaction(async (connection) => {
-    const row = await loadCaseForUpdate(connection, input.caseId, role, user);
-    await assertNoCompletedEvaluation(connection, input.caseId, role, row);
+    const row = await loadCaseForUpdate(connection, caseId, role, user);
+    await assertNoCompletedEvaluation(connection, caseId, role, row);
 
+    let input = hrInput;
     let hr = null;
     let nextStage = row.current_stage;
+
     if (role === "MANAGER") {
+      const evidence = await buildEvaluationEvidenceBundle(connection, {
+        employeeId: Number(row.employee_id),
+        contractStartDate: row.contract_start_date,
+        contractEndDate: row.contract_end_date,
+      });
+
+      input = normalizeManagerTransparentEvaluationInput(
+        { ...payload, case_id: caseId },
+        {
+          projects: evidence.projects,
+          systemSuggestedScore: evidence.system_suggested_score,
+        },
+      );
+
       hr = await resolveEvaluationHr(connection, input.caseId);
       if (!hr?.user_id) {
         throw fail("Không tìm thấy HR phụ trách để nhận kết quả đánh giá.", 409);
       }
+
+      // Lưu đánh giá từng dự án vào project_members
+      const ratingMap = new Map();
+      for (const pr of input.project_ratings) {
+        ratingMap.set(Number(pr.project_member_id), pr);
+        await connection.query(
+          `UPDATE project_members
+              SET manager_rating = ?, manager_note = ?
+            WHERE id = ? AND employee_id = ?`,
+          [
+            pr.manager_rating,
+            pr.manager_note || null,
+            pr.project_member_id,
+            Number(row.employee_id),
+          ],
+        );
+      }
+
+      // Đóng băng toàn bộ dữ liệu thực tế + đánh giá tại thời điểm gửi (Luật 4)
+      const frozenProjects = evidence.projects.map((p) => {
+        const rated = ratingMap.get(Number(p.id));
+        return {
+          ...p,
+          manager_rating: rated?.manager_rating || p.manager_rating || null,
+          manager_note: rated?.manager_note ?? p.manager_note ?? null,
+        };
+      });
+
+      const evaluationSnapshot = {
+        captured_at: new Date().toISOString(),
+        case_id: input.caseId,
+        case_code: row.case_code,
+        employee: {
+          employee_id: Number(row.employee_id),
+          employee_code: row.employee_code,
+          employee_name: row.employee_name,
+        },
+        contract: {
+          contract_id: Number(row.old_contract_id),
+          contract_code: row.contract_code,
+          contract_type: row.contract_type || null,
+          start_date: row.contract_start_date || null,
+          end_date: row.contract_end_date || null,
+        },
+        work_histories: evidence.work_histories,
+        contracts_history: evidence.contracts_history,
+        attendance_summary: evidence.attendance_summary,
+        project_summary: evidence.project_summary,
+        projects: frozenProjects,
+        scores: input.scores,
+        system_suggested_score: evidence.system_suggested_score,
+        system_suggested_grade: evidence.system_suggested_grade,
+        rating_grade: input.rating_grade,
+        criterion_evidences: input.criterion_evidences,
+        is_discrepancy_flagged: Boolean(input.is_discrepancy_flagged),
+        discrepancy_explanation: input.discrepancy_explanation,
+        recommendation: input.result,
+        proposed_contract_type: input.proposed_contract_type,
+        proposed_salary_note: input.proposed_salary_note,
+        reject_reason_group: input.reject_reason_group,
+        general_comment: input.general_comment,
+        note: input.note,
+      };
+
       await connection.query(
         `UPDATE contract_renewals
-         SET manager_recommendation = ?, manager_reason = ?,
-             manager_evaluated_at = NOW(), updated_by_user_id = ?
+         SET manager_recommendation = ?,
+             manager_reason = ?,
+             manager_evaluated_at = NOW(),
+             score_project_deadline = ?,
+             score_expertise = ?,
+             score_attendance_discipline = ?,
+             score_teamwork = ?,
+             total_score = ?,
+             system_suggested_score = ?,
+             rating_grade = ?,
+             is_discrepancy_flagged = ?,
+             discrepancy_explanation = ?,
+             proposed_contract_type = COALESCE(?, proposed_contract_type),
+             proposed_salary_note = ?,
+             reject_reason_group = ?,
+             evaluation_snapshot = ?,
+             updated_by_user_id = ?
          WHERE id = ?`,
         [
           input.result,
           formatManagerReason(input),
+          input.scores.score_project_deadline,
+          input.scores.score_expertise,
+          input.scores.score_attendance_discipline,
+          input.scores.score_teamwork,
+          input.scores.total_score,
+          input.scores.system_suggested_score,
+          input.rating_grade,
+          input.is_discrepancy_flagged,
+          input.discrepancy_explanation,
+          input.proposed_contract_type,
+          input.proposed_salary_note,
+          input.reject_reason_group,
+          JSON.stringify(evaluationSnapshot),
           actorUserId,
           input.caseId,
         ],
       );
+
       nextStage = await handbackAssignmentToHr(connection, {
         caseId: input.caseId,
         result: input.result,
@@ -251,7 +368,10 @@ const submitEvaluation = async (user, payload, role) => {
         actorRoleId: normalizeText(user?.role_id).slice(0, 30) || null,
         recipientUserId: hr?.user_id ? Number(hr.user_id) : null,
         recipientEmployeeId: hr?.employee_id ? Number(hr.employee_id) : null,
-        comment: `Đánh giá ${role === "HR" ? "HR" : "quản lý"}: ${input.result}. Lý do: ${input.note}`.slice(0, 20000),
+        comment:
+          role === "MANAGER" && input.scores
+            ? `Đánh giá quản lý: ${input.result} · Điểm: ${input.scores.total_score}/5.0 (${input.rating_grade})${input.is_discrepancy_flagged ? " [Cảnh báo lệch số liệu]" : ""}. Nhận xét: ${input.general_comment || input.note}`.slice(0, 20000)
+            : `Đánh giá ${role === "HR" ? "HR" : "quản lý"}: ${input.result}. Lý do: ${input.note}`.slice(0, 20000),
         payloadAfter: buildEvaluationPayload(role, input),
       });
     } catch (error) {
@@ -292,6 +412,12 @@ const submitEvaluation = async (user, payload, role) => {
       result: input.result,
       note: input.note,
       items: input.items,
+      scores: input.scores || null,
+      rating_grade: input.rating_grade || null,
+      is_discrepancy_flagged: Boolean(input.is_discrepancy_flagged),
+      proposed_contract_type: input.proposed_contract_type || null,
+      proposed_salary_note: input.proposed_salary_note || null,
+      reject_reason_group: input.reject_reason_group || null,
       next_stage: nextStage,
       recipient_hr: hr
         ? {

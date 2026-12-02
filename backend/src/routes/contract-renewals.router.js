@@ -188,6 +188,12 @@ routerContractRenewals.post(
   submitManagerEvaluation,
 );
 
+routerContractRenewals.put(
+  "/evaluations/:caseId/manager",
+  verifyToken,
+  submitManagerEvaluation,
+);
+
 routerContractRenewals.post(
   "/evaluations/:caseId/close-no-renewal",
   verifyToken,
