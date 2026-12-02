@@ -63,8 +63,10 @@ import {
   showAccessDeniedToast,
   showFeatureUnavailableToast,
 } from "./utils/rbac.js";
+import { recordRouteTransition } from "./utils/returnNavigation.js";
 
 window.__HRM_SPA__ = true;
+let lastRouteHash = window.location.hash || "";
 
 const app = document.querySelector("#app");
 
@@ -166,6 +168,7 @@ function transitionTo(render) {
 }
 
 const clearHash = () => {
+  lastRouteHash = "";
   window.history.replaceState(
     null,
     "",
@@ -521,10 +524,12 @@ function renderRouteView(rawUser) {
   ) {
     const approvalHash = hash.replace("#/giam-doc-don-tu", "#/duyet-don");
     showRequestApprovals(user, getApprovalStatusFromHash(approvalHash));
+  } else if (hash === "#/don-tu/tam-nghi") {
+    window.location.hash = "#/don-tu";
+    return;
   } else if (
     hash === "#/don-tu" ||
-    hash === "#/don-tu/nghi-viec" ||
-    hash === "#/don-tu/tam-nghi"
+    hash === "#/don-tu/nghi-viec"
   ) {
     showEmployeeRequests(user, getEmployeeRequestTypeFromHash(hash));
   } else if (hash === "#/nhan-vien" || hash.startsWith("#/nhan-vien/")) {
@@ -714,6 +719,10 @@ const isHardAuthFailure = (error) => {
 };
 
 window.addEventListener("hashchange", async () => {
+  const nextHash = window.location.hash || "";
+  recordRouteTransition(lastRouteHash, nextHash);
+  lastRouteHash = nextHash;
+
   if (window.location.hash === "#/face-id") {
     transitionTo(() => initFaceKiosk());
     return;
@@ -871,6 +880,7 @@ window.addEventListener("hrm:login-ip-blocked", () => {
 });
 
 async function bootstrap() {
+  lastRouteHash = window.location.hash || "";
   if (window.location.hash === "#/face-id") {
     initFaceKiosk();
     app.classList.add("hrm-fade-in");

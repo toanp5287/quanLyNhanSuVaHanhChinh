@@ -7,6 +7,7 @@ import {
   REQUEST_TYPES,
   STATUS_META,
   getRequestDocumentHtml,
+  isUploadedFileRequest,
   requestDocumentTemplateLabel,
   requestDocumentTitle,
 } from "./employee-requests.js";
@@ -385,7 +386,7 @@ const renderRows = () => {
   if (!rows.length) {
     tbody.innerHTML = `
       <tr>
-        <td class="px-3 py-8 text-center text-on-surface-variant" colspan="9">
+        <td class="px-3 py-8 text-center text-on-surface-variant" colspan="8">
           Không có đơn từ nào phù hợp với phân loại hiện tại.
         </td>
       </tr>
@@ -440,7 +441,6 @@ const renderRows = () => {
             <p class="font-label-sm text-label-sm text-on-surface-variant">${escapeHtml(row.employee_code)}</p>
           </td>
           <td class="px-3 py-3 text-on-surface-variant">${escapeHtml(row.department_name || "—")}</td>
-          <td class="px-3 py-3 whitespace-nowrap text-on-surface-variant">${formatDate(row.start_date)}</td>
           <td class="px-3 py-3 text-center">
             <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm ${status.badge}">
               <span class="w-1.5 h-1.5 rounded-full bg-current opacity-70"></span>
@@ -536,7 +536,7 @@ const renderTableLoading = () => {
   if (!tbody) return;
   tbody.innerHTML = `
     <tr>
-      <td class="px-3 py-8 text-center text-on-surface-variant" colspan="9">Đang tải danh sách đơn cần duyệt...</td>
+      <td class="px-3 py-8 text-center text-on-surface-variant" colspan="8">Đang tải danh sách đơn cần duyệt...</td>
     </tr>
   `;
 };
@@ -546,7 +546,7 @@ const renderTableError = (message) => {
   if (!tbody) return;
   tbody.innerHTML = `
     <tr>
-      <td class="px-3 py-8 text-center text-error" colspan="9">${escapeHtml(message)}</td>
+      <td class="px-3 py-8 text-center text-error" colspan="8">${escapeHtml(message)}</td>
     </tr>
   `;
 };
@@ -557,11 +557,14 @@ const loadRequests = async () => {
   renderTableLoading();
 
   try {
-    const response = await api.get("/employee-requests");
+    const response = await api.get("/employee-requests", {
+      params: { request_type: "RESIGNATION" },
+    });
     if (sequence !== state.requestSeq) return;
 
     const payload = response.data?.data || {};
-    state.requests = Array.isArray(payload.requests) ? payload.requests : [];
+    const rows = Array.isArray(payload.requests) ? payload.requests : [];
+    state.requests = rows.filter((row) => row.request_type !== "TEMPORARY_LEAVE");
 
     renderAll();
     setText(
@@ -608,6 +611,68 @@ const hideRejectError = () => {
   error.classList.add("hidden");
 };
 
+const renderRejectSummary = (request) => {
+  const container = document.getElementById("rejectRequestSummary");
+  if (!container) return;
+
+  if (!request) {
+    container.innerHTML = "";
+    container.classList.add("hidden");
+    return;
+  }
+
+  const employeeName = request.full_name_at_submit || request.full_name || "—";
+  const employeeCode = request.employee_code_at_submit || request.employee_code || "—";
+  const departmentName = request.department_name_at_submit || request.department_name || "—";
+  const requestTypeLabel = REQUEST_TYPES[request.request_type] || request.request_type || "—";
+  const statusMeta = STATUS_META[request.status] || {
+    label: request.status || "—",
+    badge: "bg-surface-container-high text-on-surface-variant",
+  };
+
+  const fields = [
+    ["Phòng ban", departmentName],
+    ["Loại đơn", requestTypeLabel],
+    ["Ngày gửi", formatDateTime(request.submitted_at)],
+  ];
+
+  const reasonHtml = request.reason
+    ? `
+      <div class="mt-space-xs pt-space-xs border-t border-surface-variant">
+        <span class="font-label-sm text-label-sm text-on-surface-variant block">Lý do gửi đơn</span>
+        <p class="font-body-sm text-body-sm text-on-surface whitespace-pre-wrap max-h-24 overflow-y-auto mt-0.5">${escapeHtml(request.reason)}</p>
+      </div>
+    `
+    : "";
+
+  container.innerHTML = `
+    <div class="flex flex-wrap items-center justify-between gap-space-xs">
+      <div class="flex flex-wrap items-center gap-space-xs">
+        <span class="font-body-md text-body-md font-bold text-on-surface">${escapeHtml(employeeName)}</span>
+        <span class="inline-flex items-center rounded bg-surface-container-high px-2 py-0.5 font-label-sm text-label-sm text-on-surface-variant">${escapeHtml(employeeCode)}</span>
+      </div>
+      <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm ${statusMeta.badge}">
+        <span class="w-1.5 h-1.5 rounded-full bg-current opacity-70"></span>
+        ${escapeHtml(statusMeta.label)}
+      </span>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-space-md gap-y-space-xs mt-space-xs">
+      ${fields
+        .map(
+          ([label, value]) => `
+            <div class="text-body-sm font-body-sm">
+              <span class="text-on-surface-variant">${escapeHtml(label)}:</span>
+              <span class="font-medium text-on-surface ml-1">${escapeHtml(value)}</span>
+            </div>
+          `,
+        )
+        .join("")}
+    </div>
+    ${reasonHtml}
+  `;
+  container.classList.remove("hidden");
+};
+
 const renderRejectDocument = (id) => {
   const preview = document.getElementById("rejectRequestDocumentPreview");
   if (!preview) return;
@@ -615,8 +680,9 @@ const renderRejectDocument = (id) => {
   const request = state.requests.find(
     (item) => Number(item.id) === Number(id),
   );
-  preview.classList.toggle("hidden", !request);
-  if (!request) return;
+  const showDoc = Boolean(request && !isUploadedFileRequest(request));
+  preview.classList.toggle("hidden", !showDoc);
+  if (!showDoc) return;
 
   setText("#rejectRequestDocumentTitle", requestDocumentTitle(request));
   setText(
@@ -633,10 +699,20 @@ const openRejectModal = (id) => {
   const form = document.getElementById("rejectRequestForm");
   if (!modal || !form) return;
 
+  const request = state.requests.find(
+    (item) => Number(item.id) === Number(id),
+  );
+  const employeeName = request?.full_name_at_submit || request?.full_name || "";
+  const employeeCode = request?.employee_code_at_submit || request?.employee_code || "";
+  const subtitle = employeeName
+    ? `Đơn #${id} • ${employeeName}${employeeCode ? ` (${employeeCode})` : ""}`
+    : `Đơn #${id}`;
+
   state.rejectId = id;
   form.reset();
   hideRejectError();
-  setText("#rejectRequestSubtitle", `Đơn #${id}`);
+  setText("#rejectRequestSubtitle", subtitle);
+  renderRejectSummary(request);
   renderRejectDocument(id);
   modal.classList.remove("hidden");
   modal.classList.add("flex");

@@ -1157,9 +1157,11 @@ function buildPlaceholderValues() {
     "request.type": request ? REQUEST_TYPE_LABELS[request.request_type] || request.request_type : "..........",
     "request.status_label": request ? REQUEST_STATUS_LABELS[request.status] || request.status : "..........",
     "request.reason": request?.reason || "..........",
-    "request.start_date": formatDate(request?.start_date),
+    "request.start_date": formatDate(request?.start_date || request?.submitted_at),
     "request.end_date": formatDate(request?.end_date),
-    "request.last_working_date": formatDate(request?.last_working_date),
+    "request.last_working_date": formatDate(
+      request?.last_working_date || request?.submitted_at || request?.start_date,
+    ),
     "request.submitted_date": formatDate(request?.submitted_at),
     "request.employee_name": request?.full_name || employee.full_name || "..........",
     "request.employee_code": request?.employee_code || employee.employee_code || "..........",
@@ -1214,7 +1216,7 @@ function buildPlaceholderValues() {
         : values["request.end_date"];
       values["request.last_working_date"] = draft.lastWorkingDate
         ? formatDate(draft.lastWorkingDate)
-        : values["request.last_working_date"];
+        : formatDate(new Date().toISOString().slice(0, 10));
       values["request.submitted_date"] = formatDate(
         new Date().toISOString().slice(0, 10),
       );
@@ -1297,9 +1299,13 @@ async function fetchEmployees(silent = false) {
 
 async function fetchRequests(silent = false) {
   try {
-    const response = await api.get("/employee-requests");
+    const response = await api.get("/employee-requests", {
+      params: { request_type: "RESIGNATION" },
+    });
     const rows = response?.data?.data?.requests;
-    state.requests = Array.isArray(rows) ? rows : [];
+    state.requests = Array.isArray(rows)
+      ? rows.filter((row) => row.request_type !== "TEMPORARY_LEAVE")
+      : [];
     populateRequests();
     fillDocumentPlaceholders(false);
   } catch (error) {
@@ -1328,10 +1334,15 @@ function applyTemplate(templateId, notify = true) {
 function populateTemplates() {
   const select = document.getElementById("documentEditorTemplate");
   if (!select) return;
-  select.innerHTML = DOCUMENT_TEMPLATES.map(
-    (template) => `<option value="${escapeHtml(template.id)}">${escapeHtml(template.name)}</option>`,
-  ).join("");
-  select.value = DOCUMENT_TEMPLATES[0]?.id || "";
+  const visibleTemplates = DOCUMENT_TEMPLATES.filter(
+    (template) => template.id !== "temporary-leave",
+  );
+  select.innerHTML = visibleTemplates
+    .map(
+      (template) => `<option value="${escapeHtml(template.id)}">${escapeHtml(template.name)}</option>`,
+    )
+    .join("");
+  select.value = visibleTemplates[0]?.id || "";
   setText("#documentEditorTemplateHint", "Chọn mẫu rồi nhấn “Áp dụng mẫu” để thay thế nội dung hiện tại.");
 }
 
@@ -1345,7 +1356,17 @@ function setupRequestFlow(context) {
   const templateId = context.template_id || templateIdForRequestType(context.type);
   const draftKey = context.draft_key || REQUEST_DOCUMENT_DRAFT_KEY;
   const formDraftKey = context.form_draft_key || REQUEST_FORM_DRAFT_KEY;
-  const savedDraft = readSessionJson(draftKey);
+  const rawSavedDraft = readSessionJson(draftKey);
+  const savedDraft =
+    rawSavedDraft &&
+    (!context.employee_id ||
+      !rawSavedDraft.employee_id ||
+      String(rawSavedDraft.employee_id) === String(context.employee_id)) &&
+    (!context.owner_user_id ||
+      !rawSavedDraft.owner_user_id ||
+      String(rawSavedDraft.owner_user_id) === String(context.owner_user_id))
+      ? rawSavedDraft
+      : null;
   const formDraft = readSessionJson(formDraftKey);
 
   state.requestContext = context;
@@ -1388,7 +1409,9 @@ function setupRequestFlow(context) {
   const returnButtonLabel = returnButton?.querySelector("span:last-child");
   if (returnButtonLabel) {
     returnButtonLabel.textContent = context.read_only
-      ? "Quay lại chi tiết đơn"
+      ? isLiquidationFlow
+        ? "Quay lại chi tiết đề xuất"
+        : "Quay lại chi tiết đơn"
       : isLiquidationFlow
         ? "Lưu và quay lại đề xuất"
         : "Lưu và quay lại đơn";
@@ -1477,6 +1500,8 @@ function saveRequestDocumentAndReturn() {
   const saved = writeSessionJson(draftKey, {
     type: context.type,
     template_id: context.template_id || templateIdForRequestType(context.type),
+    employee_id: context.employee_id || null,
+    owner_user_id: state.user?.user_id || context.owner_user_id || null,
     title:
       meta.title ||
       DOCUMENT_TEMPLATES.find((item) => item.id === context.template_id)?.title ||

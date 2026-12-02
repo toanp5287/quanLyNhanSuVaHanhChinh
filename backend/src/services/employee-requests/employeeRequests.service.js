@@ -16,6 +16,7 @@ import {
   clearLatePenalty,
   ensureAttendancePolicySchema,
 } from "../attendance-policy/attendancePolicy.service.js";
+import { selectEmployeeContractSummary } from "../../utils/employeeContractSummary.js";
 import { upsertUserSignature } from "../signatures/signature.service.js";
 
 const fail = (message, status = 400) =>
@@ -365,6 +366,30 @@ const transaction = async (operation) => {
   }
 };
 
+export const resolveResignationDates = (payload = {}, now = new Date()) => {
+  const hasStart = Boolean(String(payload?.start_date || "").trim());
+  const hasLast = Boolean(String(payload?.last_working_date || "").trim());
+
+  if (!hasStart && !hasLast) {
+    const todayIso = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+    }).format(now);
+    return { startDate: todayIso, lastWorkingDate: null };
+  }
+
+  const lastWorkingDate = parseDate(
+    payload.last_working_date || payload.start_date,
+    "ngày làm việc cuối",
+  );
+  const startDate = hasStart
+    ? parseDate(payload.start_date, "ngày bắt đầu nghỉ")
+    : lastWorkingDate;
+  if (lastWorkingDate < startDate) {
+    throw fail("Ngày làm việc cuối không được trước ngày bắt đầu nghỉ");
+  }
+  return { startDate, lastWorkingDate };
+};
+
 export const createEmployeeRequest = async (
   user,
   payload = {},
@@ -435,16 +460,7 @@ export const createEmployeeRequest = async (
   let endDate = null;
 
   if (requestType === "RESIGNATION") {
-    lastWorkingDate = parseDate(
-      payload.last_working_date || payload.start_date,
-      "ngày làm việc cuối",
-    );
-    startDate = payload.start_date
-      ? parseDate(payload.start_date, "ngày bắt đầu nghỉ")
-      : lastWorkingDate;
-    if (lastWorkingDate < startDate) {
-      throw fail("Ngày làm việc cuối không được trước ngày bắt đầu nghỉ");
-    }
+    ({ startDate, lastWorkingDate } = resolveResignationDates(payload));
   } else {
     startDate = parseDate(payload.start_date, "ngày bắt đầu tạm nghỉ");
     endDate = parseDate(payload.end_date, "ngày kết thúc tạm nghỉ");
@@ -764,10 +780,20 @@ export const getEmployeeRequestDetail = async (user, id) => {
   );
   if (!rows.length) throw fail("Không tìm thấy đơn", 404);
 
-  const timeline = await selectWorkflowHistory(db, requestId);
-  const signatures = await selectRequestSignatures(db, requestId);
-  const attachments = await selectEmployeeRequestAttachments(db, requestId);
-  return { ...normalizeRequestRow(rows[0]), timeline, signatures, attachments };
+  const [timeline, signatures, attachments, contractSummary] = await Promise.all([
+    selectWorkflowHistory(db, requestId),
+    selectRequestSignatures(db, requestId),
+    selectEmployeeRequestAttachments(db, requestId),
+    selectEmployeeContractSummary(db, rows[0].employee_id, user),
+  ]);
+  return {
+    ...normalizeRequestRow(rows[0]),
+    timeline,
+    signatures,
+    attachments,
+    current_contract: contractSummary.current_contract,
+    contracts: contractSummary.contracts,
+  };
 };
 
 export const getEmployeeRequestHistory = async (user, id) => {
@@ -1008,6 +1034,7 @@ export const processEmployeeRequest = async (
               title: "Trưởng phòng đã tiếp nhận đơn",
               message: `${typeLabel} #${rid} đã được ${forwardSource} tiếp nhận và chuyển lên Giám đốc xem xét ký duyệt.`,
               priority: "MEDIUM",
+              display_mode: "INBOX_ONLY",
               action_url: `#/don-tu/${rid}`,
               action_label: "Xem chi tiết đơn",
               dedupe_key: `EMPLOYEE_REQUEST_FWD_DIRECTOR:${rid}`,
@@ -1026,6 +1053,7 @@ export const processEmployeeRequest = async (
                 ? `${typeLabel} #${rid} đã được Giám đốc ký duyệt và tự động chuyển về HR để lập đề xuất thanh lý hợp đồng & bàn giao công việc.`
                 : `${typeLabel} #${rid} đã được Giám đốc ký duyệt.`,
               priority: "HIGH",
+              display_mode: "INBOX_ONLY",
               action_url: `#/don-tu/${rid}`,
               action_label: "Xem chi tiết đơn",
               dedupe_key: `EMPLOYEE_REQUEST_RESULT:${rid}:APPROVED`,
@@ -1042,6 +1070,7 @@ export const processEmployeeRequest = async (
                 ? `Giám đốc đã ký duyệt ${typeLabel} #${rid} của ${employeeLabel}. Hệ thống đã tự chuyển về HR để lập đề xuất thanh lý hợp đồng và bàn giao công việc.`
                 : `Giám đốc đã ký duyệt ${typeLabel} #${rid} của ${employeeLabel}.`,
               priority: isResignation ? "CRITICAL" : "MEDIUM",
+              display_mode: isResignation ? undefined : "INBOX_ONLY",
               action_url: isResignation
                 ? `#/thanh-ly-hop-dong?from_request=${rid}`
                 : `#/hr-don-tu/da-duyet`,
@@ -1060,6 +1089,7 @@ export const processEmployeeRequest = async (
               title: "Đơn từ bị từ chối",
               message: `${typeLabel} #${rid} đã bị từ chối.`,
               priority: "MEDIUM",
+              display_mode: "INBOX_ONLY",
               action_url: `#/don-tu/${rid}`,
               action_label: "Xem chi tiết đơn",
               dedupe_key: `EMPLOYEE_REQUEST_RESULT:${rid}:REJECTED`,
@@ -1136,6 +1166,13 @@ export const requestEmployeeUpdate = async (user, id, payload = {}) => {
       status: "WAITING_EMPLOYEE_UPDATE",
       information_request_id: result.insertId,
     };
+  }).then((result) => {
+    setImmediate(() => {
+      void resolveRequestStageNotifications(db, requestId, "PENDING_HR").catch(
+        () => {},
+      );
+    });
+    return result;
   });
 };
 

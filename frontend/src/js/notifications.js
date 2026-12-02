@@ -30,9 +30,7 @@ const state = {
   source: null,
   reconnectTimer: null,
   notifications: [],
-  blocking: [],
   unread: 0,
-  actionDismissedId: null,
 };
 
 const escapeHtml = (value) =>
@@ -82,26 +80,18 @@ const priorityColor = {
 };
 
 const ensureContainers = () => {
+  document.getElementById("hrmNotificationBanner")?.remove();
+  document.getElementById("hrmNotificationModal")?.remove();
+  document.body.classList.remove("hrm-banner-open");
   if (document.getElementById("hrmNotificationContainers")) return;
 
   const style = document.createElement("style");
   style.id = "hrmNotificationContainers";
   style.textContent = `
-    body.hrm-banner-open header.hrm-header { top: 48px !important; }
-    body.hrm-banner-open aside.hrm-sidebar { top: calc(3.5rem + 48px) !important; height: calc(100vh - 3.5rem - 48px) !important; }
-    body.hrm-banner-open main.hrm-main { padding-top: calc(6.25rem + 48px) !important; }
     @keyframes hrm-notif-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: translateY(0); } }
     .hrm-notif-in { animation: hrm-notif-in 180ms ease both; }
   `;
   document.head.appendChild(style);
-
-  const banner = document.createElement("div");
-  banner.id = "hrmNotificationBanner";
-  document.body.appendChild(banner);
-
-  const modal = document.createElement("div");
-  modal.id = "hrmNotificationModal";
-  document.body.appendChild(modal);
 
   const toasts = document.createElement("div");
   toasts.id = "hrmNotificationToasts";
@@ -125,13 +115,6 @@ const ensureContainers = () => {
   });
 };
 
-const addBannerOffset = () => {
-  document.querySelector("header")?.classList.add("hrm-header");
-  document.querySelector("aside")?.classList.add("hrm-sidebar");
-  document.querySelector("main")?.classList.add("hrm-main");
-};
-
-const deferredKey = (id) => `hrm_notif_deferred:${id}`;
 const isFaceAlert = (item) =>
   ["FACE_ENROLLMENT_REQUIRED", "FACE_RESET"].includes(item?.type);
 
@@ -164,10 +147,6 @@ const handleAction = (item) => {
     openRenewalIntentRequest(item)
   ) {
     return;
-  }
-  if (state.blocking.some((entry) => String(entry.id) === String(item.id))) {
-    state.actionDismissedId = String(item.id);
-    renderAll();
   }
   if (isFaceAlert(item)) {
     const enrollModal = document.getElementById("modal-faceid-enroll");
@@ -212,118 +191,10 @@ const handleAction = (item) => {
   navigate(item.action_url);
 };
 
-const resolveBlocking = async (item) => {
-  if (!item) return;
-  if (item.id && !String(item.id).startsWith("FACE_ENROLLMENT_REQUIRED:")) {
-    try {
-      await api.patch(`/api/v1/notifications/${item.id}/resolve`);
-    } catch {
-      return;
-    }
-  }
-  sessionStorage.removeItem(deferredKey(item.id));
-  state.blocking = state.blocking.filter((entry) => entry.id !== item.id);
-  state.notifications = state.notifications.filter(
-    (entry) => entry.id !== item.id,
-  );
-  renderAll();
-};
-
-const deferBlocking = (item) => {
-  if (!item) return;
-  sessionStorage.setItem(deferredKey(item.id), "1");
-  renderAll();
-};
-
-const renderBanner = () => {
-  const banner = document.getElementById("hrmNotificationBanner");
-  if (!banner) return;
-  const item = state.blocking.find(
-    (entry) =>
-      entry.priority === "CRITICAL" &&
-      !sessionStorage.getItem(deferredKey(entry.id)),
-  );
-
-  if (!item) {
-    banner.innerHTML = "";
-    banner.className = "hidden";
-    document.body.classList.remove("hrm-banner-open");
-    return;
-  }
-
-  banner.className =
-    "hrm-notif-in fixed top-0 left-0 right-0 z-[130] flex items-center gap-3 px-5 h-12 bg-error text-on-error shadow-lg";
-  banner.innerHTML = `
-    <span class="material-symbols-outlined text-[20px] shrink-0">warning</span>
-    <span class="font-semibold text-sm whitespace-nowrap">${escapeHtml(item.title)}</span>
-    <span class="text-sm opacity-90 truncate">${escapeHtml(item.message)}</span>
-    <div class="ml-auto flex items-center gap-2 shrink-0">
-      ${item.action_url ? `<button type="button" data-banner-action class="h-7 px-3 rounded bg-white/20 hover:bg-white/30 text-xs font-semibold">${escapeHtml(item.action_label || "Xử lý")}</button>` : ""}
-      ${isFaceAlert(item) ? "" : `<button type="button" data-banner-resolve class="h-7 px-3 rounded bg-white/20 hover:bg-white/30 text-xs font-semibold">Đã xử lý</button>`}
-    </div>
-  `;
-  banner
-    .querySelector("[data-banner-action]")
-    ?.addEventListener("click", () => handleAction(item));
-  banner
-    .querySelector("[data-banner-resolve]")
-    ?.addEventListener("click", () => resolveBlocking(item));
-  addBannerOffset();
-  document.body.classList.add("hrm-banner-open");
-};
-
-const renderModal = () => {
-  const container = document.getElementById("hrmNotificationModal");
-  if (!container) return;
-  const item = state.blocking.find(
-    (entry) =>
-      entry.priority === "CRITICAL" &&
-      String(entry.id) !== state.actionDismissedId &&
-      !sessionStorage.getItem(deferredKey(entry.id)),
-  );
-
-  if (!item) {
-    container.innerHTML = "";
-    container.className = "hidden";
-    return;
-  }
-
-  container.className =
-    "fixed inset-0 z-[200] flex items-center justify-center bg-black/50 backdrop-blur-sm";
-  container.innerHTML = `
-    <div class="bg-surface-container-lowest rounded-lg shadow-2xl w-[440px] max-w-[calc(100vw-2rem)] p-6 flex flex-col gap-4">
-      <div class="flex items-center gap-3">
-        <span class="w-11 h-11 rounded-full bg-error-container text-on-error-container flex items-center justify-center shrink-0">
-          <span class="material-symbols-outlined">emergency_home</span>
-        </span>
-        <div>
-          <p class="text-xs font-bold uppercase tracking-wide text-error">${escapeHtml(priorityLabel[item.priority] || item.priority)}</p>
-          <p class="text-lg font-bold text-on-surface">${escapeHtml(item.title)}</p>
-        </div>
-      </div>
-      <p class="text-sm text-on-surface-variant leading-relaxed">${escapeHtml(item.message)}</p>
-      <div class="flex justify-end gap-2 pt-2">
-        <button type="button" data-modal-later class="h-9 px-4 rounded text-on-surface-variant hover:bg-surface-container-high font-semibold text-sm">Để sau</button>
-        ${item.action_url ? `<button type="button" data-modal-action class="h-9 px-4 rounded bg-error text-on-error hover:opacity-90 font-semibold text-sm">${escapeHtml(item.action_label || "Xử lý ngay")}</button>` : ""}
-        ${isFaceAlert(item) ? "" : `<button type="button" data-modal-resolve class="h-9 px-4 rounded bg-primary text-on-primary hover:opacity-90 font-semibold text-sm">Đã xử lý</button>`}
-      </div>
-    </div>
-  `;
-  container
-    .querySelector("[data-modal-later]")
-    ?.addEventListener("click", () => deferBlocking(item));
-  container
-    .querySelector("[data-modal-action]")
-    ?.addEventListener("click", () => handleAction(item));
-  container
-    .querySelector("[data-modal-resolve]")
-    ?.addEventListener("click", () => resolveBlocking(item));
-};
-
 const renderDropdown = () => {
   const dropdown = document.getElementById("hrmNotificationDropdown");
   if (!dropdown) return;
-  const items = state.notifications.slice(0, 20);
+  const items = state.notifications.slice(0, 30);
   dropdown.innerHTML = `
     <div class="flex items-center justify-between px-4 py-3 border-b border-outline-variant">
       <div>
@@ -336,16 +207,35 @@ const renderDropdown = () => {
       ${items.length
       ? items
         .map(
-          (item) => `
-        <div class="px-4 py-3 border-b border-outline-variant/60 hover:bg-surface-container-low cursor-pointer ${item.is_read ? "opacity-75" : "bg-primary/5"}" data-notif-id="${escapeHtml(item.id)}">
-          <div class="flex items-center gap-2">
-            ${item.is_read ? "" : '<span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>'}
+          (item) => {
+            const isResolved = Boolean(item.is_resolved);
+            const isPendingAction = Boolean(!isResolved && item.require_action);
+            const isRead = Boolean(item.is_read || isResolved);
+            const rowStateClass = isResolved
+              ? "opacity-70"
+              : !isRead
+                ? "bg-primary/5"
+                : isPendingAction
+                  ? "bg-amber-50/40"
+                  : "opacity-75";
+            return `
+        <div class="px-4 py-3 border-b border-outline-variant/60 hover:bg-surface-container-low cursor-pointer ${rowStateClass}" data-notif-id="${escapeHtml(item.id)}">
+          <div class="flex items-center gap-2 flex-wrap">
+            ${isRead ? "" : '<span class="w-2 h-2 rounded-full bg-primary shrink-0"></span>'}
             <span class="px-2 py-0.5 rounded text-[10px] font-bold ${priorityColor[item.priority] || priorityColor.MEDIUM}">${escapeHtml(priorityLabel[item.priority] || item.priority)}</span>
             <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-primary-container text-on-primary-container">${escapeHtml(scopeLabel[scopeOf(item)])}</span>
-            <p class="font-semibold text-sm text-on-surface truncate">${escapeHtml(item.title)}</p>
+            ${
+              isResolved
+                ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-surface-container-high text-on-surface-variant shrink-0">Đã xử lý</span>'
+                : isPendingAction
+                  ? '<span class="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 shrink-0">Chờ xử lý</span>'
+                  : ""
+            }
+            <p class="font-semibold text-sm text-on-surface truncate flex-1 min-w-0">${escapeHtml(item.title)}</p>
           </div>
           <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">${escapeHtml(item.message)}</p>
-        </div>`,
+        </div>`;
+          },
         )
         .join("")
       : '<div class="px-4 py-8 text-center text-sm text-on-surface-variant">Chưa có thông báo nào.</div>'
@@ -370,11 +260,27 @@ const itemFromDom = (element) => {
   return state.notifications.find((item) => String(item.id) === String(id));
 };
 
+const shouldShowToast = (item) =>
+  Boolean(
+    item &&
+      !item.is_resolved &&
+      item.display_mode !== "INBOX_ONLY" &&
+      (!item.is_read || item.require_action),
+  );
+
 const showToast = (item) => {
   const container = document.getElementById("hrmNotificationToasts");
-  if (!container || !item || item.display_mode === "INBOX_ONLY") return;
+  if (!container || !shouldShowToast(item)) return;
+  const notifId = String(item.id ?? "");
+  if (notifId) {
+    container.querySelectorAll("[data-toast-notif-id]").forEach((el) => {
+      if (el.getAttribute("data-toast-notif-id") === notifId) el.remove();
+    });
+  }
   const sticky = item.priority === "CRITICAL" || item.priority === "HIGH";
   const toast = document.createElement("div");
+  toast.dataset.toastNotifId = notifId;
+  if (item.type) toast.dataset.toastNotifType = String(item.type);
   toast.className = `hrm-notif-in pointer-events-auto rounded-lg border border-outline-variant bg-surface-container-lowest shadow-xl p-3`;
   toast.innerHTML = `
     <div class="flex items-start gap-3">
@@ -405,7 +311,7 @@ const isPayrollNotification = (item) =>
 
 const syncPayrollNotificationState = () => {
   const unreadPayroll = state.notifications.filter(
-    (item) => isPayrollNotification(item) && !item.is_read,
+    (item) => isPayrollNotification(item) && !item.is_read && !item.is_resolved,
   );
   const detail = {
     unreadCount: unreadPayroll.length,
@@ -420,8 +326,6 @@ const syncPayrollNotificationState = () => {
 const renderAll = () => {
   updateBadge();
   renderDropdown();
-  renderBanner();
-  renderModal();
   syncPayrollNotificationState();
 };
 
@@ -461,19 +365,21 @@ const handleIncoming = (payload) => {
     payload: parsePayload(payload.payload),
     priority_rank: Number(payload.priority_rank || 2),
   };
+  const existing = state.notifications.find(
+    (entry) => String(entry.id) === String(item.id),
+  );
+  const existingUnread = Boolean(
+    existing && !existing.is_read && !existing.is_resolved,
+  );
+  const nextUnread = Boolean(!item.is_read && !item.is_resolved);
   state.notifications = [
     item,
     ...state.notifications.filter(
       (entry) => String(entry.id) !== String(item.id),
     ),
   ];
-  state.unread += 1;
-  if (
-    item.priority === "CRITICAL" &&
-    !state.blocking.some((entry) => String(entry.id) === String(item.id))
-  ) {
-    state.blocking.unshift(item);
-  }
+  if (nextUnread && !existingUnread) state.unread += 1;
+  else if (!nextUnread && existingUnread && state.unread > 0) state.unread -= 1;
   renderAll();
   showToast(item);
   if (isPayrollNotification(item)) {
@@ -484,15 +390,27 @@ const handleIncoming = (payload) => {
 };
 
 const handleResolved = (payload) => {
-  const id = String(payload?.id ?? "");
-  const type = payload?.type;
-  state.actionDismissedId = null;
-  state.blocking = state.blocking.filter(
-    (entry) => String(entry.id) !== id && !(type && entry.type === type),
+  const id = payload?.id != null ? String(payload.id) : "";
+  const type = payload?.type || "";
+  const matchesEntry = (entry) =>
+    (id && String(entry.id) === id) || (type && entry.type === type);
+  const resolvedUnread = state.notifications.filter(
+    (entry) => matchesEntry(entry) && !entry.is_read && !entry.is_resolved,
+  ).length;
+  state.unread = Math.max(0, state.unread - resolvedUnread);
+  state.notifications = state.notifications.map((entry) =>
+    matchesEntry(entry) ? { ...entry, is_resolved: true, is_read: true } : entry,
   );
-  state.notifications = state.notifications.filter(
-    (entry) => String(entry.id) !== id && !(type && entry.type === type),
-  );
+  const container = document.getElementById("hrmNotificationToasts");
+  if (container) {
+    container.querySelectorAll("[data-toast-notif-id]").forEach((toast) => {
+      const toastId = toast.getAttribute("data-toast-notif-id") || "";
+      const toastType = toast.getAttribute("data-toast-notif-type") || "";
+      if ((id && toastId === id) || (type && toastType === type)) {
+        toast.remove();
+      }
+    });
+  }
   renderAll();
 };
 
@@ -504,12 +422,15 @@ export const subscribeNotificationEvents = (handler) => {
 
 export const stopNotificationStream = () => {
   state.active = false;
+  state.userKey = null;
   window.clearTimeout(state.reconnectTimer);
   state.reconnectTimer = null;
   try {
     state.source?.close();
   } catch { }
   state.source = null;
+  const toasts = document.getElementById("hrmNotificationToasts");
+  if (toasts) toasts.innerHTML = "";
 };
 
 const buildStreamUrl = () => {
@@ -623,12 +544,44 @@ const bootstrap = async () => {
       ...item,
       payload: parsePayload(item?.payload),
     });
-    state.blocking = (data.blocking_alerts || []).map(normalizePayload);
     state.notifications = (data.notifications || []).map(normalizePayload);
     state.unread = Number(data.unread_count || 0);
     renderAll();
-    if (data.startup_popup && data.startup_popup.priority !== "CRITICAL") {
-      showToast(normalizePayload(data.startup_popup));
+
+    const seenIds = new Set();
+    const startupAlerts = [
+      data.startup_popup ? normalizePayload(data.startup_popup) : null,
+      ...(Array.isArray(data.blocking_alerts)
+        ? data.blocking_alerts.map(normalizePayload)
+        : []),
+      ...(Array.isArray(data.pending_actions)
+        ? data.pending_actions.map(normalizePayload)
+        : []),
+    ]
+      .filter(shouldShowToast)
+      .filter((item) => {
+        const key = String(item.id ?? "");
+        if (!key || seenIds.has(key)) return false;
+        seenIds.add(key);
+        return true;
+      });
+
+    if (startupAlerts.length <= 3) {
+      startupAlerts.forEach((item) => showToast(item));
+    } else {
+      startupAlerts.slice(0, 2).forEach((item) => showToast(item));
+      showToast({
+        id: "pending-summary",
+        priority: "HIGH",
+        require_action: true,
+        is_read: false,
+        is_resolved: false,
+        display_mode: "TOAST_STICKY",
+        title: "Còn công việc chờ xử lý",
+        message: `Bạn còn ${startupAlerts.length - 2} thông báo cần xử lý khác.`,
+        action_url: startupAlerts[2]?.action_url || "",
+        action_label: "Xem ngay",
+      });
     }
   } catch {
     return;
@@ -669,9 +622,7 @@ export const initNotifications = async (user) => {
   state.active = true;
   state.userKey = key;
   state.notifications = [];
-  state.blocking = [];
   state.unread = 0;
-  state.actionDismissedId = null;
 
   ensureContainers();
   mountBell();

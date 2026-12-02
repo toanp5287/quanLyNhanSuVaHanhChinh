@@ -11,6 +11,7 @@ import {
   notifyEmployee,
   publishAttendanceChanged,
   publishNotificationRow,
+  resolveOvertimeRequestNotifications,
 } from "../notifications/notification.service.js";
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -335,12 +336,16 @@ export const approveOvertimeRequest = async (user, id, payload = {}) => {
       title: "Đơn OT đã được duyệt",
       message: `Đơn OT ngày ${overtime.ot_date_str} đã được phê duyệt.`,
       priority: "MEDIUM",
+      display_mode: "INBOX_ONLY",
       action_url: "#/lam-them-gio",
       action_label: "Xem chi tiết",
       dedupe_key: `OT_APPROVED:${overtime.id}`,
       payload: { overtime_request_id: overtime.id, work_date: overtime.ot_date_str },
     });
     await connection.commit();
+    setImmediate(() => {
+      void resolveOvertimeRequestNotifications(db, overtime.id).catch(() => {});
+    });
     notificationRows.forEach(publishNotificationRow);
     await publishAttendanceChanged([overtime.employee_id], {
       employee_id: Number(overtime.employee_id),
@@ -394,12 +399,16 @@ export const rejectOvertimeRequest = async (user, id, payload = {}) => {
       title: "Đơn OT bị từ chối",
       message: `Đơn OT ngày ${overtime.ot_date_str} bị từ chối: ${rejectReason}`,
       priority: "MEDIUM",
+      display_mode: "INBOX_ONLY",
       action_url: "#/lam-them-gio",
       action_label: "Xem chi tiết",
       dedupe_key: `OT_REJECTED:${overtime.id}`,
       payload: { overtime_request_id: overtime.id, work_date: overtime.ot_date_str },
     });
     await connection.commit();
+    setImmediate(() => {
+      void resolveOvertimeRequestNotifications(db, overtime.id).catch(() => {});
+    });
     notificationRows.forEach(publishNotificationRow);
     await publishAttendanceChanged([overtime.employee_id], {
       employee_id: Number(overtime.employee_id),
@@ -431,6 +440,9 @@ export const cancelOvertimeRequest = async (user, id) => {
     await assertMonthOpen(connection, overtime.employee_id, overtime.ot_date_str);
     await connection.query("DELETE FROM overtime_requests WHERE id = ?", [overtime.id]);
     await connection.commit();
+    setImmediate(() => {
+      void resolveOvertimeRequestNotifications(db, overtime.id).catch(() => {});
+    });
     return { id: overtime.id };
   } catch (error) {
     await connection.rollback();

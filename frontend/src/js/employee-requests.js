@@ -67,15 +67,18 @@ const state = {
   requestSeq: 0,
   searchTimer: null,
   formType: "RESIGNATION",
-  creationMode: "FROM_TEMPLATE",
   mySignature: null,
+  selectedFiles: [],
+  fileViewerSeq: 0,
+  fileViewerUrl: null,
 };
 
 export const getEmployeeRequestTypeFromHash = (
   hash = window.location.hash,
 ) => {
-  if (hash === "#/don-tu/nghi-viec") return "RESIGNATION";
-  if (hash === "#/don-tu/tam-nghi") return "TEMPORARY_LEAVE";
+  if (hash === "#/don-tu/nghi-viec" || hash === "#/don-tu/tam-nghi") {
+    return "RESIGNATION";
+  }
   return "ALL";
 };
 
@@ -107,9 +110,224 @@ const formatDateTime = (value) => {
   });
 };
 
+const REQUEST_FILE_MAX_FILES = 5;
+const REQUEST_FILE_MAX_SIZE = 10 * 1024 * 1024;
+const REQUEST_FILE_PATTERN = /\.(pdf|docx?|jpe?g|png)$/i;
+
+const formatFileSize = (value) => {
+  const size = Number(value || 0);
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
+};
+
+const requestFileFormat = (file) => {
+  const match = String(file?.name || "").match(/\.([a-z0-9]+)$/i);
+  return match ? match[1].toUpperCase() : "FILE";
+};
+
+const requestFileKey = (file) =>
+  `${file.name}-${file.size}-${file.lastModified || 0}`;
+
+const syncSelectedRequestFilesToInput = () => {
+  const input = document.getElementById("employeeRequestFiles");
+  if (!input) return;
+  try {
+    const transfer = new DataTransfer();
+    state.selectedFiles.forEach((file) => transfer.items.add(file));
+    input.files = transfer.files;
+  } catch (error) {
+    return;
+  }
+};
+
+const renderSelectedRequestFiles = () => {
+  const wrap = document.getElementById("employeeRequestSelectedFilesWrap");
+  const list = document.getElementById("employeeRequestSelectedFilesList");
+  if (!wrap || !list) return;
+  const total = state.selectedFiles.length;
+  wrap.classList.toggle("hidden", total === 0);
+  wrap.classList.toggle("flex", total > 0);
+  setText(
+    "#employeeRequestSelectedFilesLabel",
+    `File đã chọn (${total}/${REQUEST_FILE_MAX_FILES})`,
+  );
+  if (!total) {
+    list.innerHTML = "";
+    return;
+  }
+  list.innerHTML = state.selectedFiles
+    .map((file, index) => {
+      const format = requestFileFormat(file);
+      return `<div class="flex items-center justify-between gap-space-sm rounded border border-surface-variant bg-surface-container-low px-space-sm py-1.5">
+        <span class="flex min-w-0 items-center gap-space-xs">
+          <span class="material-symbols-outlined text-primary text-[18px] shrink-0">description</span>
+          <span class="min-w-0">
+            <span class="block truncate font-body-sm text-body-sm text-on-surface">${escapeHtml(file.name)}</span>
+            <span class="font-label-sm text-label-sm text-on-surface-variant">${escapeHtml(format)} • ${formatFileSize(file.size)}</span>
+          </span>
+        </span>
+        <span class="flex shrink-0 items-center gap-space-xs">
+          <button class="h-8 px-space-sm rounded border border-primary text-primary hover:bg-primary-fixed font-label-sm text-label-sm inline-flex items-center gap-1" data-request-file-action="view" data-request-file-index="${index}" type="button">
+            <span class="material-symbols-outlined text-[16px]">visibility</span>
+            <span>Xem</span>
+          </button>
+          <button class="h-8 w-8 rounded border border-error/40 text-error hover:bg-error-container inline-flex items-center justify-center" data-request-file-action="remove" data-request-file-index="${index}" type="button" title="Xoá file" aria-label="Xoá file">
+            <span class="material-symbols-outlined text-[16px]">delete</span>
+          </button>
+        </span>
+      </div>`;
+    })
+    .join("");
+};
+
+const resetSelectedRequestFiles = () => {
+  state.selectedFiles = [];
+  syncSelectedRequestFilesToInput();
+  renderSelectedRequestFiles();
+};
+
+const removeSelectedRequestFile = (index) => {
+  state.selectedFiles = state.selectedFiles.filter(
+    (file, fileIndex) => fileIndex !== index,
+  );
+  syncSelectedRequestFilesToInput();
+  renderSelectedRequestFiles();
+};
+
+const addSelectedRequestFiles = (fileList) => {
+  const incoming = Array.from(fileList || []);
+  if (!incoming.length) return;
+  const existing = new Set(state.selectedFiles.map(requestFileKey));
+  const fresh = incoming.filter((file) => !existing.has(requestFileKey(file)));
+  if (!fresh.length) {
+    setFormError("Các file vừa chọn đã có trong danh sách.");
+    return;
+  }
+  if (state.selectedFiles.length + fresh.length > REQUEST_FILE_MAX_FILES) {
+    setFormError(`Chỉ được chọn tối đa ${REQUEST_FILE_MAX_FILES} file đơn.`);
+    return;
+  }
+  const tooLarge = fresh.find((file) => file.size > REQUEST_FILE_MAX_SIZE);
+  if (tooLarge) {
+    setFormError(`File "${tooLarge.name}" vượt quá 10MB.`);
+    return;
+  }
+  const invalid = fresh.find((file) => !REQUEST_FILE_PATTERN.test(file.name));
+  if (invalid) {
+    setFormError(`File "${invalid.name}" không đúng định dạng PDF, DOC, DOCX, JPG, PNG.`);
+    return;
+  }
+  state.selectedFiles = [...state.selectedFiles, ...fresh];
+  syncSelectedRequestFilesToInput();
+  renderSelectedRequestFiles();
+  hideFormError();
+};
+
+const closeEmployeeRequestFileViewer = () => {
+  state.fileViewerSeq += 1;
+  if (state.fileViewerUrl) URL.revokeObjectURL(state.fileViewerUrl);
+  state.fileViewerUrl = null;
+  const body = document.getElementById("employeeRequestFileViewerBody");
+  const viewer = document.getElementById("employeeRequestFileViewer");
+  if (body) body.innerHTML = "";
+  if (viewer) {
+    viewer.classList.add("hidden");
+    viewer.classList.remove("flex");
+  }
+};
+
+const viewSelectedRequestFile = async (index) => {
+  const file = state.selectedFiles[index];
+  const viewer = document.getElementById("employeeRequestFileViewer");
+  const body = document.getElementById("employeeRequestFileViewerBody");
+  if (!file || !viewer || !body) return;
+
+  closeEmployeeRequestFileViewer();
+  const seq = state.fileViewerSeq;
+  const format = requestFileFormat(file);
+  setText("#employeeRequestFileViewerTitle", file.name || "Xem file đã chọn");
+  setText(
+    "#employeeRequestFileViewerMeta",
+    `${format} • ${formatFileSize(file.size)}`,
+  );
+  body.innerHTML = `<div class="flex h-full min-h-[60vh] flex-col items-center justify-center gap-3 p-space-md text-on-surface-variant">
+    <span class="material-symbols-outlined animate-spin text-[32px] text-primary">progress_activity</span>
+    <p class="font-body-sm text-body-sm">Đang mở file...</p>
+  </div>`;
+  viewer.classList.remove("hidden");
+  viewer.classList.add("flex");
+
+  try {
+    const url = URL.createObjectURL(file);
+    state.fileViewerUrl = url;
+    if (format === "PDF") {
+      body.innerHTML = `<iframe class="block h-full min-h-[70vh] w-full border-0 bg-white" src="${escapeHtml(url)}" title="${escapeHtml(file.name)}"></iframe>`;
+      return;
+    }
+    if (["JPG", "JPEG", "PNG"].includes(format)) {
+      body.innerHTML = `<div class="flex h-full min-h-[60vh] items-center justify-center p-space-sm"><img class="max-h-[74vh] max-w-full object-contain bg-white shadow" src="${escapeHtml(url)}" alt="${escapeHtml(file.name)}" /></div>`;
+      return;
+    }
+    if (format === "DOCX") {
+      body.innerHTML = '<div class="docx-viewer-paper"></div>';
+      const container = body.firstElementChild;
+      const arrayBuffer = await file.arrayBuffer();
+      if (seq !== state.fileViewerSeq || viewer.classList.contains("hidden")) return;
+      const { renderAsync } = await import("docx-preview");
+      await renderAsync(arrayBuffer, container, container, {
+        className: "docx-preview",
+      });
+      return;
+    }
+    body.innerHTML = `<div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-space-sm p-space-md text-center">
+      <span class="material-symbols-outlined text-[40px] text-on-surface-variant">description</span>
+      <p class="font-body-md text-body-md text-on-surface">Trình duyệt chưa hỗ trợ xem trực tiếp định dạng ${escapeHtml(format)}.</p>
+      <a class="h-9 px-space-md rounded bg-primary text-on-primary hover:bg-primary-container font-label-lg text-label-lg inline-flex items-center gap-1.5" href="${escapeHtml(url)}" download="${escapeHtml(file.name)}">
+        <span class="material-symbols-outlined text-[18px]">download</span>
+        <span>Tải file xuống để xem</span>
+      </a>
+    </div>`;
+  } catch (error) {
+    if (seq !== state.fileViewerSeq) return;
+    body.innerHTML = `<div class="flex h-full min-h-[50vh] flex-col items-center justify-center gap-space-sm p-space-md text-center">
+      <span class="material-symbols-outlined text-[40px] text-error">error</span>
+      <p class="font-body-md text-body-md text-error">Không thể mở file đã chọn.</p>
+    </div>`;
+  }
+};
+
 export const DOCUMENT_TEMPLATE_LABELS = {
   resignation: "Đơn xin nghỉ việc",
   "temporary-leave": "Đơn xin tạm nghỉ",
+  "uploaded-file": "File tải lên",
+};
+
+export const isUploadedFileRequest = (request) => {
+  if (!request) return false;
+  const templateCode = String(request.document_template_code || "").toLowerCase();
+  if (templateCode === "uploaded-file") return true;
+  const attachments = Array.isArray(request.attachments) ? request.attachments : [];
+  const hasAttachments = attachments.length > 0;
+  const hasHtml = Boolean(String(request.document_content_html || "").trim());
+  if (hasAttachments && !hasHtml) return true;
+  const docTitle = String(request.document_title || "").trim();
+  const hasJson = Boolean(request.document_content_json);
+  if (!hasJson) {
+    if (String(request.reason || "").startsWith("Nộp đơn kèm file tải lên:")) {
+      return true;
+    }
+    if (/\.(pdf|docx?|jpe?g|png)$/i.test(docTitle)) {
+      return true;
+    }
+    if (
+      hasAttachments &&
+      attachments.some((file) => String(file?.file_name || "").trim() === docTitle && docTitle)
+    ) {
+      return true;
+    }
+  }
+  return false;
 };
 
 const templateCodeForRequestType = (type) =>
@@ -130,12 +348,18 @@ export const buildRequestDocumentHtml = (request = {}) => {
   const isResignation = request.request_type !== "TEMPORARY_LEAVE";
   const employee = `${request.full_name_at_submit || request.full_name || "—"} (${request.employee_code_at_submit || request.employee_code || "—"})`;
   const department = request.department_name_at_submit || request.department_name || "—";
+  const submitted = formatDate(
+    request.submitted_at ||
+      request.created_at ||
+      new Date().toISOString().slice(0, 10),
+  );
   const period = isResignation
-    ? `kể từ ngày ${formatDate(request.last_working_date)}`
+    ? request.last_working_date
+      ? `kể từ ngày ${formatDate(request.last_working_date)}`
+      : `theo đơn gửi ngày ${submitted}`
     : `từ ngày ${formatDate(request.start_date)} đến ngày ${formatDate(request.end_date)}`;
   const title = escapeHtml(requestDocumentTitle(request));
   const reason = escapeHtml(request.reason || "..........");
-  const submitted = formatDate(request.submitted_at || request.created_at);
 
   return `<h2 style="text-align: center;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập — Tự do — Hạnh phúc</h2>
 <p style="text-align: center;">---o0o---</p>
@@ -236,12 +460,15 @@ const ensureViewMounted = () => {
   const doc = new DOMParser().parseFromString(employeeRequestsHtml, "text/html");
   const view = doc.querySelector("main > div");
   const modal = doc.getElementById("modal-employee-request-form");
+  const viewer = doc.getElementById("employeeRequestFileViewer");
   if (!view) return;
 
   main.innerHTML = "";
   document.getElementById("modal-employee-request-form")?.remove();
+  document.getElementById("employeeRequestFileViewer")?.remove();
   main.appendChild(document.importNode(view, true));
   if (modal) document.body.appendChild(document.importNode(modal, true));
+  if (viewer) document.body.appendChild(document.importNode(viewer, true));
 };
 
 const visibleRequests = () => {
@@ -272,7 +499,7 @@ const renderRows = () => {
   if (!rows.length) {
     tbody.innerHTML = `
       <tr>
-        <td class="px-3 py-8 text-center text-on-surface-variant" colspan="10">
+        <td class="px-3 py-8 text-center text-on-surface-variant" colspan="8">
           Không có đơn từ nào phù hợp với bộ lọc hiện tại.
         </td>
       </tr>
@@ -287,10 +514,6 @@ const renderRows = () => {
         label: row.status || "—",
         badge: "bg-surface-container-high text-on-surface-variant",
       };
-      const endDate =
-        row.request_type === "RESIGNATION"
-          ? row.last_working_date
-          : row.end_date;
 
       return `
         <tr
@@ -308,8 +531,6 @@ const renderRows = () => {
             <p class="font-label-sm text-label-sm text-on-surface-variant">${escapeHtml(row.employee_code)}</p>
           </td>
           <td class="px-3 py-3 text-on-surface-variant">${escapeHtml(row.department_name || "—")}</td>
-          <td class="px-3 py-3 whitespace-nowrap text-on-surface-variant">${formatDate(row.start_date)}</td>
-          <td class="px-3 py-3 whitespace-nowrap text-on-surface-variant">${formatDate(endDate)}</td>
           <td class="px-3 py-3 text-center">
             <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm ${status.badge}">
               <span class="w-1.5 h-1.5 rounded-full bg-current opacity-70"></span>
@@ -338,7 +559,7 @@ const renderTableLoading = () => {
   if (!tbody) return;
   tbody.innerHTML = `
     <tr>
-      <td class="px-3 py-8 text-center text-on-surface-variant" colspan="10">Đang tải danh sách đơn từ...</td>
+      <td class="px-3 py-8 text-center text-on-surface-variant" colspan="8">Đang tải danh sách đơn từ...</td>
     </tr>
   `;
 };
@@ -348,7 +569,7 @@ const renderTableError = (message) => {
   if (!tbody) return;
   tbody.innerHTML = `
     <tr>
-      <td class="px-3 py-8 text-center text-error" colspan="10">${escapeHtml(message)}</td>
+      <td class="px-3 py-8 text-center text-error" colspan="8">${escapeHtml(message)}</td>
     </tr>
   `;
 };
@@ -359,8 +580,7 @@ const loadRequests = async () => {
   renderTableLoading();
 
   try {
-    const params = {};
-    if (state.type !== "ALL") params.request_type = state.type;
+    const params = { request_type: "RESIGNATION" };
     if (state.status !== "ALL" && state.status !== "PENDING_GROUP") {
       params.status = state.status;
     }
@@ -372,7 +592,8 @@ const loadRequests = async () => {
     if (sequence !== state.requestSeq) return;
 
     const payload = response.data?.data || {};
-    state.requests = Array.isArray(payload.requests) ? payload.requests : [];
+    const rows = Array.isArray(payload.requests) ? payload.requests : [];
+    state.requests = rows.filter((row) => row.request_type !== "TEMPORARY_LEAVE");
     state.summary = payload.summary || state.summary;
 
     renderSummary();
@@ -468,13 +689,8 @@ const getRequestFormValues = () => {
   const user = getCurrentUser() || {};
   return {
     type: state.formType,
-    creationMode: state.creationMode,
     title: REQUEST_TYPES[state.formType] || "Đơn từ",
     reason: document.getElementById("employeeRequestReason")?.value || "",
-    startDate: document.getElementById("employeeRequestStartDate")?.value || "",
-    endDate: document.getElementById("employeeRequestEndDate")?.value || "",
-    lastWorkingDate:
-      document.getElementById("employeeRequestLastWorkingDate")?.value || "",
     fullName: user.full_name || user.username || "",
     employeeCode: user.employee_code || "",
     departmentName: user.department_name || "",
@@ -490,13 +706,7 @@ const restoreRequestFormDraft = () => {
   if (!draft) return null;
 
   const reason = document.getElementById("employeeRequestReason");
-  const startDate = document.getElementById("employeeRequestStartDate");
-  const endDate = document.getElementById("employeeRequestEndDate");
-  const lastWorkingDate = document.getElementById("employeeRequestLastWorkingDate");
   if (reason) reason.value = draft.reason || "";
-  if (startDate) startDate.value = draft.startDate || "";
-  if (endDate) endDate.value = draft.endDate || "";
-  if (lastWorkingDate) lastWorkingDate.value = draft.lastWorkingDate || "";
   setText("#employeeRequestReasonCount", `${(draft.reason || "").length} / 5000`);
   return draft;
 };
@@ -554,81 +764,17 @@ const openRequestDocument = () => {
   window.location.hash = "#/soan-van-ban/don-tu";
 };
 
-const applyFormTypeUi = (type) => {
-  state.formType = type === "TEMPORARY_LEAVE" ? "TEMPORARY_LEAVE" : "RESIGNATION";
-  const isResignation = state.formType === "RESIGNATION";
+const applyFormTypeUi = () => {
+  state.formType = "RESIGNATION";
 
   const typeSelect = document.getElementById("employeeRequestType");
   if (typeSelect) typeSelect.value = state.formType;
 
-  setText(
-    "#employeeRequestFormTitle",
-    isResignation ? "Tạo đơn xin nghỉ việc" : "Tạo đơn xin tạm nghỉ",
-  );
+  setText("#employeeRequestFormTitle", "Tạo đơn xin nghỉ việc");
   setText(
     "#employeeRequestFormSubtitle",
-    isResignation
-      ? "Khai báo ngày bắt đầu nghỉ và ngày làm việc cuối."
-      : "Khai báo thời gian tạm nghỉ và lý do. Quá 3 ngày hoặc do HR lập sẽ trình Giám đốc ký.",
+    "Nhập lý do và gửi đơn xin nghỉ việc. Thời gian gửi đơn sẽ được hệ thống tự động lưu.",
   );
-
-  document
-    .getElementById("employeeRequestLastWorkingGroup")
-    ?.classList.toggle("hidden", !isResignation);
-  document
-    .getElementById("employeeRequestEndGroup")
-    ?.classList.toggle("hidden", isResignation);
-  const lastWorkingDate = document.getElementById("employeeRequestLastWorkingDate");
-  const endDate = document.getElementById("employeeRequestEndDate");
-  if (lastWorkingDate) lastWorkingDate.required = isResignation;
-  if (endDate) endDate.required = !isResignation;
-  setText(
-    'label[for="employeeRequestStartDate"]',
-    isResignation ? "Ngày bắt đầu nghỉ *" : "Ngày bắt đầu tạm nghỉ *",
-  );
-};
-
-const applyCreationModeUi = (mode) => {
-  state.creationMode = mode === "UPLOAD" ? "UPLOAD" : "FROM_TEMPLATE";
-  const isUpload = state.creationMode === "UPLOAD";
-
-  document
-    .querySelectorAll('input[name="employeeRequestCreationMode"]')
-    .forEach((radio) => {
-      radio.checked = radio.value === state.creationMode;
-    });
-
-  const lblTemplate = document.getElementById("lblRequestModeTemplate");
-  const lblUpload = document.getElementById("lblRequestModeUpload");
-  if (lblTemplate) {
-    lblTemplate.classList.toggle("border-primary", !isUpload);
-    lblTemplate.classList.toggle("bg-primary-fixed/40", !isUpload);
-    lblTemplate.classList.toggle("border-surface-variant", isUpload);
-    lblTemplate.classList.toggle("bg-surface-container-low", isUpload);
-  }
-  if (lblUpload) {
-    lblUpload.classList.toggle("border-primary", isUpload);
-    lblUpload.classList.toggle("bg-primary-fixed/40", isUpload);
-    lblUpload.classList.toggle("border-surface-variant", !isUpload);
-    lblUpload.classList.toggle("bg-surface-container-low", !isUpload);
-  }
-
-  document
-    .getElementById("employeeRequestTemplateWrap")
-    ?.classList.toggle("hidden", isUpload);
-  const filesWrap = document.getElementById("employeeRequestFilesWrap");
-  if (filesWrap) {
-    filesWrap.classList.toggle("hidden", !isUpload);
-  }
-  const filesInput = document.getElementById("employeeRequestFiles");
-  if (filesInput) {
-    filesInput.required = isUpload;
-    if (!isUpload) filesInput.value = "";
-  }
-  const reasonEl = document.getElementById("employeeRequestReason");
-  const reasonReq = document.getElementById("employeeRequestReasonReq");
-  if (reasonEl) reasonEl.required = !isUpload;
-  reasonReq?.classList.toggle("hidden", isUpload);
 };
 
 const renderMySignatureInForm = (signatureData = null) => {
@@ -661,16 +807,22 @@ const loadMySignatureForForm = async () => {
   }
 };
 
-const openCreateForm = (type) => {
+const openCreateForm = (type, options = {}) => {
   const modal = document.getElementById("modal-employee-request-form");
   const form = document.getElementById("employeeRequestForm");
   if (!modal || !form) return;
 
   const draft = readSessionJson(REQUEST_FORM_DRAFT_KEY);
   form.reset();
+  if (options.preserveFiles) {
+    syncSelectedRequestFilesToInput();
+    renderSelectedRequestFiles();
+  } else {
+    resetSelectedRequestFiles();
+  }
+  closeEmployeeRequestFileViewer();
   hideFormError();
   applyFormTypeUi(type || draft?.type || state.formType || "RESIGNATION");
-  applyCreationModeUi(draft?.creationMode || "FROM_TEMPLATE");
   restoreRequestFormDraft();
   renderAttachedDocument();
   void loadMySignatureForForm();
@@ -679,6 +831,7 @@ const openCreateForm = (type) => {
 };
 
 const closeCreateForm = () => {
+  closeEmployeeRequestFileViewer();
   const modal = document.getElementById("modal-employee-request-form");
   if (!modal) return;
   modal.classList.add("hidden");
@@ -689,76 +842,24 @@ const submitCreateForm = async (event) => {
   event.preventDefault();
   hideFormError();
 
-  const formType = document.getElementById("employeeRequestType")?.value || state.formType;
-  state.formType = formType === "TEMPORARY_LEAVE" ? "TEMPORARY_LEAVE" : "RESIGNATION";
-  const isResignation = state.formType === "RESIGNATION";
-  const isUpload = state.creationMode === "UPLOAD";
-  const attachmentFiles = isUpload
-    ? Array.from(document.getElementById("employeeRequestFiles")?.files || [])
-    : [];
-  const rawReason = document.getElementById("employeeRequestReason")?.value.trim();
+  state.formType = "RESIGNATION";
+  const attachmentFiles = [...state.selectedFiles];
   const reason =
-    rawReason ||
-    (isUpload && attachmentFiles.length
-      ? `Nộp đơn kèm file tải lên: ${attachmentFiles.map((f) => f.name).join(", ")}`
-      : "");
-  const startDate = document.getElementById("employeeRequestStartDate")?.value;
-  const lastWorkingDate = document.getElementById("employeeRequestLastWorkingDate")?.value;
-  const endDate = document.getElementById("employeeRequestEndDate")?.value;
+    document.getElementById("employeeRequestReason")?.value.trim() || "";
 
-  if (isUpload && !attachmentFiles.length) {
-    setFormError("Vui lòng chọn ít nhất 1 file đơn để upload lên.");
-    return;
-  }
   if (!reason) {
     setFormError("Vui lòng nhập lý do gửi đơn.");
     return;
   }
-  if (!startDate) {
-    setFormError("Vui lòng chọn ngày bắt đầu.");
-    return;
-  }
 
-  let endpoint = "/employee-requests/resignation";
-  let payload = {};
-
-  if (isResignation) {
-    if (!lastWorkingDate) {
-      setFormError("Vui lòng chọn ngày làm việc cuối.");
-      return;
-    }
-    if (lastWorkingDate < startDate) {
-      setFormError("Ngày làm việc cuối không được trước ngày bắt đầu nghỉ.");
-      return;
-    }
-    payload = {
-      title: "Đơn xin nghỉ việc",
-      reason,
-      start_date: startDate,
-      last_working_date: lastWorkingDate,
-      creation_mode: state.creationMode,
-    };
-  } else {
-    if (!endDate) {
-      setFormError("Vui lòng chọn ngày kết thúc tạm nghỉ.");
-      return;
-    }
-    if (endDate < startDate) {
-      setFormError("Ngày kết thúc tạm nghỉ không được trước ngày bắt đầu.");
-      return;
-    }
-    endpoint = "/employee-requests/temporary-leave";
-    payload = {
-      title: "Đơn xin tạm nghỉ",
-      reason,
-      start_date: startDate,
-      end_date: endDate,
-      creation_mode: state.creationMode,
-    };
-  }
+  const endpoint = "/employee-requests/resignation";
+  const payload = {
+    title: "Đơn xin nghỉ việc",
+    reason,
+  };
 
   const documentDraft = readSessionJson(REQUEST_DOCUMENT_DRAFT_KEY);
-  if (!isUpload && documentDraft && String(documentDraft.type) === String(state.formType)) {
+  if (documentDraft && String(documentDraft.type) === String(state.formType)) {
     payload.document_title = documentDraft.title || REQUEST_TYPES[state.formType];
     payload.document_template_code =
       documentDraft.template_id || templateIdForRequestType(state.formType);
@@ -774,9 +875,7 @@ const submitCreateForm = async (event) => {
       employee_code_at_submit: formValues.employeeCode,
       department_name_at_submit: formValues.departmentName,
     };
-    payload.document_title = isUpload && attachmentFiles[0]?.name
-      ? attachmentFiles[0].name
-      : requestDocumentTitle(fallbackRequest);
+    payload.document_title = requestDocumentTitle(fallbackRequest);
     payload.document_template_code = templateCodeForRequestType(state.formType);
     payload.document_content_json = null;
     payload.document_content_html = buildRequestDocumentHtml(fallbackRequest);
@@ -801,6 +900,7 @@ const submitCreateForm = async (event) => {
       }
     }
     closeCreateForm();
+    resetSelectedRequestFiles();
     showNotice(`Đã gửi ${data.request_type === "TEMPORARY_LEAVE" ? "đơn xin tạm nghỉ" : "đơn xin nghỉ việc"} #${data.id || ""}.${uploadWarning}`, Boolean(uploadWarning));
     try {
       sessionStorage.removeItem(REQUEST_FORM_DRAFT_KEY);
@@ -878,13 +978,27 @@ const bindEvents = () => {
   bindOnce(document.getElementById("btnManageRequestSignature"), "click", () => {
     openSignatureModal();
   });
-  document
-    .querySelectorAll('input[name="employeeRequestCreationMode"]')
-    .forEach((radio) => {
-      bindOnce(radio, "change", (event) => {
-        applyCreationModeUi(event.target.value);
-      });
-    });
+  bindOnce(document.getElementById("employeeRequestFiles"), "change", (event) => {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    addSelectedRequestFiles(files);
+    syncSelectedRequestFilesToInput();
+  });
+  bindOnce(document.getElementById("employeeRequestSelectedFilesList"), "click", (event) => {
+    const button = event.target.closest("[data-request-file-action]");
+    if (!button) return;
+    const index = Number(button.getAttribute("data-request-file-index"));
+    if (!Number.isInteger(index)) return;
+    if (button.getAttribute("data-request-file-action") === "remove") {
+      removeSelectedRequestFile(index);
+      return;
+    }
+    void viewSelectedRequestFile(index);
+  });
+  bindOnce(document.getElementById("btnCloseEmployeeRequestFileViewer"), "click", closeEmployeeRequestFileViewer);
+  bindOnce(document.getElementById("employeeRequestFileViewer"), "click", (event) => {
+    if (event.target === event.currentTarget) closeEmployeeRequestFileViewer();
+  });
   if (document.body.dataset.hrmReqSigListener !== "1") {
     document.body.dataset.hrmReqSigListener = "1";
     window.addEventListener("hrm:signature-updated", (event) => {
@@ -923,7 +1037,7 @@ export const initEmployeeRequests = (
   state.toDate = "";
 
   const typeSelect = document.getElementById("filterEmployeeRequestType");
-  if (typeSelect) typeSelect.value = state.type;
+  if (typeSelect) typeSelect.value = state.type === "ALL" ? "" : state.type;
 
   const statusSelect = document.getElementById("filterEmployeeRequestStatus");
   if (statusSelect) statusSelect.value = state.status;
@@ -944,7 +1058,7 @@ export const initEmployeeRequests = (
   try {
     if (sessionStorage.getItem(REQUEST_REOPEN_KEY) === "1") {
       sessionStorage.removeItem(REQUEST_REOPEN_KEY);
-      openCreateForm();
+      openCreateForm(undefined, { preserveFiles: true });
     }
   } catch (error) {
     showNotice("Không thể khôi phục form tạo đơn.", true);

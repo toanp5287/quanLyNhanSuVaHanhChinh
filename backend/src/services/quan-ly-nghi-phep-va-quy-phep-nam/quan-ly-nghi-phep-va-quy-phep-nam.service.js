@@ -8,6 +8,7 @@ import {
   notifyEmployee,
   publishAttendanceChanged,
   publishNotificationRow,
+  resolveLeaveRequestNotifications,
 } from "../notifications/notification.service.js";
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -242,6 +243,7 @@ export const processLeaveRequest = async (user, id, action, payload = {}) => tra
         ? `Đơn nghỉ ngày ${workDate} đã được phê duyệt.`
         : `Đơn nghỉ ngày ${workDate} bị từ chối: ${rejection}`,
       priority: "MEDIUM",
+      display_mode: "INBOX_ONLY",
       action_url: "#/trang-chu",
       action_label: "Xem chi tiết",
       dedupe_key: `LEAVE_${approved ? "APPROVED" : "REJECTED"}:${requestId}`,
@@ -250,6 +252,7 @@ export const processLeaveRequest = async (user, id, action, payload = {}) => tra
     setImmediate(() => notificationRows.forEach(publishNotificationRow));
   }
   setImmediate(() => {
+    void resolveLeaveRequestNotifications(db, requestId).catch(() => {});
     void publishAttendanceChanged([request.employee_id], {
       employee_id: Number(request.employee_id),
       work_date: workDate,

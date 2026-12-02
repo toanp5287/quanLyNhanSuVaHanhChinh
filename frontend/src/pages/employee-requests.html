@@ -1,5 +1,24 @@
 <main class="relative pt-[100px] w-full min-h-screen bg-surface px-space-lg py-space-md">
   <div class="flex flex-col w-full gap-space-lg pb-space-xl" id="employeeRequestsRoot">
+    <style>
+      .employee-request-file-viewer-body {
+        background: #dfe3e8;
+        padding: 16px;
+        overflow: auto;
+      }
+      .employee-request-file-viewer-body .docx-viewer-paper {
+        width: 210mm;
+        min-height: 297mm;
+        margin: 0 auto;
+        padding: 20mm 18mm;
+        background: #fff;
+        color: #000;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+      }
+      .employee-request-file-viewer-body .docx-viewer-paper section {
+        width: 100%;
+      }
+    </style>
     <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-space-md">
       <div class="flex flex-col gap-space-xs">
         <div class="flex items-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
@@ -11,7 +30,7 @@
           Danh sách đơn từ
         </h1>
         <p class="font-body-md text-body-md text-on-surface-variant" id="employeeRequestsSubtitle">
-          Theo dõi đơn xin nghỉ việc, đơn xin tạm nghỉ và trạng thái phê duyệt.
+          Theo dõi đơn xin nghỉ việc và trạng thái phê duyệt.
         </p>
       </div>
       <div class="flex items-center flex-wrap gap-space-xs">
@@ -129,7 +148,6 @@
             >
               <option value="">Loại đơn: Tất cả</option>
               <option value="RESIGNATION">Đơn xin nghỉ việc</option>
-              <option value="TEMPORARY_LEAVE">Đơn xin tạm nghỉ</option>
             </select>
             <span class="material-symbols-outlined absolute right-1.5 top-1/2 -translate-y-1/2 pointer-events-none text-on-surface-variant text-[18px]">arrow_drop_down</span>
           </div>
@@ -177,8 +195,6 @@
               <th class="min-w-[240px] px-3 py-2.5">Tiêu đề / Lý do</th>
               <th class="min-w-[180px] px-3 py-2.5">Nhân viên</th>
               <th class="min-w-[140px] px-3 py-2.5">Phòng ban</th>
-              <th class="min-w-[110px] px-3 py-2.5">Ngày bắt đầu</th>
-              <th class="min-w-[120px] px-3 py-2.5">Ngày kết thúc</th>
               <th class="min-w-[150px] px-3 py-2.5 text-center">Trạng thái</th>
               <th class="min-w-[130px] px-3 py-2.5">Ngày gửi</th>
               <th class="min-w-[100px] px-3 py-2.5 text-center">Thao tác</th>
@@ -189,7 +205,7 @@
             id="employeeRequestsBody"
           >
             <tr>
-              <td class="px-3 py-6 text-center text-on-surface-variant" colspan="10">
+              <td class="px-3 py-6 text-center text-on-surface-variant" colspan="8">
                 Đang tải danh sách đơn từ...
               </td>
             </tr>
@@ -241,67 +257,7 @@
           required
         >
           <option value="RESIGNATION">Đơn xin nghỉ việc</option>
-          <option value="TEMPORARY_LEAVE">Đơn xin tạm nghỉ</option>
         </select>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
-        <div class="flex flex-col gap-1" id="employeeRequestStartGroup">
-          <label class="font-label-md text-label-md font-semibold text-on-surface" for="employeeRequestStartDate">
-            Ngày bắt đầu <span class="text-error">*</span>
-          </label>
-          <input
-            class="h-10 px-3 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none"
-            id="employeeRequestStartDate"
-            type="date"
-            required
-          />
-        </div>
-
-        <div class="flex flex-col gap-1" id="employeeRequestLastWorkingGroup">
-          <label class="font-label-md text-label-md font-semibold text-on-surface" for="employeeRequestLastWorkingDate">
-            Ngày làm việc cuối <span class="text-error">*</span>
-          </label>
-          <input
-            class="h-10 px-3 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none"
-            id="employeeRequestLastWorkingDate"
-            type="date"
-            required
-          />
-        </div>
-
-        <div class="flex flex-col gap-1 hidden" id="employeeRequestEndGroup">
-          <label class="font-label-md text-label-md font-semibold text-on-surface" for="employeeRequestEndDate">
-            Ngày kết thúc tạm nghỉ <span class="text-error">*</span>
-          </label>
-          <input
-            class="h-10 px-3 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none"
-            id="employeeRequestEndDate"
-            type="date"
-          />
-        </div>
-      </div>
-
-      <div class="flex flex-col gap-1.5">
-        <span class="font-label-md text-label-md font-semibold text-on-surface">
-          Cách tạo đơn <span class="text-error">*</span>
-        </span>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-space-sm">
-          <label class="flex items-start gap-2.5 p-space-sm rounded-lg border border-primary bg-primary-fixed/40 cursor-pointer transition-colors" id="lblRequestModeTemplate">
-            <input class="mt-0.5 accent-primary" type="radio" name="employeeRequestCreationMode" value="FROM_TEMPLATE" checked />
-            <div class="min-w-0">
-              <p class="font-label-md text-label-md font-semibold text-on-surface">Tạo đơn theo mẫu</p>
-              <p class="font-body-sm text-body-sm text-on-surface-variant">Soạn trực tiếp trên mẫu Word hoặc tự động điền từ thông tin đơn.</p>
-            </div>
-          </label>
-          <label class="flex items-start gap-2.5 p-space-sm rounded-lg border border-surface-variant bg-surface-container-low cursor-pointer transition-colors" id="lblRequestModeUpload">
-            <input class="mt-0.5 accent-primary" type="radio" name="employeeRequestCreationMode" value="UPLOAD" />
-            <div class="min-w-0">
-              <p class="font-label-md text-label-md font-semibold text-on-surface">Upload file đơn lên</p>
-              <p class="font-body-sm text-body-sm text-on-surface-variant">Tải file đơn đã soạn sẵn (PDF, DOC, DOCX, ảnh) để nộp duyệt.</p>
-            </div>
-          </label>
-        </div>
       </div>
 
       <div class="flex flex-col gap-1">
@@ -318,9 +274,9 @@
         <span class="font-label-sm text-label-sm text-on-surface-variant self-end" id="employeeRequestReasonCount">0 / 5000</span>
       </div>
 
-      <div class="hidden flex flex-col gap-1 rounded-lg border border-primary/40 bg-primary-fixed/30 px-space-md py-space-sm" id="employeeRequestFilesWrap">
+      <div class="flex flex-col gap-1 rounded-lg border border-surface-variant bg-surface-container-low px-space-md py-space-sm" id="employeeRequestFilesWrap">
         <label class="font-label-md text-label-md font-semibold text-on-surface" for="employeeRequestFiles">
-          <span id="employeeRequestFilesLabel">File đơn tải lên *</span>
+          <span id="employeeRequestFilesLabel">Tài liệu gửi kèm (không bắt buộc)</span>
         </label>
         <input
           class="w-full text-body-sm text-body-sm text-on-surface file:mr-3 file:rounded file:border-0 file:bg-primary-fixed file:text-on-primary-fixed file:px-3 file:py-2 file:font-semibold"
@@ -330,8 +286,12 @@
           accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
         />
         <p class="font-label-sm text-label-sm text-on-surface-variant" id="employeeRequestFilesHint">
-          Bắt buộc chọn ít nhất 1 file đơn (PDF, DOC, DOCX, JPG, PNG, tối đa 10MB/file).
+          Không bắt buộc. Có thể đính kèm tài liệu liên quan (PDF, DOC, DOCX, JPG, PNG, tối đa 5 file, 10MB/file). Có thể xem, xoá và chọn lại trước khi gửi.
         </p>
+        <div class="hidden flex-col gap-2 rounded border border-primary/30 bg-surface-container-lowest p-space-sm" id="employeeRequestSelectedFilesWrap">
+          <p class="font-label-sm text-label-sm font-semibold text-on-surface" id="employeeRequestSelectedFilesLabel">Tài liệu đã chọn</p>
+          <div class="flex flex-col gap-1" id="employeeRequestSelectedFilesList"></div>
+        </div>
       </div>
 
       <div class="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary-fixed/40 px-space-md py-space-sm" id="employeeRequestTemplateWrap">
@@ -393,5 +353,28 @@
         </button>
       </div>
     </form>
+  </div>
+</div>
+
+<div
+  class="fixed inset-0 z-[140] hidden items-center justify-center bg-black/50 p-space-sm"
+  id="employeeRequestFileViewer"
+>
+  <div class="flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-surface-variant bg-surface-container-lowest shadow-xl">
+    <div class="flex items-center justify-between gap-space-sm border-b border-surface-variant px-space-md py-space-sm">
+      <div class="min-w-0">
+        <h2 class="truncate font-headline-sm text-headline-sm font-bold text-on-surface" id="employeeRequestFileViewerTitle">Xem file đã chọn</h2>
+        <p class="font-label-sm text-label-sm text-on-surface-variant" id="employeeRequestFileViewerMeta"></p>
+      </div>
+      <button
+        class="w-8 h-8 rounded text-on-surface-variant hover:bg-surface-container-high flex items-center justify-center"
+        id="btnCloseEmployeeRequestFileViewer"
+        type="button"
+        aria-label="Đóng"
+      >
+        <span class="material-symbols-outlined text-[20px]">close</span>
+      </button>
+    </div>
+    <div class="employee-request-file-viewer-body min-h-0 flex-1" id="employeeRequestFileViewerBody"></div>
   </div>
 </div>

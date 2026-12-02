@@ -9,6 +9,21 @@ const TERMINATION_DRAFT_KEY = "hrm.liquidation.terminationDraft";
 const REOPEN_KEY = "hrm.liquidation.reopenForm";
 const EDITOR_CONTEXT_KEY = "hrm.documentEditor.requestContext";
 
+const currentOwnerKey = () => String(state.user?.user_id || "guest");
+const formDraftKey = () => `${FORM_DRAFT_KEY}.${currentOwnerKey()}`;
+const handoverDraftKey = (employeeId) =>
+  employeeId ? `${HANDOVER_DRAFT_KEY}.${currentOwnerKey()}.${employeeId}` : null;
+const terminationDraftKey = (employeeId) =>
+  employeeId ? `${TERMINATION_DRAFT_KEY}.${currentOwnerKey()}.${employeeId}` : null;
+const readScopedDocDraft = (key, employeeId) => {
+  if (!key || !employeeId) return null;
+  const draft = readJson(key);
+  if (!draft?.html) return null;
+  if (draft.employee_id && String(draft.employee_id) !== String(employeeId)) return null;
+  if (draft.owner_user_id && String(draft.owner_user_id) !== currentOwnerKey()) return null;
+  return draft;
+};
+
 const CREATOR_ROLES = ["HR_ADMIN", "SUPER_ADMIN", "MANAGER", "DIRECTOR"];
 
 const STATUS_META = {
@@ -48,6 +63,8 @@ const state = {
   searchTimer: null,
   requestSeq: 0,
   form: null,
+  employeeQuery: "",
+  employeeActiveIndex: -1,
 };
 
 const emptyForm = () => ({
@@ -114,7 +131,7 @@ const writeJson = (key, value) => {
 };
 
 const removeKeys = (...keys) => {
-  keys.forEach((key) => sessionStorage.removeItem(key));
+  keys.filter(Boolean).forEach((key) => sessionStorage.removeItem(key));
 };
 
 const showNotice = (message, isError = false) => {
@@ -189,42 +206,191 @@ const employeeById = (id) =>
 const resignationById = (id) =>
   state.resignations.find((item) => String(item.id) === String(id)) || null;
 
-const renderEmployeeOptions = () => {
-  const select = document.getElementById("liqEmployee");
-  if (!select) return;
-  select.innerHTML = [
-    '<option value="">Chọn nhân viên...</option>',
-    ...state.employees.map(
-      (employee) =>
-        `<option value="${escapeHtml(employee.id)}">${escapeHtml(employee.employee_code)} — ${escapeHtml(employee.full_name)}${employee.department_name ? ` — ${escapeHtml(employee.department_name)}` : ""}</option>`,
-    ),
-  ].join("");
+const employeeLabel = (employee) => {
+  if (!employee) return "";
+  const parts = [
+    employee.employee_code,
+    employee.full_name,
+    employee.department_name,
+  ].filter(Boolean);
+  return parts.join(" — ");
 };
 
-const renderResignationOptions = (employeeId = "") => {
+const normalizeSearchText = (value) =>
+  String(value ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim();
+
+const employeeMatchesQuery = (employee, query) => {
+  const q = normalizeSearchText(query);
+  if (!q) return true;
+  return [employee.employee_code, employee.full_name, employee.department_name]
+    .filter(Boolean)
+    .some((value) => normalizeSearchText(value).includes(q));
+};
+
+const filteredEmployees = () =>
+  state.employees.filter((employee) =>
+    employeeMatchesQuery(employee, state.employeeQuery),
+  );
+
+const syncEmployeeSearchInput = () => {
+  const search = document.getElementById("liqEmployeeSearch");
+  if (!search) return;
+  const selected = employeeById(state.form?.employee_id);
+  search.value = selected ? employeeLabel(selected) : String(state.employeeQuery || "");
+};
+
+const closeEmployeeOptions = () => {
+  const panel = document.getElementById("liqEmployeeOptions");
+  const search = document.getElementById("liqEmployeeSearch");
+  panel?.classList.add("hidden");
+  search?.setAttribute("aria-expanded", "false");
+  state.employeeActiveIndex = -1;
+};
+
+const selectEmployee = (employeeId, options = {}) => {
+  const { focusSearch = false, closeList = true } = options;
+  const normalized = employeeId ? String(employeeId) : "";
+  const employee = employeeById(normalized);
+  if (state.form) state.form.employee_id = normalized;
+  const hidden = document.getElementById("liqEmployee");
+  if (hidden) hidden.value = normalized;
+  state.employeeQuery = employee ? "" : String(state.employeeQuery || "");
+  syncEmployeeSearchInput();
+  renderResignationOptions(normalized);
+  if (document.getElementById("liqSourceRequest")) {
+    document.getElementById("liqSourceRequest").value = "";
+  }
+  restoreDocumentStatus(normalized);
+  if (closeList) closeEmployeeOptions();
+  else renderEmployeeOptions();
+  if (focusSearch) document.getElementById("liqEmployeeSearch")?.focus();
+};
+
+const renderEmployeeOptions = () => {
+  const panel = document.getElementById("liqEmployeeOptions");
+  if (!panel) return;
+  const query = String(state.employeeQuery || "").trim();
+  const selectedId = String(state.form?.employee_id || "");
+  const list = filteredEmployees();
+  if (!list.length) {
+    panel.innerHTML = `<div class="px-3 py-2 font-body-sm text-body-sm text-on-surface-variant">Không tìm thấy nhân viên phù hợp.</div>`;
+    panel.classList.remove("hidden");
+    document.getElementById("liqEmployeeSearch")?.setAttribute("aria-expanded", "true");
+    return;
+  }
+
+  state.employeeActiveIndex = Math.min(state.employeeActiveIndex, list.length - 1);
+  panel.innerHTML = list
+    .map((employee, index) => {
+      const id = String(employee.id);
+      const active = index === state.employeeActiveIndex;
+      const selected = id === selectedId;
+      return `<button type="button" role="option" aria-selected="${selected ? "true" : "false"}" data-employee-option-id="${escapeHtml(id)}" class="w-full px-3 py-2 text-left border-b border-surface-variant last:border-b-0 hover:bg-surface-container-low ${active ? "bg-surface-container-low" : ""}">
+        <p class="font-body-sm text-body-sm text-on-surface ${selected ? "font-semibold" : ""}">${escapeHtml(employeeLabel(employee))}</p>
+      </button>`;
+    })
+    .join("");
+  panel.classList.remove("hidden");
+  document.getElementById("liqEmployeeSearch")?.setAttribute("aria-expanded", "true");
+};
+
+const renderResignationOptions = () => {
   const select = document.getElementById("liqSourceRequest");
   if (!select) return;
-  const list = state.resignations.filter(
-    (item) => !employeeId || String(item.employee_id) === String(employeeId),
-  );
+  const list = [...state.resignations];
+  const selected = resignationById(select.value || state.form?.source_request_id);
+  if (selected && !list.some((item) => String(item.id) === String(selected.id))) {
+    list.unshift(selected);
+  }
+
   select.innerHTML = [
     '<option value="">Chọn đơn nghỉ việc đã duyệt...</option>',
-    ...list.map(
-      (item) =>
-        `<option value="${escapeHtml(item.id)}">#${escapeHtml(item.id)} — ${escapeHtml(item.full_name || "Nhân viên")} — ${formatDate(item.last_working_date)}</option>`,
-    ),
+    ...list
+      .sort(
+        (left, right) =>
+          String(right.submitted_at || right.last_working_date || right.start_date || "").localeCompare(
+            String(left.submitted_at || left.last_working_date || left.start_date || ""),
+          ),
+      )
+      .map((item) => {
+        const owner = [item.employee_code || item.employee_code_at_submit, item.full_name || item.full_name_at_submit]
+          .filter(Boolean)
+          .join(" — ");
+        const liquidated = Number(item.liquidation_id) ? " — đã có thanh lý" : "";
+        return `<option value="${escapeHtml(item.id)}">#${escapeHtml(item.id)} — ${escapeHtml(owner || "Nhân viên")} — ${formatDate(item.submitted_at || item.last_working_date || item.start_date)}${liquidated}</option>`;
+      }),
   ].join("");
 };
 
 const renderResignationHint = () => {
   const detail = document.getElementById("liqResignationDetail");
+  const countBadge = document.getElementById("liqResignationCount");
+  const listEl = document.getElementById("liqResignationList");
   if (!detail) return;
-  if (!state.resignations.length) {
+
+  const total = state.resignations.length;
+  if (countBadge) {
+    countBadge.textContent = `${total} đơn`;
+    countBadge.classList.toggle("hidden", total === 0);
+  }
+
+  if (!total) {
     detail.textContent = "Không có đơn nghỉ việc đã duyệt chờ lập hồ sơ thanh lý.";
+    if (listEl) {
+      listEl.innerHTML = "";
+      listEl.classList.add("hidden");
+    }
     return;
   }
-  const first = state.resignations[0];
-  detail.textContent = `${state.resignations.length} đơn — gần nhất: #${first.id} ${first.full_name || ""} (${formatDate(first.last_working_date)})`;
+
+  detail.textContent = "Chọn đơn nghỉ việc bên dưới để lập đề xuất thanh lý & bàn giao tương ứng.";
+  if (!listEl) return;
+
+  listEl.classList.remove("hidden");
+  listEl.innerHTML = state.resignations
+    .map((item) => {
+      const fullName = item.full_name || item.full_name_at_submit || "Nhân viên";
+      const empCode = item.employee_code || item.employee_code_at_submit || "";
+      const dept = item.department_name || item.department_name_at_submit || "";
+      const submittedText = formatDate(item.submitted_at || item.start_date);
+      const reasonText = item.reason ? String(item.reason).trim() : "—";
+      const meta = [empCode, dept].filter(Boolean).join(" · ");
+      return `
+        <div class="rounded-lg border border-primary/20 bg-surface-container-lowest px-space-sm py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="inline-flex items-center px-1.5 py-0.5 rounded bg-primary-fixed text-on-primary-fixed font-label-sm text-label-sm font-semibold">#${escapeHtml(item.id)}</span>
+              <span class="font-body-md text-body-md font-semibold text-on-surface">${escapeHtml(fullName)}</span>
+              ${meta ? `<span class="font-label-sm text-label-sm text-on-surface-variant">${escapeHtml(meta)}</span>` : ""}
+              <span class="font-label-sm text-label-sm text-primary font-medium">· Gửi ngày: ${submittedText}</span>
+            </div>
+            <p class="font-body-sm text-body-sm text-on-surface-variant truncate mt-0.5" title="${escapeHtml(reasonText)}">${escapeHtml(reasonText)}</p>
+          </div>
+          <div class="flex items-center gap-space-xs shrink-0">
+            <button
+              class="h-8 px-space-sm rounded border border-surface-variant text-on-surface hover:bg-surface-container font-label-sm text-label-sm"
+              data-view-resignation-id="${escapeHtml(item.id)}"
+              type="button"
+            >Xem đơn</button>
+            <button
+              class="h-8 px-space-sm rounded bg-primary text-on-primary hover:bg-primary-container font-label-sm text-label-sm flex items-center gap-1"
+              data-use-resignation-id="${escapeHtml(item.id)}"
+              type="button"
+            >
+              <span class="material-symbols-outlined text-[16px]">add_circle</span>
+              <span>Lập thanh lý</span>
+            </button>
+          </div>
+        </div>
+      `;
+    })
+    .join("");
 };
 
 const loadEmployeesAndResignations = async () => {
@@ -244,7 +410,7 @@ const loadEmployeesAndResignations = async () => {
     const reqList = Array.isArray(reqResult.value?.data?.data?.requests)
       ? reqResult.value.data.data.requests
       : [];
-    state.resignations = reqList.filter((item) => !Number(item.liquidation_id));
+    state.resignations = reqList;
   } else {
     state.resignations = [];
   }
@@ -396,11 +562,19 @@ const syncSourceRequestPrefill = () => {
   if (sourceType !== "RESIGNATION" || !requestId) return;
   const request = resignationById(requestId);
   if (!request) return;
-  const employeeSelect = document.getElementById("liqEmployee");
-  if (employeeSelect) employeeSelect.value = String(request.employee_id);
+  if (String(state.form?.employee_id || "") !== String(request.employee_id)) {
+    selectEmployee(request.employee_id, { closeList: true });
+  }
+  renderResignationOptions(String(request.employee_id));
+  const sourceSelect = document.getElementById("liqSourceRequest");
+  if (sourceSelect) sourceSelect.value = String(request.id);
   const dateInput = document.getElementById("liqEffectiveDate");
-  if (dateInput && request.last_working_date) {
-    dateInput.value = String(request.last_working_date).slice(0, 10);
+  const fallbackDate =
+    request.last_working_date ||
+    request.start_date ||
+    String(request.submitted_at || "").slice(0, 10);
+  if (dateInput && fallbackDate) {
+    dateInput.value = String(fallbackDate).slice(0, 10);
   }
   const reason = document.getElementById("liqReason");
   if (reason && !reason.value.trim()) reason.value = request.reason || "";
@@ -425,12 +599,15 @@ const collectForm = () => {
 
 const fillForm = (form = emptyForm()) => {
   state.form = { ...emptyForm(), ...form };
+  state.employeeQuery = "";
+  state.employeeActiveIndex = -1;
   const set = (id, value) => {
     const element = document.getElementById(id);
     if (element) element.value = value ?? "";
   };
   set("liqEmployee", state.form.employee_id);
   set("liqSourceType", state.form.source_type || "VIOLATION");
+  syncEmployeeSearchInput();
   renderResignationOptions(state.form.employee_id);
   set("liqSourceRequest", state.form.source_request_id);
   set("liqEffectiveDate", state.form.effective_date);
@@ -441,11 +618,28 @@ const fillForm = (form = emptyForm()) => {
   syncSourceVisibility();
   restoreDocumentStatus();
   hideFormError();
+  closeEmployeeOptions();
 };
 
 const openForm = (prefill = null) => {
   fillForm(prefill || emptyForm());
   openModal("modal-liquidation-form");
+};
+
+const openFormFromResignation = (item) => {
+  if (!item) return;
+  openForm({
+    employee_id: item.employee_id,
+    source_type: "RESIGNATION",
+    source_request_id: item.id,
+    effective_date:
+      item.last_working_date ||
+      item.start_date ||
+      String(item.submitted_at || "").slice(0, 10) ||
+      "",
+    reason: item.reason || "",
+    violation_reference: `Đơn nghỉ việc #${item.id}`,
+  });
 };
 
 const closeForm = () => {
@@ -459,38 +653,64 @@ const removeLiquidationModals = () => {
 const saveFormDraft = () => {
   const form = collectForm();
   state.form = form;
-  writeJson(FORM_DRAFT_KEY, form);
+  writeJson(formDraftKey(), form);
   return form;
 };
 
-const restoreDocumentStatus = () => {
-  const handover = readJson(HANDOVER_DRAFT_KEY);
-  const termination = readJson(TERMINATION_DRAFT_KEY);
-  setText(
-    "#liqHandoverDocStatus",
-    handover?.html
-      ? `Biên bản bàn giao: đã soạn lúc ${formatDateTime(handover.saved_at)}`
-      : "Biên bản bàn giao: sẽ tự tạo bản chuẩn theo thông tin đề xuất (hoặc bấm Soạn)",
+const restoreDocumentStatus = (employeeId = "") => {
+  const activeEmployeeId = String(
+    employeeId ||
+      document.getElementById("liqEmployee")?.value ||
+      state.form?.employee_id ||
+      "",
+  ).trim();
+  const handover = readScopedDocDraft(
+    handoverDraftKey(activeEmployeeId),
+    activeEmployeeId,
   );
-  setText(
-    "#liqTerminationDocStatus",
-    termination?.html
-      ? `Biên bản thanh lý: đã soạn lúc ${formatDateTime(termination.saved_at)}`
-      : "Biên bản thanh lý: sẽ tự tạo bản chuẩn theo thông tin đề xuất (hoặc bấm Soạn)",
+  const termination = readScopedDocDraft(
+    terminationDraftKey(activeEmployeeId),
+    activeEmployeeId,
   );
+  const handoverEl = document.getElementById("liqHandoverDocStatus");
+  if (handoverEl) {
+    handoverEl.textContent = handover?.html
+      ? `Đã soạn thủ công lúc ${formatDateTime(handover.saved_at)}`
+      : "Tự tạo bản chuẩn theo thông tin đề xuất";
+    handoverEl.className = handover?.html
+      ? "font-body-sm text-body-sm text-emerald-700 font-medium mt-0.5"
+      : "font-body-sm text-body-sm text-on-surface-variant mt-0.5";
+  }
+  const terminationEl = document.getElementById("liqTerminationDocStatus");
+  if (terminationEl) {
+    terminationEl.textContent = termination?.html
+      ? `Đã soạn thủ công lúc ${formatDateTime(termination.saved_at)}`
+      : "Tự tạo bản chuẩn theo thông tin đề xuất";
+    terminationEl.className = termination?.html
+      ? "font-body-sm text-body-sm text-emerald-700 font-medium mt-0.5"
+      : "font-body-sm text-body-sm text-on-surface-variant mt-0.5";
+  }
 };
 
 const openDocumentEditor = (kind) => {
   hideFormError();
   const form = saveFormDraft();
+  if (!form.employee_id) {
+    showFormError("Vui lòng chọn nhân viên trước khi soạn văn bản đính kèm.");
+    document.getElementById("liqEmployeeSearch")?.focus();
+    return;
+  }
   const isHandover = kind === "handover";
   const context = {
     type: isHandover ? "LIQUIDATION_HANDOVER" : "LIQUIDATION_TERMINATION",
     template_id: isHandover ? "handover" : "termination-minutes",
     return_hash: "#/thanh-ly-hop-dong",
     return_key: REOPEN_KEY,
-    draft_key: isHandover ? HANDOVER_DRAFT_KEY : TERMINATION_DRAFT_KEY,
-    form_draft_key: FORM_DRAFT_KEY,
+    draft_key: isHandover
+      ? handoverDraftKey(form.employee_id)
+      : terminationDraftKey(form.employee_id),
+    form_draft_key: formDraftKey(),
+    owner_user_id: currentOwnerKey(),
     employee_id: form.employee_id,
   };
   if (!writeJson(EDITOR_CONTEXT_KEY, context)) {
@@ -521,8 +741,14 @@ const submitLiquidation = async (event) => {
     showFormError("Vui lòng chọn đơn nghỉ việc đã duyệt.");
     return;
   }
-  const handover = readJson(HANDOVER_DRAFT_KEY);
-  const termination = readJson(TERMINATION_DRAFT_KEY);
+  const handover = readScopedDocDraft(
+    handoverDraftKey(form.employee_id),
+    form.employee_id,
+  );
+  const termination = readScopedDocDraft(
+    terminationDraftKey(form.employee_id),
+    form.employee_id,
+  );
 
   const button = document.getElementById("btnSubmitLiquidation");
   const original = button?.innerHTML || "";
@@ -546,7 +772,11 @@ const submitLiquidation = async (event) => {
       termination_document_html: termination?.html || undefined,
     });
     closeForm();
-    removeKeys(FORM_DRAFT_KEY, HANDOVER_DRAFT_KEY, TERMINATION_DRAFT_KEY);
+    removeKeys(
+      formDraftKey(),
+      handoverDraftKey(form.employee_id),
+      terminationDraftKey(form.employee_id),
+    );
     showNotice("Đã lập đề xuất thanh lý & bàn giao và chuyển cho nhân viên xác nhận bàn giao công việc.");
     await loadEmployeesAndResignations();
     await loadRequests();
@@ -582,11 +812,67 @@ const bindEvents = () => {
   bindOnce(document.getElementById("liqSourceType"), "change", () => {
     syncSourceVisibility();
     syncSourceRequestPrefill();
+    restoreDocumentStatus();
   });
   bindOnce(document.getElementById("liqSourceRequest"), "change", syncSourceRequestPrefill);
-  bindOnce(document.getElementById("liqEmployee"), "change", () => {
-    renderResignationOptions(document.getElementById("liqEmployee")?.value);
-    document.getElementById("liqSourceRequest").value = "";
+  bindOnce(document.getElementById("liqEmployeeSearch"), "focus", () => {
+    state.employeeActiveIndex = 0;
+    renderEmployeeOptions();
+  });
+  bindOnce(document.getElementById("liqEmployeeSearch"), "input", (event) => {
+    state.employeeQuery = event.target.value || "";
+    if (state.form) state.form.employee_id = "";
+    const hidden = document.getElementById("liqEmployee");
+    if (hidden) hidden.value = "";
+    renderResignationOptions("");
+    const source = document.getElementById("liqSourceRequest");
+    if (source) source.value = "";
+    restoreDocumentStatus("");
+    state.employeeActiveIndex = 0;
+    renderEmployeeOptions();
+  });
+  bindOnce(document.getElementById("liqEmployeeSearch"), "keydown", (event) => {
+    const panel = document.getElementById("liqEmployeeOptions");
+    const list = filteredEmployees();
+    if (event.key === "Escape") {
+      closeEmployeeOptions();
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      const wasHidden = panel?.classList.contains("hidden");
+      if (wasHidden) {
+        state.employeeActiveIndex = 0;
+      } else {
+        state.employeeActiveIndex = Math.min(state.employeeActiveIndex + 1, list.length - 1);
+      }
+      renderEmployeeOptions();
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      state.employeeActiveIndex = Math.max(state.employeeActiveIndex - 1, 0);
+      renderEmployeeOptions();
+      return;
+    }
+    if (event.key === "Enter") {
+      if (panel && !panel.classList.contains("hidden") && list[state.employeeActiveIndex]) {
+        event.preventDefault();
+        selectEmployee(list[state.employeeActiveIndex].id);
+      }
+    }
+  });
+  bindOnce(document.getElementById("liqEmployeeOptions"), "mousedown", (event) => {
+    const option = event.target.closest("[data-employee-option-id]");
+    if (!option) return;
+    event.preventDefault();
+    selectEmployee(option.getAttribute("data-employee-option-id"));
+  });
+  bindOnce(document.getElementById("liqEmployeeSearch"), "blur", () => {
+    window.setTimeout(() => {
+      closeEmployeeOptions();
+      syncEmployeeSearchInput();
+    }, 120);
   });
 
   bindOnce(document.getElementById("modal-liquidation-form"), "click", (event) => {
@@ -600,23 +886,19 @@ const bindEvents = () => {
     if (id) window.location.hash = `#/chi-tiet-thanh-ly/${id}`;
   });
 
-  bindOnce(document.getElementById("btnUseResignation"), "click", async () => {
-    if (!state.resignations.length) {
-      await loadEmployeesAndResignations();
-    }
-    const first = state.resignations[0];
-    if (!first) {
-      showNotice("Không có đơn nghỉ việc đã duyệt để lập thanh lý.", true);
+  bindOnce(document.getElementById("liqResignationList"), "click", (event) => {
+    const useBtn = event.target.closest("[data-use-resignation-id]");
+    if (useBtn) {
+      const id = useBtn.getAttribute("data-use-resignation-id");
+      const matched = resignationById(id);
+      if (matched) openFormFromResignation(matched);
       return;
     }
-    openForm({
-      employee_id: first.employee_id,
-      source_type: "RESIGNATION",
-      source_request_id: first.id,
-      effective_date: first.last_working_date || first.start_date || "",
-      reason: first.reason || "",
-      violation_reference: `Đơn nghỉ việc #${first.id}`,
-    });
+    const viewBtn = event.target.closest("[data-view-resignation-id]");
+    if (viewBtn) {
+      const id = viewBtn.getAttribute("data-view-resignation-id");
+      if (id) window.location.hash = `#/don-tu/${id}`;
+    }
   });
 
   bindOnce(document.getElementById("liqSearch"), "input", (event) => {
@@ -693,22 +975,14 @@ export const initLiquidation = async (user = getCurrentUser()) => {
   if (canCreate && queryMatch) {
     const reqId = Number(queryMatch[1]);
     const matched = resignationById(reqId);
-    if (matched) {
-      openForm({
-        employee_id: matched.employee_id,
-        source_type: "RESIGNATION",
-        source_request_id: matched.id,
-        effective_date: matched.last_working_date || matched.start_date || "",
-        reason: matched.reason || "",
-        violation_reference: `Đơn nghỉ việc #${matched.id}`,
-      });
-    }
+    if (matched) openFormFromResignation(matched);
   }
 
+  removeKeys(FORM_DRAFT_KEY, HANDOVER_DRAFT_KEY, TERMINATION_DRAFT_KEY);
   try {
     if (sessionStorage.getItem(REOPEN_KEY) === "1") {
       sessionStorage.removeItem(REOPEN_KEY);
-      const draft = readJson(FORM_DRAFT_KEY) || emptyForm();
+      const draft = readJson(formDraftKey()) || emptyForm();
       openForm(draft);
     }
   } catch (error) {
