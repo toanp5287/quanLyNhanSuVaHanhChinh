@@ -64,7 +64,7 @@ export const persistDraftFile = async (caseId, versionNo, file) => {
 
 export const removeDraftFile = async (absolutePath) => {
   if (!absolutePath) return;
-  await fs.promises.unlink(absolutePath).catch(() => {});
+  await fs.promises.unlink(absolutePath).catch(() => { });
 };
 
 export const loadDraftVersions = async (connection, caseId) => {

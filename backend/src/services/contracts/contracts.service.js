@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   BACKEND_ROOT,
+  CONTRACT_BUILTIN_TEMPLATE_ROOT,
   CONTRACT_DRAFT_ROOT,
   CONTRACT_FILE_ROOT,
   CONTRACT_OFFICIAL_ROOT,
@@ -16,6 +17,19 @@ import {
 } from "./contract-paths.js";
 import jwt from "jsonwebtoken";
 import Docxtemplater from "docxtemplater";
+import {
+  AlignmentType,
+  BorderStyle,
+  Document,
+  Packer,
+  Paragraph,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  UnderlineType,
+  WidthType,
+} from "docx";
 import PizZip from "pizzip";
 import { db } from "../../config/database.js";
 import {
@@ -25,7 +39,14 @@ import {
   createContractSubmissionNotifications,
 } from "../notifications/notifications.service.js";
 import {
+  createNotification,
+  ensureNotificationSchema,
+  publishNotificationEvent,
+  publishNotificationRow,
+} from "../notifications/notification.service.js";
+import {
   convertDocxToPdfWithOnlyOffice,
+  convertHtmlToA4PdfWithBrowser,
   isPdfBuffer,
   normalizePdfPagesToA4Portrait,
   readPdfBuffer,
@@ -35,6 +56,14 @@ import {
   validateSignaturePlacement,
 } from "./contract-pdf.service.js";
 import { buildEmployeeScope, hasPermission } from "../../utils/helper.js";
+import {
+  CONTRACT_STATUS_SYNC,
+  canEditByApproval,
+  deriveApprovalState,
+  getSendToEmployeeReadiness,
+  getSubmitReadiness,
+  hasFileUpdateSinceActions,
+} from "./contract-workflow-helpers.js";
 
 const CONTRACT_STATUSES = [
   "ACTIVE",
@@ -86,6 +115,11 @@ const validateTemplateDocxBuffer = (buffer) => {
 
 const STATUS_FILTERS = [
   "ALL",
+  "DRAFT",
+  "PENDING_EMPLOYEE_SIGN",
+  "EMPLOYEE_REVISION_REQUESTED",
+  "REWORKED",
+  "EMPLOYEE_SIGNED",
   ...CONTRACT_STATUSES,
   "PENDING_APPROVAL",
   "REJECTED",
@@ -93,11 +127,214 @@ const STATUS_FILTERS = [
   "SIGNED",
 ];
 
+let contractWorkflowSchemaPromise = null;
+
+export const ensureContractWorkflowSchema = async () => {
+  if (!contractWorkflowSchemaPromise) {
+    contractWorkflowSchemaPromise = (async () => {
+      const hasColumn = async (table, column) => {
+        const [rows] = await db.query(
+          `SELECT COUNT(*) AS total
+             FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+          [table, column],
+        );
+        return Number(rows[0]?.total || 0) > 0;
+      };
+
+      const hasIndex = async (table, indexName) => {
+        const [rows] = await db.query(
+          `SELECT COUNT(*) AS total
+             FROM INFORMATION_SCHEMA.STATISTICS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
+          [table, indexName],
+        );
+        return Number(rows[0]?.total || 0) > 0;
+      };
+
+      const contractColumns = [
+        ["employee_sent_at", "DATETIME NULL"],
+        ["employee_sent_by", "INT NULL"],
+        ["employee_signed_at", "DATETIME NULL"],
+        ["signed_by_company_user_id", "INT NULL"],
+        ["signed_by_company_name", "VARCHAR(150) NULL"],
+        ["signed_by_employee_id", "INT NULL"],
+        ["signed_by_employee_name", "VARCHAR(150) NULL"],
+      ];
+      for (const [column, definition] of contractColumns) {
+        if (!(await hasColumn("contracts", column))) {
+          await db.query(`ALTER TABLE contracts ADD COLUMN ${column} ${definition}`);
+        }
+      }
+
+      if (!(await hasColumn("contract_signatures", "signer_party"))) {
+        await db.query(
+          "ALTER TABLE contract_signatures ADD COLUMN signer_party VARCHAR(20) NOT NULL DEFAULT 'COMPANY' AFTER signer_role",
+        );
+        await db.query(
+          "UPDATE contract_signatures SET signer_party = 'EMPLOYEE' WHERE UPPER(COALESCE(signer_role, '')) = 'EMPLOYEE'",
+        );
+      }
+
+      if (await hasIndex("contract_signatures", "uk_contract_signatures_submission")) {
+        if (!(await hasIndex("contract_signatures", "idx_contract_signatures_submission"))) {
+          await db.query(
+            "ALTER TABLE contract_signatures ADD INDEX idx_contract_signatures_submission (submission_id)",
+          );
+        }
+        await db.query(
+          "ALTER TABLE contract_signatures DROP INDEX uk_contract_signatures_submission",
+        );
+      }
+
+      if (await hasIndex("contract_signatures", "uk_contract_signatures_contract_version")) {
+        if (!(await hasIndex("contract_signatures", "uk_contract_signatures_contract_version_party"))) {
+          await db.query(
+            "ALTER TABLE contract_signatures ADD UNIQUE KEY uk_contract_signatures_contract_version_party (contract_id, version_no, signer_party)",
+          );
+        }
+        await db.query(
+          "ALTER TABLE contract_signatures DROP INDEX uk_contract_signatures_contract_version",
+        );
+      } else if (!(await hasIndex("contract_signatures", "uk_contract_signatures_contract_version_party"))) {
+        await db.query(
+          "ALTER TABLE contract_signatures ADD UNIQUE KEY uk_contract_signatures_contract_version_party (contract_id, version_no, signer_party)",
+        );
+      }
+
+      const [actionColRows] = await db.query(
+        `SELECT COLUMN_TYPE, DATA_TYPE
+           FROM INFORMATION_SCHEMA.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE()
+            AND TABLE_NAME = 'contract_approval_logs'
+            AND COLUMN_NAME = 'action'
+          LIMIT 1`,
+      );
+      const colType = String(actionColRows[0]?.COLUMN_TYPE || "");
+      if (
+        String(actionColRows[0]?.DATA_TYPE || "").toLowerCase() === "enum" &&
+        (!colType.includes("SEND_TO_EMPLOYEE") ||
+          !colType.includes("EMPLOYEE_SIGN") ||
+          !colType.includes("EMPLOYEE_REVISION_REQUEST"))
+      ) {
+        await db.query(
+          `ALTER TABLE contract_approval_logs
+            MODIFY action ENUM(
+              'CREATE',
+              'EDIT_SAVE_DOCX',
+              'SEND_TO_EMPLOYEE',
+              'EMPLOYEE_SIGN',
+              'EMPLOYEE_REVISION_REQUEST',
+              'SUBMIT_APPROVAL',
+              'DIRECTOR_APPROVE',
+              'DIRECTOR_REJECT',
+              'SIGN_OFFICIAL',
+              'SIGN_REVISION_REQUEST',
+              'TERMINATE',
+              'FILE_UPLOAD',
+              'FILE_REPLACE',
+              'FILE_DELETE'
+            ) NOT NULL`,
+        );
+      }
+
+      contractSignatureColumnSetCache.clear();
+    })().catch((error) => {
+      contractWorkflowSchemaPromise = null;
+      throw error;
+    });
+  }
+  return contractWorkflowSchemaPromise;
+};
+
 const CONTRACT_TEMPLATE_TYPE_LABELS = {
   INTERNSHIP: "Hợp đồng thực tập",
   PROBATION: "Hợp đồng thử việc",
   FIXED_TERM: "Hợp đồng xác định thời hạn",
+  FIXED_TERM_1Y: "Hợp đồng xác định thời hạn (12 tháng)",
+  FIXED_TERM_2Y: "Hợp đồng xác định thời hạn (24 tháng)",
+  FIXED_TERM_3Y: "Hợp đồng xác định thời hạn (36 tháng)",
   INDEFINITE: "Hợp đồng không xác định thời hạn",
+  FREELANCE: "Hợp đồng cộng tác viên / thời vụ",
+};
+
+const BUILTIN_CONTRACT_TEMPLATES = {
+  INTERNSHIP: {
+    id: 900001,
+    contract_type: "INTERNSHIP",
+    name: "Mau_hop_dong_thuc_tap.docx",
+    display_name: "Mẫu hợp đồng thực tập",
+    relative_path: "src/templates/contracts/Mau_hop_dong_thuc_tap.docx",
+  },
+  PROBATION: {
+    id: 900002,
+    contract_type: "PROBATION",
+    name: "Mau_hop_dong_thu_viec.docx",
+    display_name: "Mẫu hợp đồng thử việc",
+    relative_path: "src/templates/contracts/Mau_hop_dong_thu_viec.docx",
+  },
+  FIXED_TERM: {
+    id: 900003,
+    contract_type: "FIXED_TERM",
+    name: "Mau_hop_dong_xac_dinh_thoi_han.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han.docx",
+  },
+  FIXED_TERM_1Y: {
+    id: 900004,
+    contract_type: "FIXED_TERM_1Y",
+    name: "Mau_hop_dong_xac_dinh_thoi_han_12_thang.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn (12 tháng)",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han_12_thang.docx",
+  },
+  FIXED_TERM_2Y: {
+    id: 900005,
+    contract_type: "FIXED_TERM_2Y",
+    name: "Mau_hop_dong_xac_dinh_thoi_han_24_thang.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn (24 tháng)",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han_24_thang.docx",
+  },
+  FIXED_TERM_3Y: {
+    id: 900006,
+    contract_type: "FIXED_TERM_3Y",
+    name: "Mau_hop_dong_xac_dinh_thoi_han_36_thang.docx",
+    display_name: "Mẫu hợp đồng xác định thời hạn (36 tháng)",
+    relative_path: "src/templates/contracts/Mau_hop_dong_xac_dinh_thoi_han_36_thang.docx",
+  },
+  INDEFINITE: {
+    id: 900007,
+    contract_type: "INDEFINITE",
+    name: "Mau_hop_dong_khong_xac_dinh_thoi_han.docx",
+    display_name: "Mẫu hợp đồng không xác định thời hạn",
+    relative_path: "src/templates/contracts/Mau_hop_dong_khong_xac_dinh_thoi_han.docx",
+  },
+  FREELANCE: {
+    id: 900008,
+    contract_type: "FREELANCE",
+    name: "Mau_hop_dong_cong_tac_vien.docx",
+    display_name: "Mẫu hợp đồng cộng tác viên / thời vụ",
+    relative_path: "src/templates/contracts/Mau_hop_dong_cong_tac_vien.docx",
+  },
+};
+
+const BUILTIN_CONTRACT_TEMPLATES_BY_ID = Object.fromEntries(
+  Object.values(BUILTIN_CONTRACT_TEMPLATES).map((item) => [item.id, item]),
+);
+
+const getBuiltinOverrideRelativePath = (contractType) =>
+  `uploads/templates/builtin_${String(contractType || "").trim().toLowerCase()}.docx`;
+
+const resolveBuiltinTemplateRelativePath = (contractType) => {
+  const builtin = BUILTIN_CONTRACT_TEMPLATES[String(contractType || "").trim().toUpperCase()];
+  if (!builtin) return null;
+
+  const overrideRelative = getBuiltinOverrideRelativePath(builtin.contract_type);
+  const overridePath = resolvePathWithinRoot(CONTRACT_TEMPLATE_ROOT, overrideRelative);
+  if (overridePath && fs.existsSync(overridePath)) {
+    return overrideRelative;
+  }
+
+  return builtin.relative_path;
 };
 
 const DRAFT_CONTRACT_TYPES = Object.keys(CONTRACT_TEMPLATE_TYPE_LABELS);
@@ -114,31 +351,53 @@ const TEMPLATE_FIELD_MAP = {
   employeecode: { label: "Mã nhân viên", value: (p) => p.employee_code },
   ngaysinh: { label: "Ngày sinh", value: (p) => formatDisplayDate(p.employee_dob) },
   dob: { label: "Ngày sinh", value: (p) => formatDisplayDate(p.employee_dob) },
-  gioitinh: { label: "Giới tính", value: (p) => formatGender(p.employee_gender) },
-  gender: { label: "Giới tính", value: (p) => formatGender(p.employee_gender) },
+  gioitinh: { label: "Giới tính", value: (p) => formatGender(p.employee_gender), optional: true, fallback: "—" },
+  gender: { label: "Giới tính", value: (p) => formatGender(p.employee_gender), optional: true, fallback: "—" },
   diachi: { label: "Địa chỉ", value: (p) => p.employee_address },
   address: { label: "Địa chỉ", value: (p) => p.employee_address },
   sodienthoai: { label: "Số điện thoại", value: (p) => p.employee_phone },
   dienthoai: { label: "Số điện thoại", value: (p) => p.employee_phone },
   sdt: { label: "Số điện thoại", value: (p) => p.employee_phone },
   phone: { label: "Số điện thoại", value: (p) => p.employee_phone },
-  email: { label: "Email", value: (p) => p.employee_email },
-  phongban: { label: "Phòng ban", value: (p) => p.employee_department },
-  phong: { label: "Phòng ban", value: (p) => p.employee_department },
-  donvi: { label: "Phòng ban", value: (p) => p.employee_department },
-  department: { label: "Phòng ban", value: (p) => p.employee_department },
-  chucvu: { label: "Chức vụ", value: (p) => p.employee_position },
-  chucdanh: { label: "Chức vụ", value: (p) => p.employee_position },
-  position: { label: "Chức vụ", value: (p) => p.employee_position },
+  email: { label: "Email", value: (p) => p.employee_email, optional: true, fallback: "—" },
+  phongban: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  phong: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  donvi: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  department: { label: "Phòng ban", value: (p) => p.employee_department, optional: true, fallback: "—" },
+  chucvu: { label: "Chức vụ", value: (p) => p.employee_position, optional: true, fallback: "—" },
+  chucdanh: { label: "Chức vụ", value: (p) => p.employee_position, optional: true, fallback: "—" },
+  position: { label: "Chức vụ", value: (p) => p.employee_position, optional: true, fallback: "—" },
   sohopdong: { label: "Mã hợp đồng", value: (p) => p.contract_code },
   contractcode: { label: "Mã hợp đồng", value: (p) => p.contract_code },
+  loaihopdong: {
+    label: "Loại hợp đồng",
+    value: (p) => CONTRACT_TEMPLATE_TYPE_LABELS[p.contract_type] || p.contract_type,
+    optional: true,
+    fallback: "—",
+  },
+  contracttype: {
+    label: "Loại hợp đồng",
+    value: (p) => CONTRACT_TEMPLATE_TYPE_LABELS[p.contract_type] || p.contract_type,
+    optional: true,
+    fallback: "—",
+  },
   ngaybatdau: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   ngayky: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   ngaylap: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   startdate: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
   contractdate: { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date) },
-  ngayketthuc: { label: "Ngày kết thúc", value: (p) => formatDisplayDate(p.end_date) },
-  enddate: { label: "Ngày kết thúc", value: (p) => formatDisplayDate(p.end_date) },
+  ngayketthuc: {
+    label: "Ngày kết thúc",
+    value: (p) => formatDisplayDate(p.end_date),
+    optional: true,
+    fallback: "Không xác định thời hạn",
+  },
+  enddate: {
+    label: "Ngày kết thúc",
+    value: (p) => formatDisplayDate(p.end_date),
+    optional: true,
+    fallback: "Không xác định thời hạn",
+  },
   luongcoban: { label: "Lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
   luong: { label: "Lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
   basesalary: { label: "Lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
@@ -444,9 +703,8 @@ const buildEmployeeSummaryHtml = (payload) => {
       ([label, value]) =>
         `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value || "—")}</td></tr>`,
     )
-    .join("")}</tbody></table>${
-    payload.note ? `<p><strong>Ghi chú:</strong> ${escapeHtml(payload.note)}</p>` : ""
-  }`;
+    .join("")}</tbody></table>${payload.note ? `<p><strong>Ghi chú:</strong> ${escapeHtml(payload.note)}</p>` : ""
+    }`;
 };
 
 const resolveTemplatePath = (templateFilePath) => {
@@ -461,14 +719,23 @@ const resolveTemplatePath = (templateFilePath) => {
     });
   }
 
-  const resolvedPath = resolveExistingPathWithinRoots(CONTRACT_TEMPLATE_ROOT, relativePath);
-  if (!resolvedPath) {
-    throw Object.assign(new Error("Đường dẫn mẫu hợp đồng không hợp lệ"), {
-      code: "INVALID_TEMPLATE_PATH",
-    });
+  const builtinPath = resolvePathWithinRoot(CONTRACT_BUILTIN_TEMPLATE_ROOT, relativePath);
+  if (builtinPath && fs.existsSync(builtinPath)) {
+    return builtinPath;
   }
 
-  return resolvedPath;
+  const resolvedPath = resolveExistingPathWithinRoots(CONTRACT_TEMPLATE_ROOT, relativePath);
+  if (resolvedPath) {
+    return resolvedPath;
+  }
+
+  if (builtinPath) {
+    return builtinPath;
+  }
+
+  throw Object.assign(new Error("Đường dẫn mẫu hợp đồng không hợp lệ"), {
+    code: "INVALID_TEMPLATE_PATH",
+  });
 };
 
 const readTemplateZip = async (template) => {
@@ -538,8 +805,12 @@ const buildTemplateData = (placeholders, payload) => {
       return;
     }
 
-    const value = config.value(payload);
-    if (!normalizeText(value)) {
+    const rawValue = config.value(payload);
+    if (!normalizeText(rawValue)) {
+      if (config.optional) {
+        data[placeholder] = config.fallback ?? "";
+        return;
+      }
       missingFields.push({
         placeholder,
         label: config.label,
@@ -548,10 +819,554 @@ const buildTemplateData = (placeholders, payload) => {
       return;
     }
 
-    data[placeholder] = value;
+    data[placeholder] = rawValue;
   });
 
   return { data, missingFields };
+};
+
+const DOT_HEADER_FIELD_MAP = [
+  { label: "Số", value: (p) => p.contract_code, patternType: "code" },
+];
+
+const DOT_FIELD_MAP = [
+  { label: "Ngày, tháng, năm sinh", value: (p) => formatDisplayDate(p.employee_dob), patternType: "date" },
+  { label: "Ngày sinh", value: (p) => formatDisplayDate(p.employee_dob), patternType: "date" },
+  { label: "Họ và tên", value: (p) => p.employee_name },
+  { label: "Họ tên", value: (p) => p.employee_name },
+  { label: "Mã nhân viên", value: (p) => p.employee_code },
+  { label: "Giới tính", value: (p) => formatGender(p.employee_gender) },
+  { label: "Địa chỉ thường trú", value: (p) => p.employee_address },
+  { label: "Địa chỉ hiện tại", value: (p) => p.employee_address },
+  { label: "Địa chỉ liên hệ", value: (p) => p.employee_address },
+  { label: "Nơi ở hiện tại", value: (p) => p.employee_address },
+  { label: "Địa chỉ", value: (p) => p.employee_address },
+  { label: "Số điện thoại", value: (p) => p.employee_phone },
+  { label: "Điện thoại", value: (p) => p.employee_phone },
+  { label: "Email", value: (p) => p.employee_email },
+  { label: "Phòng ban công tác", value: (p) => p.employee_department },
+  { label: "Phòng/Ban", value: (p) => p.employee_department },
+  { label: "Phòng ban", value: (p) => p.employee_department },
+  { label: "Bộ phận tiếp nhận", value: (p) => p.employee_department },
+  { label: "Chức danh / Vị trí công việc", value: (p) => p.employee_position },
+  { label: "Chức danh công việc", value: (p) => p.employee_position },
+  { label: "Vị trí công việc", value: (p) => p.employee_position },
+  { label: "Chức vụ", value: (p) => p.employee_position },
+  { label: "Chức danh", value: (p) => p.employee_position },
+  { label: "Ngày bắt đầu làm việc", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Ngày có hiệu lực", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Thời gian bắt đầu", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Ngày bắt đầu", value: (p) => formatDisplayDate(p.start_date), patternType: "date" },
+  { label: "Thời gian kết thúc", value: (p) => formatDisplayDate(p.end_date), patternType: "date" },
+  { label: "Ngày kết thúc", value: (p) => formatDisplayDate(p.end_date), patternType: "date" },
+  { label: "Mức lương chính thức dự kiến", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Mức lương ký hợp đồng", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Mức lương cơ bản", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Lương cơ bản", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Mức lương", value: (p) => formatCurrency(p.base_salary) },
+  { label: "Phụ cấp", value: (p) => formatCurrency(p.allowance) },
+];
+
+const escapeXmlDocxText = (value) =>
+  normalizeText(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const escapeXmlDocxTextPreserveSpace = (value) =>
+  String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+const escapeRegExpDocx = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const getParagraphPlainText = (paragraphXml) => {
+  let text = "";
+  const tRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
+  let match;
+  while ((match = tRegex.exec(paragraphXml)) !== null) {
+    text += decodeXmlText(match[1] || "");
+  }
+  return text;
+};
+
+const replaceDottedSpanAcrossRuns = (paragraphXml, label, replacementValue, patternType = "default") => {
+  const tMatches = [];
+  const tRegex = /(<w:t(?:\s[^>]*)?>)([\s\S]*?)(<\/w:t>)/g;
+  let match;
+  while ((match = tRegex.exec(paragraphXml)) !== null) {
+    tMatches.push({
+      start: match.index,
+      end: match.index + match[0].length,
+      openTag: match[1],
+      rawText: match[2],
+      text: decodeXmlText(match[2]),
+      closeTag: match[3],
+    });
+  }
+  if (!tMatches.length) return paragraphXml;
+
+  const fullText = tMatches.map((item) => item.text).join("");
+  const dotsClass =
+    patternType === "date"
+      ? "[.\\u2026_/\\s]{3,}"
+      : patternType === "code"
+        ? "[.\\u2026_\\-/0-9A-Za-zÀ-ỹ]{2,}"
+        : "[.\\u2026_\\s]{2,}";
+  const pattern = new RegExp(
+    `(${escapeRegExpDocx(label)})(\\s*:\\s*)(${dotsClass})`,
+    "g",
+  );
+
+  const edits = [];
+  let m;
+  while ((m = pattern.exec(fullText)) !== null) {
+    const dotsOnly = m[3];
+    if (!/[.\u2026_]{2,}/.test(dotsOnly)) continue;
+    const replaceStart = m.index + m[1].length + m[2].length;
+    const replaceEnd = replaceStart + dotsOnly.length;
+    const needsLeadingSpace = !/\s$/.test(m[2]);
+    const trailingSpace = /\s+$/.test(dotsOnly) ? " " : "";
+    edits.push({
+      start: replaceStart,
+      end: replaceEnd,
+      text: `${needsLeadingSpace ? " " : ""}${replacementValue}${trailingSpace}`,
+    });
+  }
+  if (!edits.length) return paragraphXml;
+
+  let cursor = 0;
+  const nodeRanges = tMatches.map((item) => {
+    const range = { ...item, charStart: cursor, charEnd: cursor + item.text.length, nextText: item.text };
+    cursor += item.text.length;
+    return range;
+  });
+
+  for (let i = edits.length - 1; i >= 0; i -= 1) {
+    const edit = edits[i];
+    let inserted = false;
+    for (const node of nodeRanges) {
+      if (node.charEnd <= edit.start || node.charStart >= edit.end) continue;
+      const localStart = Math.max(0, edit.start - node.charStart);
+      const localEnd = Math.min(node.nextText.length, edit.end - node.charStart);
+      const insertText = inserted ? "" : edit.text;
+      inserted = true;
+      node.nextText =
+        node.nextText.slice(0, localStart) + insertText + node.nextText.slice(localEnd);
+    }
+  }
+
+  let rebuilt = "";
+  let xmlCursor = 0;
+  for (const node of nodeRanges) {
+    rebuilt += paragraphXml.slice(xmlCursor, node.start);
+    const openTag = node.openTag.includes("xml:space")
+      ? node.openTag
+      : node.openTag.replace(/^<w:t/, '<w:t xml:space="preserve"');
+    rebuilt += `${openTag}${escapeXmlDocxTextPreserveSpace(node.nextText)}${node.closeTag}`;
+    xmlCursor = node.end;
+  }
+  rebuilt += paragraphXml.slice(xmlCursor);
+  return rebuilt;
+};
+
+const fillDottedFieldsInXml = (xml, payload) => {
+  const activeHeaderFields = DOT_HEADER_FIELD_MAP.map((field) => ({
+    label: field.label,
+    value: normalizeText(field.value(payload)),
+    patternType: field.patternType || "default",
+  })).filter((item) => Boolean(item.value));
+
+  const activeFields = DOT_FIELD_MAP.map((field) => ({
+    label: field.label,
+    value: normalizeText(field.value(payload)),
+    patternType: field.patternType || "default",
+  })).filter((item) => Boolean(item.value));
+
+  if (!activeFields.length && !activeHeaderFields.length) return xml;
+
+  let inPartyASection = false;
+
+  return xml.replace(/<w:p\b[^>]*>[\s\S]*?<\/w:p>/g, (paragraphXml) => {
+    const plain = getParagraphPlainText(paragraphXml).trim();
+    const upper = plain.toUpperCase();
+
+    if (/^BÊN\s*A\b/.test(upper)) {
+      inPartyASection = true;
+      return paragraphXml;
+    }
+    if (/^(BÊN\s*B\b|ĐIỀU\s+\d+|HAI\s+BÊN\b|SAU\s+ĐÂY\s+GỌI\s+LÀ\s+BÊN\s+A)/.test(upper)) {
+      inPartyASection = false;
+    }
+
+    let nextParagraph = paragraphXml;
+    for (const field of activeHeaderFields) {
+      nextParagraph = replaceDottedSpanAcrossRuns(
+        nextParagraph,
+        field.label,
+        field.value,
+        field.patternType,
+      );
+    }
+
+    if (inPartyASection) {
+      return nextParagraph;
+    }
+
+    for (const field of activeFields) {
+      nextParagraph = replaceDottedSpanAcrossRuns(
+        nextParagraph,
+        field.label,
+        field.value,
+        field.patternType,
+      );
+    }
+    return nextParagraph;
+  });
+};
+
+const fillDottedFields = (zip, payload) => {
+  getTemplateXmlFiles(zip).forEach((name) => {
+    const xml = zip.file(name)?.asText() || "";
+    const replaced = fillDottedFieldsInXml(xml, payload);
+    if (replaced !== xml) zip.file(name, Buffer.from(replaced, "utf8"));
+  });
+};
+
+const normalizePreviewPayload = (payload = {}) => ({
+  contract_code: normalizeText(payload.contract_code),
+  contract_type: normalizeText(payload.contract_type).toUpperCase(),
+  start_date: normalizeText(payload.start_date),
+  end_date: normalizeText(payload.end_date),
+  base_salary:
+    payload.base_salary !== undefined && payload.base_salary !== ""
+      ? Number(payload.base_salary)
+      : NaN,
+  allowance:
+    payload.allowance !== undefined && payload.allowance !== ""
+      ? Number(payload.allowance)
+      : NaN,
+  employee_code: normalizeText(payload.employee_code),
+  employee_name: normalizeText(payload.employee_name),
+  employee_dob: normalizeText(payload.employee_dob),
+  employee_gender: normalizeText(payload.employee_gender),
+  employee_address: normalizeText(payload.employee_address),
+  employee_phone: normalizeText(payload.employee_phone),
+  employee_email: normalizeText(payload.employee_email),
+  employee_department: normalizeText(payload.employee_department),
+  employee_position: normalizeText(payload.employee_position),
+  note: normalizeText(payload.note),
+});
+
+const buildPreviewTemplateData = (placeholders, payload) => {
+  const data = {};
+  const isIndef = ["INDEFINITE", "FREELANCE"].includes(payload.contract_type);
+
+  placeholders.forEach((placeholder) => {
+    const key = normalizeTemplateKey(placeholder);
+    const config = TEMPLATE_FIELD_MAP[key];
+    if (!config) {
+      data[placeholder] = `{${placeholder}}`;
+      return;
+    }
+
+    const rawValue = config.value(payload);
+    if (normalizeText(rawValue)) {
+      data[placeholder] = rawValue;
+      return;
+    }
+
+    if ((key === "ngayketthuc" || key === "enddate") && isIndef) {
+      data[placeholder] = "Không xác định thời hạn";
+      return;
+    }
+
+    data[placeholder] = `{${placeholder}}`;
+  });
+
+  return data;
+};
+
+const normalizeDoubleBracesInZip = (zip) => {
+  getTemplateXmlFiles(zip).forEach((name) => {
+    const xml = zip.file(name)?.asText() || "";
+    const replaced = xml.replace(/\{\{([\p{L}][\p{L}\p{N}_]{0,99})\}\}/gu, "{$1}");
+    if (replaced !== xml) zip.file(name, Buffer.from(replaced, "utf8"));
+  });
+};
+
+export const renderPreviewDocxBuffer = (sourceBuffer, rawPayload = {}) => {
+  const payload = normalizePreviewPayload(rawPayload);
+  const zip = new PizZip(sourceBuffer);
+  normalizeDoubleBracesInZip(zip);
+
+  const placeholders = extractTemplatePlaceholders(zip);
+  const data = buildPreviewTemplateData(placeholders, payload);
+
+  let renderedZip = zip;
+  try {
+    const document = new Docxtemplater(zip, {
+      paragraphLoop: true,
+      linebreaks: true,
+      nullGetter: (part) => (part?.value ? `{${part.value}}` : ""),
+    });
+    document.render(data);
+    renderedZip = document.getZip();
+  } catch {
+    // Fallback: replace single-brace placeholders directly if the uploaded DOCX has malformed docxtemplater tags
+    renderedZip = new PizZip(sourceBuffer);
+    normalizeDoubleBracesInZip(renderedZip);
+    getTemplateXmlFiles(renderedZip).forEach((name) => {
+      let xml = renderedZip.file(name)?.asText() || "";
+      Object.entries(data).forEach(([placeholder, val]) => {
+        if (val && val !== `{${placeholder}}`) {
+          xml = xml.replace(
+            new RegExp(`\\{${escapeRegExpDocx(placeholder)}\\}`, "g"),
+            escapeXmlDocxText(val),
+          );
+        }
+      });
+      renderedZip.file(name, Buffer.from(xml, "utf8"));
+    });
+  }
+
+  fillDottedFields(renderedZip, payload);
+
+  return renderedZip.generate({
+    type: "nodebuffer",
+    compression: "DEFLATE",
+  });
+};
+
+export const renderContractTemplatePreviewDocx = async (templateId, payload = {}) => {
+  const template = await getTemplateById(templateId);
+  if (!template) return { notFound: true };
+
+  try {
+    const filePath = resolveTemplatePath(template.template_file_path);
+    const sourceBuffer = await fs.promises.readFile(filePath);
+    const buffer = renderPreviewDocxBuffer(sourceBuffer, payload);
+    return {
+      success: true,
+      name: template.name,
+      buffer,
+    };
+  } catch (error) {
+    if (error.code === "INVALID_TEMPLATE_PATH" || error.code === "ENOENT") {
+      return { missingFile: true };
+    }
+    throw error;
+  }
+};
+
+export const renderContractTemplatePreviewHtml = async (templateId, payload = {}) => {
+  const docxRes = await renderContractTemplatePreviewDocx(templateId, payload);
+  if (!docxRes.success) return docxRes;
+  const parsed = parseUploadedDocxBuffer(docxRes.buffer);
+  return {
+    success: true,
+    name: docxRes.name,
+    ...parsed,
+  };
+};
+
+const extractRunHtmlFromParagraphXml = (paragraphXml) => {
+  const runs = [];
+  const runRegex = /<w:r\b[^>]*>([\s\S]*?)<\/w:r>/g;
+  let runMatch;
+
+  while ((runMatch = runRegex.exec(paragraphXml)) !== null) {
+    const runXml = runMatch[1];
+    const rPrMatch = runXml.match(/<w:rPr\b[^>]*>([\s\S]*?)<\/w:rPr>/);
+    const rPr = rPrMatch ? rPrMatch[1] : "";
+
+    const isBold =
+      /<w:b(?:\s+w:val="(?:true|1)")?\s*\/>/i.test(rPr) &&
+      !/<w:b\s+w:val="(?:false|0)"/i.test(rPr);
+    const isItalic =
+      /<w:i(?:\s+w:val="(?:true|1)")?\s*\/>/i.test(rPr) &&
+      !/<w:i\s+w:val="(?:false|0)"/i.test(rPr);
+    const isUnderline =
+      /<w:u\b/i.test(rPr) && !/<w:u\b[^>]*w:val="none"/i.test(rPr);
+    const isStrike =
+      /<w:strike(?:\s+w:val="(?:true|1)")?\s*\/>/i.test(rPr) &&
+      !/<w:strike\s+w:val="(?:false|0)"/i.test(rPr);
+
+    const szMatch = rPr.match(/<w:sz\b[^>]*w:val="(\d+)"/i);
+    const fontSizePt = szMatch ? Number(szMatch[1]) / 2 : null;
+
+    const colorMatch = rPr.match(/<w:color\b[^>]*w:val="([0-9A-Fa-f]{6})"/i);
+    const fontColor = colorMatch && colorMatch[1].toUpperCase() !== "000000" ? `#${colorMatch[1]}` : null;
+
+    const fontMatch = rPr.match(/<w:rFonts\b[^>]*w:(?:ascii|hAnsi)="([^"]+)"/i);
+    const fontFamily = fontMatch ? fontMatch[1] : null;
+
+    let runContent = "";
+    const pieceRegex = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:br\b[^>]*\/>|<w:tab\b[^>]*\/>/g;
+    let pieceMatch;
+    while ((pieceMatch = pieceRegex.exec(runXml)) !== null) {
+      if (pieceMatch[0].startsWith("<w:br")) {
+        runContent += "<br>";
+      } else if (pieceMatch[0].startsWith("<w:tab")) {
+        runContent += "&nbsp;&nbsp;&nbsp;&nbsp;";
+      } else {
+        const decoded = decodeXmlText(pieceMatch[1] || "");
+        runContent += escapeHtml(decoded);
+      }
+    }
+
+    if (!runContent) continue;
+
+    const styles = [];
+    if (fontFamily) styles.push(`font-family:'${fontFamily.replace(/'/g, "")}',serif`);
+    if (fontSizePt && Number.isFinite(fontSizePt)) styles.push(`font-size:${fontSizePt}pt`);
+    if (fontColor) styles.push(`color:${fontColor}`);
+    if (isUnderline) styles.push("text-decoration:underline");
+    if (isStrike) styles.push("text-decoration:line-through");
+
+    let htmlPiece = runContent;
+    if (isBold) htmlPiece = `<strong>${htmlPiece}</strong>`;
+    if (isItalic) htmlPiece = `<em>${htmlPiece}</em>`;
+    if (styles.length) {
+      htmlPiece = `<span style="${styles.join(";")}">${htmlPiece}</span>`;
+    }
+    runs.push(htmlPiece);
+  }
+
+  return runs.join("");
+};
+
+const extractParagraphHtml = (paragraphXml) => {
+  const pPrMatch = paragraphXml.match(/<w:pPr\b[^>]*>([\s\S]*?)<\/w:pPr>/);
+  const pPr = pPrMatch ? pPrMatch[1] : "";
+
+  const jcMatch = pPr.match(/<w:jc\b[^>]*w:val="(left|center|right|both|justify)"/i);
+  const rawAlign = jcMatch ? jcMatch[1].toLowerCase() : "";
+  const textAlign =
+    rawAlign === "both" ? "justify" : ["left", "center", "right", "justify"].includes(rawAlign) ? rawAlign : "";
+
+  const indMatch = pPr.match(/<w:ind\b([^>]*)\/>/i);
+  const indAttrs = indMatch ? indMatch[1] : "";
+  const leftTwips = indAttrs.match(/w:left="(\d+)"/i);
+  const firstLineTwips = indAttrs.match(/w:firstLine="(\d+)"/i);
+
+  const spacingMatch = pPr.match(/<w:spacing\b([^>]*)\/>/i);
+  const spacingAttrs = spacingMatch ? spacingMatch[1] : "";
+  const beforeTwips = spacingAttrs.match(/w:before="(\d+)"/i);
+  const afterTwips = spacingAttrs.match(/w:after="(\d+)"/i);
+
+  const hasBottomBorder =
+    /<w:pBdr\b[^>]*>[\s\S]*?<w:bottom\b(?![^>]*w:val="(?:none|nil)")/i.test(pPr);
+
+  const styles = [];
+  if (textAlign) styles.push(`text-align:${textAlign}`);
+  if (leftTwips && Number(leftTwips[1]) > 0) {
+    styles.push(`margin-left:${Math.round(Number(leftTwips[1]) / 15)}px`);
+  }
+  if (firstLineTwips && Number(firstLineTwips[1]) > 0) {
+    styles.push(`text-indent:${Math.round(Number(firstLineTwips[1]) / 15)}px`);
+  }
+  const marginTopPx = beforeTwips ? Math.round(Number(beforeTwips[1]) / 20) : 0;
+  const marginBottomPx = afterTwips ? Math.max(4, Math.round(Number(afterTwips[1]) / 20)) : 6;
+  styles.push(`margin:${marginTopPx}px 0 ${marginBottomPx}px 0`);
+  if (hasBottomBorder) styles.push("border-bottom:1px solid #9ca3af;padding-bottom:4px");
+
+  const innerHtml = extractRunHtmlFromParagraphXml(paragraphXml);
+  return `<p style="${styles.join(";")}">${innerHtml || "<br>"}</p>`;
+};
+
+const extractTableHtml = (tableXml) => {
+  const tblPrMatch = tableXml.match(/<w:tblPr\b[^>]*>([\s\S]*?)<\/w:tblPr>/);
+  const tblPr = tblPrMatch ? tblPrMatch[1] : "";
+  const bordersMatch = tblPr.match(/<w:tblBorders\b[^>]*>([\s\S]*?)<\/w:tblBorders>/);
+  const bordersXml = bordersMatch ? bordersMatch[1] : "";
+  const isBorderless =
+    Boolean(bordersXml) &&
+    !/w:val="(?!none|nil)[^"]+"/i.test(bordersXml);
+
+  const rowRegex = /<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g;
+  const rowsHtml = [];
+  let rowMatch;
+  while ((rowMatch = rowRegex.exec(tableXml)) !== null) {
+    const cellRegex = /<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g;
+    const cellsHtml = [];
+    let cellMatch;
+    while ((cellMatch = cellRegex.exec(rowMatch[1])) !== null) {
+      const cellXml = cellMatch[1];
+      const spanMatch = cellXml.match(/<w:gridSpan\b[^>]*w:val="(\d+)"/i);
+      const colspanAttr = spanMatch && Number(spanMatch[1]) > 1 ? ` colspan="${Number(spanMatch[1])}"` : "";
+
+      const cellParagraphs = [];
+      const pRegex = /<w:p\b[^>]*>[\s\S]*?<\/w:p>/g;
+      let pMatch;
+      while ((pMatch = pRegex.exec(cellXml)) !== null) {
+        cellParagraphs.push(extractParagraphHtml(pMatch[0]));
+      }
+      const cellStyle = isBorderless
+        ? "border:none;padding:6px 8px;vertical-align:top;"
+        : "border:1px solid #9ca3af;padding:6px 8px;vertical-align:top;";
+      cellsHtml.push(`<td${colspanAttr} style="${cellStyle}">${cellParagraphs.join("") || "<p><br></p>"}</td>`);
+    }
+    if (cellsHtml.length) {
+      rowsHtml.push(`<tr>${cellsHtml.join("")}</tr>`);
+    }
+  }
+
+  if (!rowsHtml.length) return "";
+  const tableStyle = isBorderless
+    ? "width:100%;border-collapse:collapse;border:none;margin:12px 0;"
+    : "width:100%;border-collapse:collapse;margin:12px 0;";
+  const borderlessAttr = isBorderless ? ' data-borderless="true"' : "";
+  return `<table${borderlessAttr} style="${tableStyle}"><tbody>${rowsHtml.join("")}</tbody></table>`;
+};
+
+const extractDocxRichHtml = (zip) => {
+  const xml = zip.file("word/document.xml")?.asText() || "";
+  const bodyMatch = xml.match(/<w:body\b[^>]*>([\s\S]*?)<\/w:body>/);
+  const bodyXml = bodyMatch ? bodyMatch[1] : xml;
+
+  const blocks = [];
+  let index = 0;
+  while (index < bodyXml.length) {
+    const nextP = bodyXml.indexOf("<w:p", index);
+    const nextTbl = bodyXml.indexOf("<w:tbl", index);
+
+    const hasP = nextP !== -1 && /^<w:p[\s>]/.test(bodyXml.slice(nextP, nextP + 6));
+    const hasTbl = nextTbl !== -1 && /^<w:tbl[\s>]/.test(bodyXml.slice(nextTbl, nextTbl + 8));
+
+    if (!hasP && !hasTbl) {
+      if (nextP !== -1 || nextTbl !== -1) {
+        const skip = Math.min(
+          nextP === -1 ? Infinity : nextP,
+          nextTbl === -1 ? Infinity : nextTbl,
+        );
+        index = skip + 4;
+        continue;
+      }
+      break;
+    }
+
+    if (hasTbl && (!hasP || nextTbl < nextP)) {
+      const endTbl = bodyXml.indexOf("</w:tbl>", nextTbl);
+      if (endTbl === -1) break;
+      const tblXml = bodyXml.slice(nextTbl, endTbl + "</w:tbl>".length);
+      const html = extractTableHtml(tblXml);
+      if (html) blocks.push(html);
+      index = endTbl + "</w:tbl>".length;
+    } else {
+      const endP = bodyXml.indexOf("</w:p>", nextP);
+      if (endP === -1) break;
+      const pXml = bodyXml.slice(nextP, endP + "</w:p>".length);
+      blocks.push(extractParagraphHtml(pXml));
+      index = endP + "</w:p>".length;
+    }
+  }
+
+  return blocks.join("\n");
 };
 
 const generateFilledContractDocx = async (template, payload) => {
@@ -592,7 +1407,10 @@ const generateFilledContractDocx = async (template, payload) => {
     throw error;
   }
 
-  const output = document.getZip().generate({
+  const renderedZip = document.getZip();
+  fillDottedFields(renderedZip, payload);
+
+  const output = renderedZip.generate({
     type: "nodebuffer",
     compression: "DEFLATE",
   });
@@ -701,7 +1519,41 @@ export const validateDraftContractPayload = (payload = {}, file = null) => {
   };
 };
 
-const buildTemplateSummary = (row) => {
+const resolveTemplateRowWithBuiltinFallback = (row) => {
+  if (!row) return null;
+
+  let hasOwnFile = false;
+  if (row.template_file_path) {
+    try {
+      const ownPath = resolveTemplatePath(row.template_file_path);
+      hasOwnFile = fs.existsSync(ownPath) && fs.statSync(ownPath).isFile();
+    } catch {
+      hasOwnFile = false;
+    }
+  }
+
+  if (hasOwnFile) {
+    return { ...row, is_builtin_fallback: false };
+  }
+
+  const builtin = BUILTIN_CONTRACT_TEMPLATES[String(row.contract_type || "").trim().toUpperCase()];
+  const fallbackRelativePath = resolveBuiltinTemplateRelativePath(row.contract_type);
+  if (builtin && fallbackRelativePath) {
+    return {
+      ...row,
+      name: builtin.name,
+      display_name: builtin.display_name,
+      template_file_path: fallbackRelativePath,
+      is_builtin_fallback: true,
+    };
+  }
+
+  return { ...row, is_builtin_fallback: false };
+};
+
+const buildTemplateSummary = (rawRow) => {
+  const row = resolveTemplateRowWithBuiltinFallback(rawRow);
+  const builtin = BUILTIN_CONTRACT_TEMPLATES[String(row.contract_type || "").trim().toUpperCase()];
   let hasFile = false;
   let fileSize = null;
   let fileUpdatedAt = null;
@@ -710,7 +1562,7 @@ const buildTemplateSummary = (row) => {
     try {
       const filePath = resolveTemplatePath(row.template_file_path);
       const stats = fs.statSync(filePath);
-      hasFile = true;
+      hasFile = stats.isFile();
       fileSize = stats.size;
       fileUpdatedAt = stats.mtime.toISOString();
     } catch {
@@ -721,6 +1573,7 @@ const buildTemplateSummary = (row) => {
   return {
     id: row.id,
     name: row.name,
+    display_name: row.display_name || builtin?.display_name || row.name,
     contract_type: row.contract_type,
     contract_type_label:
       CONTRACT_TEMPLATE_TYPE_LABELS[row.contract_type] || row.contract_type,
@@ -728,9 +1581,11 @@ const buildTemplateSummary = (row) => {
     file_name: row.name,
     file_format: "DOCX",
     file_size: fileSize,
-    file_updated_at: row.updated_at
-      ? new Date(row.updated_at).toISOString()
-      : fileUpdatedAt,
+    file_updated_at:
+      !row.is_builtin_fallback && row.updated_at
+        ? new Date(row.updated_at).toISOString()
+        : fileUpdatedAt,
+    is_builtin: Boolean(row.is_builtin || row.is_builtin_fallback),
   };
 };
 
@@ -742,50 +1597,90 @@ export const getActiveContractTemplates = async () => {
      ORDER BY id ASC`,
   );
 
-  return rows.map(buildTemplateSummary);
+  const summaries = rows.map(buildTemplateSummary);
+  const coveredTypes = new Set(
+    summaries
+      .filter((item) => item.has_file)
+      .map((item) => String(item.contract_type || "").trim().toUpperCase()),
+  );
+
+  for (const contractType of DRAFT_CONTRACT_TYPES) {
+    if (coveredTypes.has(contractType)) continue;
+    const builtin = BUILTIN_CONTRACT_TEMPLATES[contractType];
+    const relativePath = resolveBuiltinTemplateRelativePath(contractType);
+    if (!builtin || !relativePath) continue;
+
+    summaries.push(
+      buildTemplateSummary({
+        id: builtin.id,
+        name: builtin.name,
+        display_name: builtin.display_name,
+        contract_type: builtin.contract_type,
+        template_file_path: relativePath,
+        updated_at: null,
+        is_builtin: true,
+      }),
+    );
+  }
+
+  return summaries;
 };
 
 const getTemplateById = async (templateId) => {
+  const numericId = parsePositiveInt(templateId);
+  if (!numericId) return null;
+
   const [rows] = await db.query(
     `SELECT id, name, contract_type, template_file_path, default_html_content
      FROM contract_templates
      WHERE id = ? AND is_active = 1
      LIMIT 1`,
-    [templateId],
+    [numericId],
   );
 
-  return rows[0] || null;
-};
+  if (rows[0]) {
+    return resolveTemplateRowWithBuiltinFallback(rows[0]);
+  }
 
-const INTERNSHIP_TEMPLATE_ID = 120001;
+  const builtin = BUILTIN_CONTRACT_TEMPLATES_BY_ID[numericId];
+  if (!builtin) return null;
+
+  const relativePath = resolveBuiltinTemplateRelativePath(builtin.contract_type);
+  if (!relativePath) return null;
+
+  return {
+    id: builtin.id,
+    name: builtin.name,
+    display_name: builtin.display_name,
+    contract_type: builtin.contract_type,
+    template_file_path: relativePath,
+    default_html_content: "",
+    is_builtin: true,
+  };
+};
 
 const getInternshipTemplateBlock = async (contractType) => {
   if (String(contractType || "").trim().toUpperCase() !== "INTERNSHIP") {
     return null;
   }
 
-  const template = await getTemplateById(INTERNSHIP_TEMPLATE_ID);
+  const [rows] = await db.query(
+    `SELECT * FROM contract_templates
+     WHERE contract_type = 'INTERNSHIP' AND is_active = 1
+     ORDER BY id DESC LIMIT 1`,
+  );
+  const template = rows[0] || null;
   if (!template) {
-    return {
-      internshipTemplateUnavailable: true,
-      templateId: INTERNSHIP_TEMPLATE_ID,
-      templateName: "hop dong thuc tap.docx",
-      requiredFile: null,
-    };
+    return null;
   }
 
   try {
     const filePath = resolveTemplatePath(template.template_file_path);
     const stats = await fs.promises.stat(filePath);
     if (stats.isFile()) return null;
-  } catch {}
+  } catch { }
 
-  return {
-    internshipTemplateUnavailable: true,
-    templateId: INTERNSHIP_TEMPLATE_ID,
-    templateName: template.name,
-    requiredFile: template.template_file_path,
-  };
+  return null;
 };
 
 export const getContractTemplatePreview = async (templateId) => {
@@ -811,6 +1706,7 @@ export const getContractTemplatePreview = async (templateId) => {
         mapped: Boolean(TEMPLATE_FIELD_MAP[normalizeTemplateKey(placeholder)]),
       })),
       text: extractTemplateText(zip),
+      html: extractDocxRichHtml(zip),
     };
   } catch (error) {
     if (error.code === "INVALID_TEMPLATE_PATH" || error.code === "ENOENT") {
@@ -819,6 +1715,388 @@ export const getContractTemplatePreview = async (templateId) => {
 
     throw error;
   }
+};
+
+const decodeHtmlEntities = (str = "") =>
+  String(str)
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, num) => String.fromCharCode(Number(num)));
+
+const normalizeHexColor = (value = "") => {
+  const raw = String(value || "").trim();
+  const hexMatch = raw.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (hexMatch) {
+    const h = hexMatch[1];
+    return (h.length === 3 ? h.split("").map((c) => c + c).join("") : h).toUpperCase();
+  }
+  const rgbMatch = raw.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  if (rgbMatch) {
+    return [rgbMatch[1], rgbMatch[2], rgbMatch[3]]
+      .map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase();
+  }
+  return undefined;
+};
+
+const parseAlignmentFromAttrs = (attrs = "") => {
+  const match = String(attrs || "").match(
+    /(?:text-align\s*:\s*|align\s*=\s*["']?)(left|center|right|justify)/i,
+  );
+  if (!match) return undefined;
+  const val = match[1].toLowerCase();
+  if (val === "center") return AlignmentType.CENTER;
+  if (val === "right") return AlignmentType.RIGHT;
+  if (val === "justify") return AlignmentType.JUSTIFIED;
+  return AlignmentType.LEFT;
+};
+
+const parseFontSizeHalfPoints = (styleStr = "", sizeAttr = "") => {
+  const ptMatch = String(styleStr).match(/font-size\s*:\s*([\d.]+)\s*pt/i);
+  if (ptMatch) return Math.max(12, Math.min(96, Math.round(Number(ptMatch[1]) * 2)));
+  const pxMatch = String(styleStr).match(/font-size\s*:\s*([\d.]+)\s*px/i);
+  if (pxMatch) return Math.max(12, Math.min(96, Math.round(Number(pxMatch[1]) * 1.5)));
+  const numSize = Number(sizeAttr);
+  if (numSize >= 1 && numSize <= 7) {
+    const map = { 1: 16, 2: 20, 3: 24, 4: 28, 5: 36, 6: 48, 7: 72 };
+    return map[numSize];
+  }
+  return undefined;
+};
+
+const parseInlineHtmlToRuns = (html = "", baseStyle = {}) => {
+  const runs = [];
+  const tokenRegex = /(<\/?[a-z0-9]+(?:\s[^>]*)?>)/gi;
+  const parts = String(html || "").split(tokenRegex);
+  const stack = [
+    {
+      bold: Boolean(baseStyle.bold),
+      italics: Boolean(baseStyle.italics),
+      underline: Boolean(baseStyle.underline),
+      strike: Boolean(baseStyle.strike),
+      font: baseStyle.font || "Times New Roman",
+      size: baseStyle.size || 24,
+      color: baseStyle.color,
+    },
+  ];
+
+  for (const part of parts) {
+    if (!part) continue;
+    if (part.startsWith("<") && part.endsWith(">")) {
+      const lower = part.toLowerCase();
+      if (/^<br\s*\/?>$/i.test(lower)) {
+        runs.push(new TextRun({ break: 1 }));
+        continue;
+      }
+      if (lower.startsWith("</")) {
+        if (stack.length > 1) stack.pop();
+        continue;
+      }
+      if (lower.endsWith("/>")) continue;
+
+      const tagMatch = lower.match(/^<([a-z0-9]+)/);
+      const tag = tagMatch ? tagMatch[1] : "";
+      const prev = stack[stack.length - 1];
+      const next = { ...prev };
+
+      if (tag === "b" || tag === "strong") next.bold = true;
+      if (tag === "i" || tag === "em") next.italics = true;
+      if (tag === "u") next.underline = true;
+      if (tag === "s" || tag === "strike" || tag === "del") next.strike = true;
+
+      const styleMatch = part.match(/style\s*=\s*["']([^"']*)["']/i);
+      const styleStr = styleMatch ? styleMatch[1] : "";
+      if (/font-weight\s*:\s*(bold|[6-9]00)/i.test(styleStr)) next.bold = true;
+      if (/font-style\s*:\s*italic/i.test(styleStr)) next.italics = true;
+      if (/text-decoration[^;]*underline/i.test(styleStr)) next.underline = true;
+      if (/text-decoration[^;]*line-through/i.test(styleStr)) next.strike = true;
+
+      const fontFamilyMatch =
+        styleStr.match(/font-family\s*:\s*([^;]+)/i) ||
+        part.match(/face\s*=\s*["']([^"']+)["']/i);
+      if (fontFamilyMatch) {
+        const cleaned = fontFamilyMatch[1].split(",")[0].replace(/["']/g, "").trim();
+        if (cleaned) next.font = cleaned;
+      }
+
+      const sizeAttrMatch = part.match(/\bsize\s*=\s*["']?(\d+)["']?/i);
+      const parsedSize = parseFontSizeHalfPoints(styleStr, sizeAttrMatch ? sizeAttrMatch[1] : "");
+      if (parsedSize) next.size = parsedSize;
+
+      const colorMatch =
+        styleStr.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i) ||
+        part.match(/\bcolor\s*=\s*["']([^"']+)["']/i);
+      if (colorMatch) {
+        const hex = normalizeHexColor(colorMatch[1]);
+        if (hex) next.color = hex;
+      }
+
+      stack.push(next);
+    } else {
+      const text = decodeHtmlEntities(part);
+      if (!text) continue;
+      const cur = stack[stack.length - 1];
+      runs.push(
+        new TextRun({
+          text,
+          bold: cur.bold || undefined,
+          italics: cur.italics || undefined,
+          underline: cur.underline ? { type: UnderlineType.SINGLE } : undefined,
+          strike: cur.strike || undefined,
+          font: cur.font || "Times New Roman",
+          size: cur.size || 24,
+          color: cur.color || undefined,
+        }),
+      );
+    }
+  }
+
+  return runs.length
+    ? runs
+    : [new TextRun({ text: "", font: "Times New Roman", size: 24 })];
+};
+
+const buildDocxChildrenFromHtml = (html = "") => {
+  const children = [];
+  const normalized = String(html || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<style[\s\S]*?<\/style>/gi, "");
+
+  const blockRegex =
+    /<(table|h1|h2|h3|h4|p|div|li|blockquote|hr)([^>]*)>([\s\S]*?)<\/\1>|<hr[^>]*\/?>/gi;
+  let lastIndex = 0;
+  let match;
+  let listCounter = 0;
+
+  const pushPlainChunk = (chunk) => {
+    const cleaned = decodeHtmlEntities(chunk.replace(/<[^>]+>/g, "")).trim();
+    if (!cleaned) return;
+    cleaned.split("\n").forEach((line) => {
+      children.push(
+        new Paragraph({
+          spacing: { after: 120 },
+          children: [new TextRun({ text: line, font: "Times New Roman", size: 24 })],
+        }),
+      );
+    });
+  };
+
+  while ((match = blockRegex.exec(normalized)) !== null) {
+    if (match.index > lastIndex) {
+      pushPlainChunk(normalized.slice(lastIndex, match.index));
+    }
+    lastIndex = blockRegex.lastIndex;
+
+    const fullTag = match[0];
+    if (/^<hr/i.test(fullTag)) {
+      children.push(
+        new Paragraph({
+          spacing: { before: 120, after: 120 },
+          border: {
+            bottom: { color: "999999", space: 1, style: BorderStyle.SINGLE, size: 6 },
+          },
+          children: [new TextRun({ text: "" })],
+        }),
+      );
+      continue;
+    }
+
+    const tag = String(match[1] || "").toLowerCase();
+    const attrs = match[2] || "";
+    const inner = match[3] || "";
+
+    if (tag === "table") {
+      listCounter = 0;
+      const isBorderless =
+        /data-borderless\s*=\s*["']?true["']?/i.test(attrs) ||
+        /border\s*:\s*(?:none|0)/i.test(attrs);
+      const noneBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
+      const tableBorders = isBorderless
+        ? {
+            top: noneBorder,
+            bottom: noneBorder,
+            left: noneBorder,
+            right: noneBorder,
+            insideHorizontal: noneBorder,
+            insideVertical: noneBorder,
+          }
+        : undefined;
+
+      const rowMatches = [...inner.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)];
+      const tableRows = rowMatches
+        .map((rMatch) => {
+          const cellMatches = [...rMatch[1].matchAll(/<(t[dh])([^>]*)>([\s\S]*?)<\/\1>/gi)];
+          if (!cellMatches.length) return null;
+          const cells = cellMatches.map((cMatch) => {
+            const isHeader = cMatch[1].toLowerCase() === "th";
+            const cellAlignment = parseAlignmentFromAttrs(cMatch[2]);
+            const cellInner = cMatch[3] || "";
+            const innerBlocks = [
+              ...cellInner.matchAll(/<(p|div|h[1-4])([^>]*)>([\s\S]*?)<\/\1>/gi),
+            ];
+            const cellParagraphs = innerBlocks.length
+              ? innerBlocks.map((bMatch) => {
+                  const pAlign = parseAlignmentFromAttrs(bMatch[2]) || cellAlignment;
+                  return new Paragraph({
+                    alignment: pAlign,
+                    spacing: { before: 40, after: 60 },
+                    children: parseInlineHtmlToRuns(bMatch[3], {
+                      bold: isHeader,
+                      size: isBorderless ? 24 : 22,
+                    }),
+                  });
+                })
+              : [
+                  new Paragraph({
+                    alignment: cellAlignment,
+                    spacing: { before: 60, after: 60 },
+                    children: parseInlineHtmlToRuns(cellInner, {
+                      bold: isHeader,
+                      size: isBorderless ? 24 : 22,
+                    }),
+                  }),
+                ];
+
+            return new TableCell({
+              borders: tableBorders,
+              children: cellParagraphs,
+            });
+          });
+          return new TableRow({ children: cells });
+        })
+        .filter(Boolean);
+
+      if (tableRows.length) {
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            borders: tableBorders,
+            rows: tableRows,
+          }),
+        );
+        children.push(new Paragraph({ spacing: { after: 120 }, children: [] }));
+      }
+      continue;
+    }
+
+    const alignment = parseAlignmentFromAttrs(attrs);
+    const headingSizes = { h1: 36, h2: 32, h3: 28, h4: 26 };
+    const isHeading = Boolean(headingSizes[tag]);
+    const isListItem = tag === "li";
+    if (!isListItem) listCounter = 0;
+    else listCounter += 1;
+
+    const runs = parseInlineHtmlToRuns(inner, {
+      bold: isHeading,
+      size: headingSizes[tag] || 24,
+    });
+
+    if (isListItem) {
+      runs.unshift(
+        new TextRun({
+          text: "• ",
+          font: "Times New Roman",
+          size: 24,
+        }),
+      );
+    }
+
+    children.push(
+      new Paragraph({
+        alignment,
+        indent: isListItem ? { left: 480 } : undefined,
+        spacing: { before: isHeading ? 160 : 0, after: isHeading ? 120 : 120 },
+        children: runs,
+      }),
+    );
+  }
+
+  if (lastIndex < normalized.length) {
+    pushPlainChunk(normalized.slice(lastIndex));
+  }
+
+  return children.length
+    ? children
+    : [
+        new Paragraph({
+          spacing: { after: 120 },
+          children: [new TextRun({ text: "", font: "Times New Roman", size: 24 })],
+        }),
+      ];
+};
+
+export const buildDocxBufferFromText = async (content = "") => {
+  const raw = String(content || "");
+  const looksLikeHtml = /<(p|div|h[1-4]|ul|ol|li|b|strong|i|em|u|s|strike|br|span|font|table|hr)\b/i.test(
+    raw,
+  );
+  const children = looksLikeHtml
+    ? buildDocxChildrenFromHtml(raw)
+    : raw
+        .replace(/\r\n/g, "\n")
+        .split("\n")
+        .map(
+          (line) =>
+            new Paragraph({
+              spacing: { after: 120 },
+              children: [
+                new TextRun({
+                  text: line,
+                  font: "Times New Roman",
+                  size: 24,
+                }),
+              ],
+            }),
+        );
+  const doc = new Document({
+    sections: [{ properties: {}, children }],
+  });
+  return Packer.toBuffer(doc);
+};
+
+export const parseUploadedDocxBuffer = (buffer) => {
+  const zip = new PizZip(buffer);
+  return {
+    text: extractTemplateText(zip),
+    html: extractDocxRichHtml(zip),
+    placeholders: extractTemplatePlaceholders(zip),
+  };
+};
+
+export const saveContractTemplateContent = async (templateId, content = "") => {
+  const template = await getTemplateById(templateId);
+  if (!template) return { notFound: true };
+
+  const buffer = await buildDocxBufferFromText(content);
+
+  await fs.promises.mkdir(CONTRACT_TEMPLATE_ROOT, { recursive: true });
+  if (template.is_builtin) {
+    const overrideRelative = getBuiltinOverrideRelativePath(template.contract_type);
+    const savedPath = resolvePathWithinRoot(CONTRACT_TEMPLATE_ROOT, overrideRelative);
+    await fs.promises.writeFile(savedPath, buffer);
+    const updated = await getTemplateById(template.id);
+    return { success: true, template: updated };
+  }
+
+  const savedPath = path.join(CONTRACT_TEMPLATE_ROOT, `${crypto.randomUUID()}.docx`);
+  const templateFilePath = toStoredRelativePath(savedPath);
+  await fs.promises.writeFile(savedPath, buffer);
+
+  await db.query(
+    `UPDATE contract_templates
+     SET template_file_path = ?, updated_at = NOW()
+     WHERE id = ? AND is_active = 1`,
+    [templateFilePath, template.id],
+  );
+
+  const updated = await getTemplateById(template.id);
+  return { success: true, template: updated };
 };
 
 export const getContractTemplateFile = async (templateId) => {
@@ -908,11 +2186,11 @@ export const getContractTemplateEditorConfig = async (
   });
   const editToken = canEdit
     ? buildCallbackToken({
-        purpose: "onlyoffice_template_edit",
-        templateId,
-        documentKey,
-        ...tokenPayload,
-      })
+      purpose: "onlyoffice_template_edit",
+      templateId,
+      documentKey,
+      ...tokenPayload,
+    })
     : null;
 
   const config = {
@@ -945,8 +2223,8 @@ export const getContractTemplateEditorConfig = async (
       },
       ...(canEdit
         ? {
-            callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
-          }
+          callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
+        }
         : {}),
     },
   };
@@ -973,7 +2251,7 @@ export const saveContractTemplate = async (user, payload = {}, file = null) => {
 
   const templateBuffer = await fs.promises.readFile(file.path).catch(() => null);
   if (!validateTemplateDocxBuffer(templateBuffer).valid) {
-    await fs.promises.unlink(file.path).catch(() => {});
+    await fs.promises.unlink(file.path).catch(() => { });
     return { invalidFile: true };
   }
 
@@ -1011,7 +2289,7 @@ export const saveContractTemplate = async (user, payload = {}, file = null) => {
           await fs.promises.unlink(
             resolveTemplatePath(existingTemplate.template_file_path),
           );
-        } catch {}
+        } catch { }
       }
 
       return {
@@ -1067,15 +2345,15 @@ export const createDraftContract = async (user, payload, file = null) => {
       : normalizeText(value).slice(0, 10);
   const trustedPayload = {
     ...payload,
-    employee_code: employee.employee_code || "",
-    employee_name: employee.full_name || "",
-    employee_dob: toDateOnly(employee.dob),
-    employee_gender: employee.gender || "",
-    employee_address: employee.address || "",
-    employee_phone: employee.phone || "",
-    employee_email: employee.email || "",
-    employee_department: employee.department_name || "",
-    employee_position: employee.position_name || "",
+    employee_code: employee.employee_code || payload.employee_code || "",
+    employee_name: employee.full_name || payload.employee_name || "",
+    employee_dob: toDateOnly(employee.dob) || payload.employee_dob || "",
+    employee_gender: employee.gender || payload.employee_gender || "",
+    employee_address: employee.address || payload.employee_address || "",
+    employee_phone: employee.phone || payload.employee_phone || "",
+    employee_email: employee.email || payload.employee_email || "",
+    employee_department: employee.department_name || payload.employee_department || "",
+    employee_position: employee.position_name || payload.employee_position || "",
   };
 
   const [duplicateRows] = await db.query(
@@ -1114,7 +2392,7 @@ export const createDraftContract = async (user, payload, file = null) => {
 
   if (!(await isActiveContractActor(createdBy))) {
     if (generatedFile?.absolutePath) {
-      await fs.promises.unlink(generatedFile.absolutePath).catch(() => {});
+      await fs.promises.unlink(generatedFile.absolutePath).catch(() => { });
     }
     return {
       inactiveActor: true,
@@ -1124,28 +2402,28 @@ export const createDraftContract = async (user, payload, file = null) => {
 
   if (!createdBy) {
     if (generatedFile?.absolutePath) {
-      await fs.promises.unlink(generatedFile.absolutePath).catch(() => {});
+      await fs.promises.unlink(generatedFile.absolutePath).catch(() => { });
     }
     return { missingCreator: true };
   }
 
   const sourceFile = generatedFile
     ? {
-        absolutePath: generatedFile.absolutePath,
-        originalName: `${payload.contract_code || "contract"}.docx`,
-        mimeType:
-          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        size: generatedFile.size || (await fs.promises.stat(generatedFile.absolutePath)).size,
-      }
+      absolutePath: generatedFile.absolutePath,
+      originalName: `${payload.contract_code || "contract"}.docx`,
+      mimeType:
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      size: generatedFile.size || (await fs.promises.stat(generatedFile.absolutePath)).size,
+    }
     : file
       ? {
-          absolutePath: file.path,
-          originalName: file.originalname || path.basename(file.path),
-          mimeType:
-            file.mimetype ||
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-          size: file.size || (await fs.promises.stat(file.path)).size,
-        }
+        absolutePath: file.path,
+        originalName: file.originalname || path.basename(file.path),
+        mimeType:
+          file.mimetype ||
+          "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        size: file.size || (await fs.promises.stat(file.path)).size,
+      }
       : null;
 
   if (!sourceFile?.absolutePath) return { invalidFile: true };
@@ -1226,36 +2504,35 @@ export const createDraftContract = async (user, payload, file = null) => {
 };
 
 export const getContractList = async (user, filters = {}) => {
+  await ensureContractWorkflowSchema();
   const { conditions, params } = buildBaseConditions(user, filters);
 
-  if (filters.status === "PENDING_APPROVAL") {
+  if (filters.status === "DRAFT") {
+    conditions.push(
+      "c.status = 'DRAFT' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT' AND (c.revision_request IS NULL OR TRIM(c.revision_request) = '') AND (c.rejection_reason IS NULL OR TRIM(c.rejection_reason) = '')",
+    );
+  } else if (filters.status === "PENDING_EMPLOYEE_SIGN") {
+    conditions.push("c.approval_status = 'PENDING_EMPLOYEE_SIGN'");
+  } else if (filters.status === "EMPLOYEE_REVISION_REQUESTED") {
+    conditions.push("c.approval_status = 'EMPLOYEE_REVISION_REQUESTED'");
+  } else if (filters.status === "REWORKED") {
+    conditions.push(
+      "c.status = 'DRAFT' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT' AND ((c.revision_request IS NOT NULL AND TRIM(c.revision_request) <> '') OR (c.rejection_reason IS NOT NULL AND TRIM(c.rejection_reason) <> ''))",
+    );
+  } else if (filters.status === "EMPLOYEE_SIGNED") {
+    conditions.push("c.approval_status = 'EMPLOYEE_SIGNED'");
+  } else if (filters.status === "PENDING_APPROVAL") {
     conditions.push("c.approval_status = 'PENDING_APPROVAL'");
   } else if (filters.status === "REJECTED") {
     conditions.push("c.approval_status = 'REJECTED'");
   } else if (filters.status === "PENDING_SIGN") {
     conditions.push(
-      "c.approval_status = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM contract_signatures cs WHERE cs.contract_id = c.id)",
+      "c.approval_status = 'APPROVED' AND NOT EXISTS (SELECT 1 FROM contract_signatures cs WHERE cs.contract_id = c.id AND COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY')",
     );
   } else if (filters.status === "SIGNED") {
     conditions.push("c.approval_status = 'SIGNED'");
   } else if (filters.status === "TERMINATED") {
-    conditions.push(
-      `c.status = 'TERMINATED'
-        AND EXISTS (
-          SELECT 1 FROM liquidation_requests lr
-           WHERE lr.employee_id = c.employee_id
-             AND lr.status = 'COMPLETED'
-        )`,
-    );
-  } else if (filters.status === "ACTIVE") {
-    conditions.push("c.status = 'ACTIVE'");
-    conditions.push(NOT_RENEWED_EXPIRING_SQL);
-  } else if (filters.status === "EXPIRING_SOON") {
-    conditions.push("c.status = 'EXPIRING_SOON'");
-    conditions.push(NOT_RENEWED_EXPIRING_SQL);
-  } else if (filters.status === "EXPIRED") {
-    conditions.push("c.status = 'EXPIRED'");
-    conditions.push(NOT_RENEWED_EXPIRING_SQL);
+    conditions.push("c.status = 'TERMINATED'");
   } else if (filters.status && filters.status !== "ALL") {
     conditions.push("c.status = ?");
     params.push(filters.status);
@@ -1287,6 +2564,12 @@ export const getContractList = async (user, filters = {}) => {
       DATE_FORMAT(c.superseded_at, '%Y-%m-%d %H:%i:%s') AS superseded_at,
       ${RENEWED_TO_SELECT_SQL},
       c.approval_status,
+      DATE_FORMAT(c.employee_sent_at, '%Y-%m-%d %H:%i:%s') AS employee_sent_at,
+      DATE_FORMAT(c.employee_signed_at, '%Y-%m-%d %H:%i:%s') AS employee_signed_at,
+      c.signed_by_employee_id,
+      c.signed_by_employee_name,
+      c.signed_by_company_user_id,
+      c.signed_by_company_name,
       c.approver_id,
       DATE_FORMAT(c.approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at,
       (
@@ -1329,28 +2612,28 @@ export const getContractList = async (user, filters = {}) => {
       (
         SELECT DATE_FORMAT(cs.signed_at, '%Y-%m-%d %H:%i:%s')
         FROM contract_signatures cs
-        WHERE cs.contract_id = c.id
+        WHERE cs.contract_id = c.id AND COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY'
         ORDER BY cs.id DESC
         LIMIT 1
       ) AS signed_at,
       (
         SELECT cs.signer_id
         FROM contract_signatures cs
-        WHERE cs.contract_id = c.id
+        WHERE cs.contract_id = c.id AND COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY'
         ORDER BY cs.id DESC
         LIMIT 1
       ) AS signed_by,
       (
         SELECT cs.signer_role
         FROM contract_signatures cs
-        WHERE cs.contract_id = c.id
+        WHERE cs.contract_id = c.id AND COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY'
         ORDER BY cs.id DESC
         LIMIT 1
       ) AS signed_by_role,
       (
         SELECT cs.version_no
         FROM contract_signatures cs
-        WHERE cs.contract_id = c.id
+        WHERE cs.contract_id = c.id AND COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY'
         ORDER BY cs.id DESC
         LIMIT 1
       ) AS signed_version_no,
@@ -1368,7 +2651,7 @@ export const getContractList = async (user, filters = {}) => {
         )
         FROM contract_signatures cs
         LEFT JOIN employees e6 ON e6.id = cs.signer_id
-        WHERE cs.contract_id = c.id
+        WHERE cs.contract_id = c.id AND COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY'
         ORDER BY cs.id DESC
         LIMIT 1
       ) AS signed_by_name,
@@ -1410,6 +2693,7 @@ export const getContractList = async (user, filters = {}) => {
 
 const CONTRACT_FILE_EXTENSIONS = ["docx", "pdf"];
 const CONTRACT_SIGN_PREVIEW_TTL_MS = 30 * 60 * 1000;
+const inFlightSignPreviews = new Map();
 
 const ensureDir = async (dirPath) => {
   await fs.promises.mkdir(dirPath, { recursive: true });
@@ -1428,25 +2712,43 @@ const cleanupExpiredSignPreviews = async () => {
         const filePath = path.join(dir, file);
         const stat = await fs.promises.stat(filePath).catch(() => null);
         if (stat && now - stat.mtimeMs > CONTRACT_SIGN_PREVIEW_TTL_MS) {
-          await fs.promises.unlink(filePath).catch(() => {});
+          await fs.promises.unlink(filePath).catch(() => { });
         }
       }));
       const remaining = await fs.promises.readdir(dir).catch(() => []);
-      if (remaining.length === 0) await fs.promises.rmdir(dir).catch(() => {});
+      if (remaining.length === 0) await fs.promises.rmdir(dir).catch(() => { });
     }));
-  } catch {}
+  } catch { }
 };
 
 const getSignPreviewMetaPath = (pdfPath) => `${pdfPath}.json`;
 
+const replaceFileAtomically = async (destPath, data) => {
+  const suffix = `.tmp-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+  const tmpPath = `${destPath}${suffix}`;
+  try {
+    await fs.promises.writeFile(tmpPath, data, { mode: 0o600 });
+    try {
+      await fs.promises.rename(tmpPath, destPath);
+    } catch (renameErr) {
+      if (["EPERM", "EACCES", "EBUSY"].includes(renameErr?.code)) {
+        // Windows NTFS can throw EPERM/EBUSY when two renames target the same destination path concurrently
+        await fs.promises.writeFile(destPath, data, { mode: 0o600 });
+      } else {
+        throw renameErr;
+      }
+    }
+  } finally {
+    await fs.promises.unlink(tmpPath).catch(() => {});
+  }
+};
+
 const writeSignPreviewRecord = async (record) => {
   await ensureDir(path.dirname(record.pdfPath));
-  await fs.promises.writeFile(record.pdfPath, record.buffer, { flag: "wx", mode: 0o600 });
-  await fs.promises.writeFile(
-    getSignPreviewMetaPath(record.pdfPath),
-    JSON.stringify({ ...record, buffer: undefined }),
-    { flag: "wx", mode: 0o600 },
-  );
+  const metaPath = getSignPreviewMetaPath(record.pdfPath);
+  const metaJson = JSON.stringify({ ...record, buffer: undefined });
+  await replaceFileAtomically(record.pdfPath, record.buffer);
+  await replaceFileAtomically(metaPath, metaJson);
 };
 
 const readSignPreviewRecord = async (pdfPath) => {
@@ -1501,8 +2803,8 @@ const ONLYOFFICE_PUBLIC_URL = normalizeBaseUrl(
 );
 const CONTRACT_API_BASE_URL = normalizeBaseUrl(
   process.env.CONTRACT_API_BASE_URL ||
-    process.env.API_BASE_URL ||
-    "http://localhost:8080",
+  process.env.API_BASE_URL ||
+  "http://localhost:8080",
 );
 const CONTRACT_PUBLIC_API_URL = normalizeBaseUrl(
   process.env.CONTRACT_PUBLIC_API_URL || CONTRACT_API_BASE_URL,
@@ -1555,7 +2857,7 @@ const runInTransactionWithCleanup = async (work, getCleanupPaths) => {
     await connection.commit();
     return result;
   } catch (error) {
-    await connection.rollback().catch(() => {});
+    await connection.rollback().catch(() => { });
     const cleanupPaths =
       typeof getCleanupPaths === "function" ? await getCleanupPaths(result, error) : [];
     await cleanupFiles(cleanupPaths);
@@ -1563,24 +2865,6 @@ const runInTransactionWithCleanup = async (work, getCleanupPaths) => {
   } finally {
     connection.release();
   }
-};
-
-const CONTRACT_STATUS_SYNC = {
-  DRAFT: { approvalStatus: "DRAFT", legacyStatus: "DRAFT" },
-  PENDING_APPROVAL: {
-    approvalStatus: "PENDING_APPROVAL",
-    legacyStatus: "PENDING_APPROVAL",
-  },
-  APPROVED: {
-    approvalStatus: "APPROVED",
-    legacyStatus: "APPROVED_WAITING_SIGN",
-  },
-  REJECTED: { approvalStatus: "REJECTED", legacyStatus: "REJECTED" },
-  SIGNED: { approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
-  ACTIVE: { approvalStatus: "SIGNED", legacyStatus: "ACTIVE" },
-  TERMINATED: { approvalStatus: null, legacyStatus: "TERMINATED" },
-  EXPIRED: { approvalStatus: null, legacyStatus: "EXPIRED" },
-  EXPIRING_SOON: { approvalStatus: null, legacyStatus: "EXPIRING_SOON" },
 };
 
 const syncContractStatus = async (
@@ -1598,6 +2882,10 @@ const syncContractStatus = async (
 
   const contractAssignments = [];
   const contractParams = [];
+  if (mapped.contractStatus && !("status" in extraContract)) {
+    contractAssignments.push("status = ?");
+    contractParams.push(mapped.contractStatus);
+  }
   if (mapped.approvalStatus) {
     contractAssignments.push("approval_status = ?");
     contractParams.push(mapped.approvalStatus);
@@ -1657,7 +2945,7 @@ const buildContractAccess = (user) => {
     isDirector,
     isSigner,
     isEmployee,
-    canViewManaged: isHr || isDirector,
+    canViewManaged: isHr || isDirector || isAdmin,
   };
 };
 
@@ -1672,92 +2960,10 @@ export const canApproveContracts = (user) =>
 
 export const canSignContracts = (user) => buildContractAccess(user).isSigner;
 
-const deriveApprovalState = (history = [], legacyStatus = "", contract = {}) => {
-  const latest = history[0] || null;
-
-  if (latest?.action === "SIGN_OFFICIAL") {
-    return { state: "SIGNED", reason: "", revisionRequest: "" };
-  }
-  const latestRejection = history.find((entry) =>
-    ["DIRECTOR_REJECT", "SIGN_REVISION_REQUEST"].includes(entry.action),
-  );
-  if (["DIRECTOR_REJECT", "SIGN_REVISION_REQUEST"].includes(latest?.action)) {
-    return {
-      state: "REJECTED",
-      reason: normalizeText(contract.rejection_reason) || latestRejection?.note || "",
-      revisionRequest: normalizeText(contract.revision_request),
-      rejectedBy: contract.rejected_by || latest.actor_id || null,
-      rejectedByName: normalizeText(contract.rejected_by_name) || latest.actor_name || "",
-      rejectedAt: normalizeText(contract.rejected_at) || latest.created_at || "",
-    };
-  }
-  if (latest?.action === "DIRECTOR_APPROVE") {
-    return { state: "APPROVED", reason: "", revisionRequest: "" };
-  }
-  if (latest?.action === "SUBMIT_APPROVAL") {
-    return { state: "PENDING_APPROVAL", reason: "", revisionRequest: "" };
-  }
-  if (
-    ["FILE_UPLOAD", "FILE_REPLACE", "EDIT_SAVE_DOCX"].includes(latest?.action) &&
-    history.some((entry) => entry.action === "DIRECTOR_REJECT")
-  ) {
-    return {
-      state: "DRAFT",
-      reason: "",
-      revisionRequest: "",
-      reworkRequired: true,
-    };
-  }
-  if (["ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED"].includes(legacyStatus)) {
-    return { state: "DRAFT", reason: "", revisionRequest: "" };
-  }
-
-  return { state: "DRAFT", reason: "", revisionRequest: "" };
-};
-
-const canEditByApproval = (approval) =>
-  ["DRAFT", "REJECTED"].includes(approval?.state);
-
 const isValidDateValue = (value) => {
   if (!value) return false;
   const date = new Date(value);
   return !Number.isNaN(date.getTime());
-};
-
-const getSubmitReadiness = (approval = {}, history = []) => {
-  if (approval.state === "PENDING_APPROVAL") {
-    return { allowed: false, reason: "Hợp đồng đang chờ Giám đốc duyệt" };
-  }
-
-  if (approval.state === "APPROVED") {
-    return { allowed: false, reason: "Hợp đồng đã được Giám đốc duyệt" };
-  }
-
-  if (approval.state === "SIGNED") {
-    return { allowed: false, reason: "Hợp đồng đã được ký chính thức" };
-  }
-
-  if (approval.state === "REJECTED") {
-    const rejectIndex = history.findIndex((entry) =>
-      ["DIRECTOR_REJECT", "SIGN_REVISION_REQUEST"].includes(entry.action),
-    );
-    const hasUpdateAfterReject =
-      rejectIndex >= 0 &&
-      history
-        .slice(0, rejectIndex)
-        .some((entry) =>
-          ["FILE_UPLOAD", "FILE_REPLACE", "EDIT_SAVE_DOCX"].includes(entry.action),
-        );
-
-    if (!hasUpdateAfterReject) {
-      return {
-        allowed: false,
-        reason: "Cần cập nhật file hợp đồng theo yêu cầu trước khi gửi lại",
-      };
-    }
-  }
-
-  return { allowed: true, reason: "" };
 };
 
 const validateSubmissionData = async (contract, fileRow, contractId) => {
@@ -1897,6 +3103,13 @@ const findScopedContract = async (user, contractId, executor = db) => {
       DATE_FORMAT(c.superseded_at, '%Y-%m-%d %H:%i:%s') AS superseded_at,
       ${RENEWED_TO_SELECT_SQL},
       c.approval_status,
+      DATE_FORMAT(c.employee_sent_at, '%Y-%m-%d %H:%i:%s') AS employee_sent_at,
+      c.employee_sent_by,
+      DATE_FORMAT(c.employee_signed_at, '%Y-%m-%d %H:%i:%s') AS employee_signed_at,
+      c.signed_by_employee_id,
+      c.signed_by_employee_name,
+      c.signed_by_company_user_id,
+      c.signed_by_company_name,
       c.approver_id,
       DATE_FORMAT(c.approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at,
       (
@@ -2112,6 +3325,7 @@ const getContractSubmissions = async (contractId) => {
 };
 
 export const getContractSignatures = async (contractId, executor = db) => {
+  await ensureContractWorkflowSchema();
   const [rows] = await executor.query(
     `SELECT
       cs.id,
@@ -2123,11 +3337,13 @@ export const getContractSignatures = async (contractId, executor = db) => {
       cs.version_no,
       cs.signer_id,
       cs.signer_role,
+      COALESCE(cs.signer_party, CASE WHEN UPPER(COALESCE(cs.signer_role, '')) = 'EMPLOYEE' THEN 'EMPLOYEE' ELSE 'COMPANY' END) AS signer_party,
       cs.signer_name,
       DATE_FORMAT(cs.signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
       cs.result,
       cs.signature_method,
       cs.transaction_ref,
+      cs.official_file_path,
       cs.official_file_name,
       cs.mime_type,
       cs.file_size,
@@ -2166,40 +3382,86 @@ const getApprovedSubmission = async (contractId, executor = db) => {
 };
 
 export const getContractAccessContext = async (user, contractId) => {
+  await ensureContractWorkflowSchema();
   const contract = await findScopedContract(user, contractId);
   if (!contract) return { notFound: true };
 
-  const [history, signatures, approvedSubmission] = await Promise.all([
+  const [history, signatures, approvedSubmission, latestFileRow] = await Promise.all([
     getContractHistory(contractId),
     getContractSignatures(contractId),
     getApprovedSubmission(contractId),
+    getContractFileRow(contractId),
   ]);
   const approval = deriveApprovalState(history, contract.status, contract);
   const access = buildContractAccess(user);
   const actorEmployeeId = await resolveActorEmployeeId(user);
   const actorActive = await isActiveContractActor(actorEmployeeId);
-  const latestSignature = signatures[0] || null;
+  const companySignature =
+    signatures.find(
+      (item) =>
+        String(item.signer_party || item.signer_role || "").toUpperCase() !== "EMPLOYEE" &&
+        String(item.result || "").toUpperCase() === "SUCCESS",
+    ) || null;
+  const employeeSignature =
+    signatures.find(
+      (item) =>
+        String(item.signer_party || item.signer_role || "").toUpperCase() === "EMPLOYEE" &&
+        String(item.result || "").toUpperCase() === "SUCCESS" &&
+        (!latestFileRow || Number(item.version_no || 0) === Number(latestFileRow.version_no || 0)),
+    ) || null;
+  const latestSignature = companySignature;
+  const isTargetEmployee =
+    actorActive &&
+    Boolean(actorEmployeeId) &&
+    Number(actorEmployeeId) === Number(contract.employee_id);
   const canView =
     access.canViewManaged ||
-    (access.isEmployee && ["APPROVED", "SIGNED"].includes(approval.state));
+    (isTargetEmployee &&
+      [
+        "PENDING_EMPLOYEE_SIGN",
+        "EMPLOYEE_REVISION_REQUESTED",
+        "EMPLOYEE_SIGNED",
+        "PENDING_APPROVAL",
+        "APPROVED",
+        "REJECTED",
+        "SIGNED",
+      ].includes(approval.state));
   const canEdit = actorActive && access.isHr && canEditByApproval(approval);
+  const sendToEmployeeReadiness = getSendToEmployeeReadiness(approval, history);
+  const canSendToEmployee =
+    actorActive &&
+    access.isHr &&
+    canEdit &&
+    sendToEmployeeReadiness.allowed;
   const submitReadiness = getSubmitReadiness(approval, history);
-  const canSubmit = canEdit && submitReadiness.allowed;
+  const canSubmit =
+    actorActive &&
+    access.isHr &&
+    approval.state === "EMPLOYEE_SIGNED" &&
+    submitReadiness.allowed;
   const canApprove =
     actorActive && access.isDirector && approval.state === "PENDING_APPROVAL";
   const canSign =
     actorActive &&
     access.isDirector &&
     approval.state === "APPROVED" &&
-    !latestSignature;
-  const canDownloadOfficial = canView && Boolean(latestSignature);
+    !companySignature;
+  const canEmployeeSign =
+    isTargetEmployee &&
+    approval.state === "PENDING_EMPLOYEE_SIGN";
+  const canEmployeeRequestRevision = canEmployeeSign;
+  const canDownloadOfficial =
+    canView && Boolean(companySignature || employeeSignature);
 
   return {
     contract,
     history,
     signatures,
     approvedSubmission,
+    latestFileRow,
     latestSignature,
+    companySignature,
+    employeeSignature,
     approval,
     access,
     actorEmployeeId,
@@ -2207,9 +3469,13 @@ export const getContractAccessContext = async (user, contractId) => {
     permissions: {
       canView,
       canEdit,
+      canSendToEmployee,
+      sendToEmployeeBlockReason: sendToEmployeeReadiness.reason,
       canSubmit,
       canApprove,
       canSign,
+      canEmployeeSign,
+      canEmployeeRequestRevision,
       canRequestSigningRevision: canSign,
       canDownloadOfficial,
       canDownload: canView,
@@ -2234,8 +3500,8 @@ export const getContractDetail = async (user, contractId) => {
     : null;
   const fileRow = pendingVersionId
     ? (await getContractFileVersionRow(contractId, pendingVersionId)) ||
-      (await getContractFileRow(contractId))
-    : await getContractFileRow(contractId);
+    (await getContractFileRow(contractId))
+    : context.latestFileRow || (await getContractFileRow(contractId));
 
   return {
     contract: context.contract,
@@ -2260,6 +3526,8 @@ export const getContractDetail = async (user, contractId) => {
     permissions: context.permissions,
     signing: {
       can_sign: context.permissions.canSign,
+      can_employee_sign: context.permissions.canEmployeeSign,
+      can_employee_request_revision: context.permissions.canEmployeeRequestRevision,
       can_request_revision: context.permissions.canRequestSigningRevision,
       approved_submission_id: context.approvedSubmission?.id || null,
       approved_version_id: context.approvedSubmission?.version_id || null,
@@ -2268,16 +3536,38 @@ export const getContractDetail = async (user, contractId) => {
       approver_id: context.contract.approver_id || null,
       approver_name: context.contract.approver_name || "",
       signatures: context.signatures,
-      official_file: context.latestSignature
+      employee_signature: context.employeeSignature
         ? {
-            id: context.latestSignature.id,
-            file_name: context.latestSignature.official_file_name,
-            mime_type: context.latestSignature.mime_type,
-            version_no: Number(context.latestSignature.version_no || 0),
-            signed_at: context.latestSignature.signed_at,
-            signer_name: context.latestSignature.signer_name,
-            signature_method: context.latestSignature.signature_method,
-          }
+          id: context.employeeSignature.id,
+          file_name: context.employeeSignature.official_file_name,
+          mime_type: context.employeeSignature.mime_type,
+          version_no: Number(context.employeeSignature.version_no || 0),
+          signed_at: context.employeeSignature.signed_at,
+          signer_name: context.employeeSignature.signer_name,
+          signature_method: context.employeeSignature.signature_method,
+        }
+        : null,
+      official_file: context.companySignature
+        ? {
+          id: context.companySignature.id,
+          file_name: context.companySignature.official_file_name,
+          mime_type: context.companySignature.mime_type,
+          version_no: Number(context.companySignature.version_no || 0),
+          signed_at: context.companySignature.signed_at,
+          signer_name: context.companySignature.signer_name,
+          signature_method: context.companySignature.signature_method,
+        }
+        : null,
+      employee_signed_file: context.employeeSignature
+        ? {
+          id: context.employeeSignature.id,
+          file_name: context.employeeSignature.official_file_name,
+          mime_type: context.employeeSignature.mime_type,
+          version_no: Number(context.employeeSignature.version_no || 0),
+          signed_at: context.employeeSignature.signed_at,
+          signer_name: context.employeeSignature.signer_name,
+          signature_method: context.employeeSignature.signature_method,
+        }
         : null,
     },
   };
@@ -2296,7 +3586,7 @@ export const getContractFile = async (user, contractId) => {
       : null;
   const fileRow = pendingVersionId
     ? (await getContractFileVersionRow(contractId, pendingVersionId)) ||
-      (await getContractFileRow(contractId))
+    (await getContractFileRow(contractId))
     : await getContractFileRow(contractId);
   if (!fileRow) return { missingFile: true };
 
@@ -2345,33 +3635,19 @@ export const getContractFileVersion = async (
   };
 };
 
-export const getContractOfficialFile = async (user, contractId) => {
+export const getContractOfficialFile = async (user, contractId, party = null) => {
   const context = await getContractAccessContext(user, contractId);
   if (context.notFound) return { notFound: true };
   if (!context.permissions.canView) return { forbidden: true };
 
-  const signature = context.latestSignature;
-  if (signature) {
-    const [rows] = await db.query(
-      `SELECT official_file_path, official_file_name, mime_type
-       FROM contract_signatures
-       WHERE id = ? AND contract_id = ?
-       LIMIT 1`,
-      [signature.id, contractId],
-    );
-    const row = rows[0];
-    const absolutePath = row
-      ? await resolveReadableMyContractFile(row.official_file_path)
-      : null;
-    if (absolutePath) {
-      return {
-        filePath: absolutePath,
-        fileName: row.official_file_name,
-        mimeType: row.mime_type,
-        signature,
-      };
-    }
-  }
+  const targetParty = normalizeText(party).toUpperCase();
+  const signature =
+    targetParty === "EMPLOYEE"
+      ? context.employeeSignature
+      : targetParty === "COMPANY"
+        ? context.companySignature
+        : context.companySignature || context.employeeSignature;
+  if (!signature) return { missingFile: true };
 
   const [renewalRows] = await db.query(
     `SELECT cf.id, cf.file_path, cf.file_name, cf.mime_type, cf.version_no
@@ -2400,6 +3676,170 @@ export const getContractOfficialFile = async (user, contractId) => {
   };
 };
 
+const buildSignPreviewPdfForSource = async ({
+  user,
+  contract,
+  versionId,
+  sourcePath,
+  sourceFileName,
+  forcePdfBuffer = null,
+}) => {
+  const ext = forcePdfBuffer ? "pdf" : normalizeExtension(sourceFileName);
+  const actorId = String(user?.user_id || "");
+
+  try {
+    await cleanupExpiredSignPreviews();
+
+    if (ext === "pdf") {
+      const buffer = forcePdfBuffer || (await readPdfBuffer(sourcePath));
+      await validateA4PortraitPdf(buffer);
+      const sourceHash = crypto.createHash("sha256").update(buffer).digest("hex");
+      return {
+        buffer,
+        fileName: `${normalizeText(contract.contract_code) || "hop-dong"}-preview.pdf`,
+        sourceHash,
+        previewPath: null,
+        previewToken: buildSignPreviewToken({
+          contractId: contract.id,
+          versionId,
+          actorId,
+          sourceHash,
+          previewPath: null,
+        }),
+        versionId,
+        contractId: Number(contract.id),
+      };
+    }
+
+    if (ext === "docx") {
+      const previewDir = path.join(
+        CONTRACT_SIGN_PREVIEW_ROOT,
+        `${Number(contract.id)}_${versionId}_${actorId}`,
+      );
+      await ensureDir(previewDir);
+      const sourceBuffer = await fs.promises.readFile(sourcePath);
+      const sourceDocHash = crypto.createHash("sha1").update(sourceBuffer).digest("hex");
+      const previewPdfPath = path.join(previewDir, `${sourceDocHash}.pdf`);
+      const existing = await readSignPreviewRecord(previewPdfPath);
+      if (
+        existing &&
+        Date.now() - Number(existing.createdAtMs || 0) <= CONTRACT_SIGN_PREVIEW_TTL_MS
+      ) {
+        await validateA4PortraitPdf(existing.buffer);
+        const previewPath = path
+          .relative(CONTRACT_SIGN_PREVIEW_ROOT, previewPdfPath)
+          .split(path.sep)
+          .join("/");
+        return {
+          buffer: existing.buffer,
+          fileName: `${normalizeText(contract.contract_code) || "hop-dong"}-preview.pdf`,
+          sourceHash: existing.sourceHash,
+          previewPath,
+          previewToken: buildSignPreviewToken({
+            contractId: contract.id,
+            versionId,
+            actorId,
+            sourceHash: existing.sourceHash,
+            previewPath,
+          }),
+          versionId,
+          contractId: Number(contract.id),
+        };
+      }
+
+      const inFlightKey = `${Number(contract.id)}_${versionId}_${actorId}_${sourceDocHash}`;
+      if (inFlightSignPreviews.has(inFlightKey)) {
+        return await inFlightSignPreviews.get(inFlightKey);
+      }
+
+      const workPromise = (async () => {
+        let converted = null;
+        if (process.env.ONLYOFFICE_URL) {
+          try {
+            const fileToken = buildDocToken({
+              purpose: "contract_file",
+              contractId: Number(contract.id),
+              file_id: versionId,
+              user_id: user?.user_id || null,
+              employee_id: Number(user?.employee_id || 0) || null,
+              role_id: user?.role_id || "",
+              data_scope: "ALL",
+              permissions: Array.isArray(user?.permissions) ? user.permissions : [],
+            });
+            const sourceUrl = `${CONTRACT_PUBLIC_API_URL}/contracts/files/${fileToken}`;
+            converted = await convertDocxToPdfWithOnlyOffice({
+              sourceUrl,
+              key: `contract-preview-${contract.id}-${versionId}-${sourceDocHash}`,
+            });
+          } catch (onlyOfficeErr) {
+            console.warn(
+              "ONLYOFFICE conversion unavailable, falling back to local browser PDF renderer:",
+              onlyOfficeErr?.message || onlyOfficeErr,
+            );
+          }
+        }
+
+        if (!converted?.buffer) {
+          const docxZip = new PizZip(sourceBuffer);
+          const richHtml = extractDocxRichHtml(docxZip);
+          converted = await convertHtmlToA4PdfWithBrowser({
+            html: richHtml,
+            title: normalizeText(contract.contract_code) || "Hợp đồng lao động",
+          });
+        }
+
+        const previewBuffer = await normalizePdfPagesToA4Portrait(converted.buffer);
+        await validateA4PortraitPdf(previewBuffer);
+        const sourceHash = crypto.createHash("sha256").update(previewBuffer).digest("hex");
+        await writeSignPreviewRecord({
+          contractId: Number(contract.id),
+          versionId,
+          actorId,
+          sourceDocHash,
+          sourceHash,
+          createdAtMs: Date.now(),
+          pdfPath: previewPdfPath,
+          buffer: previewBuffer,
+        });
+        const previewPath = path
+          .relative(CONTRACT_SIGN_PREVIEW_ROOT, previewPdfPath)
+          .split(path.sep)
+          .join("/");
+        return {
+          buffer: previewBuffer,
+          fileName: `${normalizeText(contract.contract_code) || "hop-dong"}-preview.pdf`,
+          sourceHash,
+          previewPath,
+          previewToken: buildSignPreviewToken({
+            contractId: contract.id,
+            versionId,
+            actorId,
+            sourceHash,
+            previewPath,
+          }),
+          versionId,
+          contractId: Number(contract.id),
+        };
+      })().finally(() => {
+        if (inFlightSignPreviews.get(inFlightKey) === workPromise) {
+          inFlightSignPreviews.delete(inFlightKey);
+        }
+      });
+
+      inFlightSignPreviews.set(inFlightKey, workPromise);
+      return await workPromise;
+    }
+
+    return { unsupported: true };
+  } catch (error) {
+    if (error?.code === "UNSUPPORTED_PDF_PAGE_FORMAT") {
+      return { unsupportedPdfPageFormat: true, details: error.details || null };
+    }
+    if (error?.code === "INVALID_PDF") return { invalidPdf: true };
+    throw error;
+  }
+};
+
 export const getContractSignPreviewPdf = async (user, contractId) => {
   const context = await getContractAccessContext(user, Number(contractId));
   if (context.notFound) return { notFound: true };
@@ -2414,10 +3854,75 @@ export const getContractSignPreviewPdf = async (user, contractId) => {
   if (context.approval?.state !== "APPROVED") {
     return { invalidState: true, approval: context.approval || null };
   }
-  if (context.latestSignature) return { alreadySigned: true };
+  if (context.companySignature) return { alreadySigned: true };
   if (!context.approvedSubmission) return { missingFile: true };
 
+  const versionId = Number(context.approvedSubmission.version_id);
+  const employeeSignedPath = context.employeeSignature?.official_file_path
+    ? resolveOfficialFilePath(context.employeeSignature.official_file_path)
+    : null;
+  let forcePdfBuffer = null;
+  if (
+    employeeSignedPath &&
+    Number(context.employeeSignature?.file_id || 0) === versionId
+  ) {
+    try {
+      await fs.promises.access(employeeSignedPath, fs.constants.R_OK);
+      forcePdfBuffer = await readPdfBuffer(employeeSignedPath);
+    } catch {
+      forcePdfBuffer = null;
+    }
+  }
+
   const sourcePath = resolveContractFilePath(context.approvedSubmission.file_path);
+  if (!forcePdfBuffer) {
+    if (!sourcePath) return { missingFile: true };
+    try {
+      await fs.promises.access(sourcePath, fs.constants.R_OK);
+    } catch {
+      return { missingFile: true };
+    }
+  }
+
+  return buildSignPreviewPdfForSource({
+    user,
+    contract: context.contract,
+    versionId,
+    sourcePath,
+    sourceFileName: context.approvedSubmission.file_name,
+    forcePdfBuffer,
+  });
+};
+
+export const getMyContractSignPreviewPdf = async (user, contractId) => {
+  await ensureContractWorkflowSchema();
+  const employeeId = resolveSelfEmployeeId(user);
+  if (!employeeId) return { missingEmployee: true };
+
+  const contractPk = parsePositiveInt(contractId);
+  if (!contractPk) return { notFound: true };
+
+  const selfUser = {
+    ...user,
+    employee_id: employeeId,
+    data_scope: "SELF",
+  };
+  const context = await getContractAccessContext(selfUser, contractPk);
+  if (context.notFound || Number(context.contract.employee_id) !== employeeId) {
+    return { notFound: true };
+  }
+  if (!context.actorActive) {
+    return {
+      forbidden: true,
+      reason: "Người thực hiện không còn trong diện làm việc",
+    };
+  }
+  if (context.approval?.state !== "PENDING_EMPLOYEE_SIGN") {
+    return { invalidState: true, approval: context.approval || null };
+  }
+  if (!context.latestFileRow) return { missingFile: true };
+
+  const sourcePath = resolveContractFilePath(context.latestFileRow.file_path);
   if (!sourcePath) return { missingFile: true };
   try {
     await fs.promises.access(sourcePath, fs.constants.R_OK);
@@ -2425,144 +3930,19 @@ export const getContractSignPreviewPdf = async (user, contractId) => {
     return { missingFile: true };
   }
 
-  const ext = normalizeExtension(context.approvedSubmission.file_name);
-  const versionId = Number(context.approvedSubmission.version_id);
-  const actorId = String(user?.user_id || "");
-  try {
-    await cleanupExpiredSignPreviews();
-
-    if (ext === "pdf") {
-      const buffer = await readPdfBuffer(sourcePath);
-      await validateA4PortraitPdf(buffer);
-      const sourceHash = crypto.createHash("sha256").update(buffer).digest("hex");
-      return {
-        buffer,
-        fileName: `${normalizeText(context.contract.contract_code) || "hop-dong"}-preview.pdf`,
-        sourceHash,
-        previewPath: null,
-        previewToken: buildSignPreviewToken({
-          contractId: context.contract.id,
-          versionId,
-          actorId,
-          sourceHash,
-          previewPath: null,
-        }),
-        versionId,
-        contractId: Number(context.contract.id),
-      };
-    }
-
-  if (ext === "docx") {
-    const previewDir = path.join(CONTRACT_SIGN_PREVIEW_ROOT, `${Number(context.contract.id)}_${versionId}_${actorId}`);
-    await ensureDir(previewDir);
-    const sourceBuffer = await fs.promises.readFile(sourcePath);
-    const sourceDocHash = crypto.createHash("sha1").update(sourceBuffer).digest("hex");
-    const previewPdfPath = path.join(previewDir, `${sourceDocHash}.pdf`);
-    const existing = await readSignPreviewRecord(previewPdfPath);
-    if (existing && Date.now() - Number(existing.createdAtMs || 0) <= CONTRACT_SIGN_PREVIEW_TTL_MS) {
-      await validateA4PortraitPdf(existing.buffer);
-      const previewPath = path
-        .relative(CONTRACT_SIGN_PREVIEW_ROOT, previewPdfPath)
-        .split(path.sep)
-        .join("/");
-      return {
-        buffer: existing.buffer,
-        fileName: `${normalizeText(context.contract.contract_code) || "hop-dong"}-preview.pdf`,
-        sourceHash: existing.sourceHash,
-        previewPath,
-        previewToken: buildSignPreviewToken({
-          contractId: context.contract.id,
-          versionId,
-          actorId,
-          sourceHash: existing.sourceHash,
-          previewPath,
-        }),
-        versionId,
-        contractId: Number(context.contract.id),
-      };
-    }
-
-    const fileToken = buildDocToken({
-      purpose: "contract_file",
-      contractId: Number(context.contract.id),
-      file_id: versionId,
-      user_id: user?.user_id || null,
-      employee_id: Number(user?.employee_id || 0) || null,
-      role_id: user?.role_id || "",
-      data_scope: "ALL",
-      permissions: Array.isArray(user?.permissions) ? user.permissions : [],
-    });
-    const sourceUrl = `${CONTRACT_PUBLIC_API_URL}/contracts/files/${fileToken}`;
-    const converted = await convertDocxToPdfWithOnlyOffice({
-      sourceUrl,
-      key: `contract-preview-${context.contract.id}-${versionId}-${sourceDocHash}`,
-    });
-    const previewBuffer = await normalizePdfPagesToA4Portrait(converted.buffer);
-    await validateA4PortraitPdf(previewBuffer);
-    const sourceHash = crypto.createHash("sha256").update(previewBuffer).digest("hex");
-    // Best-effort replace stale same-name preview
-    await fs.promises.unlink(previewPdfPath).catch(() => {});
-    await fs.promises.unlink(getSignPreviewMetaPath(previewPdfPath)).catch(() => {});
-    await writeSignPreviewRecord({
-      contractId: Number(context.contract.id),
-      versionId,
-      actorId,
-      sourceDocHash,
-      sourceHash,
-      createdAtMs: Date.now(),
-      pdfPath: previewPdfPath,
-      buffer: previewBuffer,
-    });
-    const previewPath = path
-      .relative(CONTRACT_SIGN_PREVIEW_ROOT, previewPdfPath)
-      .split(path.sep)
-      .join("/");
-    return {
-      buffer: previewBuffer,
-      fileName: `${normalizeText(context.contract.contract_code) || "hop-dong"}-preview.pdf`,
-      sourceHash,
-      previewPath,
-      previewToken: buildSignPreviewToken({
-        contractId: context.contract.id,
-        versionId,
-        actorId,
-        sourceHash,
-        previewPath,
-      }),
-      versionId,
-      contractId: Number(context.contract.id),
-    };
-  }
-
-    return { unsupported: true };
-  } catch (error) {
-    if (error?.code === "UNSUPPORTED_PDF_PAGE_FORMAT") return { unsupportedPdfPageFormat: true, details: error.details || null };
-    if (error?.code === "INVALID_PDF") return { invalidPdf: true };
-    throw error;
-  }
+  return buildSignPreviewPdfForSource({
+    user: selfUser,
+    contract: context.contract,
+    versionId: Number(context.latestFileRow.id),
+    sourcePath,
+    sourceFileName: context.latestFileRow.file_name,
+  });
 };
 
 const resolveSelfEmployeeId = (user) => parsePositiveInt(user?.employee_id);
 
-const resolveReadableMyContractFile = async (storedPath) => {
-  if (!storedPath) return null;
-  const candidates = [
-    resolveExistingPathWithinRoots(CONTRACT_OFFICIAL_ROOT, storedPath),
-    resolveExistingPathWithinRoots(UPLOADS_ROOT, storedPath),
-    resolveExistingPathWithinRoots(CONTRACT_FILE_ROOT, storedPath),
-  ].filter(Boolean);
-  for (const candidate of candidates) {
-    try {
-      await fs.promises.access(candidate, fs.constants.R_OK);
-      return candidate;
-    } catch {
-      // try next root
-    }
-  }
-  return null;
-};
-
 export const getMyOfficialContracts = async (user) => {
+  await ensureContractWorkflowSchema();
   const employeeId = resolveSelfEmployeeId(user);
   if (!employeeId) return { missingEmployee: true };
 
@@ -2580,29 +3960,74 @@ export const getMyOfficialContracts = async (user) => {
       DATE_FORMAT(c.superseded_at, '%Y-%m-%d %H:%i:%s') AS superseded_at,
       ${RENEWED_TO_SELECT_SQL},
       c.approval_status,
+      c.rejection_reason,
+      c.revision_request,
       c.note,
-      c.renewal_case_id,
-      cr_new.case_code AS renewal_case_code,
-      c.previous_contract_id,
-      prev_c.contract_code AS previous_contract_code,
-      DATE_FORMAT(c.effective_date, '%Y-%m-%d') AS effective_date,
-      DATE_FORMAT(c.signed_at, '%Y-%m-%d %H:%i:%s') AS contract_signed_at,
-      c.signed_by_company_name,
+      DATE_FORMAT(c.employee_sent_at, '%Y-%m-%d %H:%i:%s') AS employee_sent_at,
+      DATE_FORMAT(c.employee_signed_at, '%Y-%m-%d %H:%i:%s') AS employee_signed_at,
       e.employee_code,
-      e.full_name
+      e.full_name,
+      cf.id AS current_file_id,
+      cf.version_no AS current_file_version_no,
+      cf.file_name AS current_file_name,
+      cs.id AS official_signature_id,
+      cs.official_file_path,
+      cs.official_file_name,
+      cs.mime_type AS official_mime_type,
+      cs.version_no AS official_version_no,
+      DATE_FORMAT(cs.signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
+      cs.signer_name,
+      cs.signature_method,
+      cse.id AS emp_signature_id,
+      cse.official_file_path AS emp_file_path,
+      cse.official_file_name AS emp_file_name,
+      cse.mime_type AS emp_mime_type,
+      cse.version_no AS emp_version_no,
+      DATE_FORMAT(cse.signed_at, '%Y-%m-%d %H:%i:%s') AS emp_signed_at,
+      cse.signer_name AS emp_signer_name,
+      cse.signature_method AS emp_signature_method
     FROM contracts c
     INNER JOIN employees e ON e.id = c.employee_id
-    LEFT JOIN contracts prev_c ON prev_c.id = c.previous_contract_id
-    LEFT JOIN contract_renewals cr_new ON cr_new.id = c.renewal_case_id
+    LEFT JOIN (
+      SELECT contract_id, MAX(id) AS current_file_id
+      FROM contract_files
+      GROUP BY contract_id
+    ) cfm ON cfm.contract_id = c.id
+    LEFT JOIN contract_files cf ON cf.id = cfm.current_file_id
+    LEFT JOIN (
+      SELECT contract_id, MAX(id) AS company_sig_id
+      FROM contract_signatures
+      WHERE COALESCE(signer_party, 'COMPANY') = 'COMPANY'
+        AND result IN ('SUCCESS', 'SIGNED')
+      GROUP BY contract_id
+    ) csm ON csm.contract_id = c.id
+    LEFT JOIN contract_signatures cs ON cs.id = csm.company_sig_id
+    LEFT JOIN (
+      SELECT contract_id, MAX(id) AS emp_sig_id
+      FROM contract_signatures
+      WHERE (signer_party = 'EMPLOYEE' OR UPPER(COALESCE(signer_role, '')) = 'EMPLOYEE')
+        AND result IN ('SUCCESS', 'SIGNED')
+      GROUP BY contract_id
+    ) csem ON csem.contract_id = c.id
+    LEFT JOIN contract_signatures cse ON cse.id = csem.emp_sig_id
     WHERE c.employee_id = ?
       AND COALESCE(c.status, '') NOT IN ('DRAFT', 'CANCELLED')
       AND (
-        EXISTS (
-          SELECT 1 FROM contract_signatures cs2
-           WHERE cs2.contract_id = c.id
-             AND cs2.result = 'SUCCESS'
-             AND cs2.official_file_path IS NOT NULL
-             AND cs2.official_file_name IS NOT NULL
+        c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
+        OR c.approval_status IN (
+          'PENDING_EMPLOYEE_SIGN',
+          'EMPLOYEE_REVISION_REQUESTED',
+          'EMPLOYEE_SIGNED',
+          'PENDING_APPROVAL',
+          'APPROVED',
+          'REJECTED',
+          'SIGNED'
+        )
+        OR (
+          c.status = 'DRAFT'
+          AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT'
+          AND c.revision_request IS NOT NULL
+          AND TRIM(c.revision_request) <> ''
         )
         OR c.approval_status = 'SIGNED'
         OR c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'SIGNED', 'TERMINATED')
@@ -2666,38 +4091,47 @@ export const getMyOfficialContracts = async (user) => {
     if (caseId && !fileByCase.has(caseId)) fileByCase.set(caseId, f);
   }
 
+  const checkOfficialAccessible = async (storedPath) => {
+    if (!storedPath) return false;
+    const filePath = resolveOfficialFilePath(storedPath);
+    if (!filePath) return false;
+    try {
+      await fs.promises.access(filePath, fs.constants.R_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const contracts = await Promise.all(
     rows.map(async (row) => {
-      const cid = Number(row.id);
-      const sig = sigByContract.get(cid) || null;
-      const cf =
-        fileByContract.get(cid) ||
-        (row.renewal_case_id ? fileByCase.get(Number(row.renewal_case_id)) : null) ||
-        null;
-      const hasSigFile = Boolean(sig?.official_signature_id && sig?.official_file_path);
-      const storedPath = hasSigFile ? sig.official_file_path : cf?.renewal_file_path;
-      const readablePath = await resolveReadableMyContractFile(storedPath);
-      if (hasSigFile && !readablePath && row.approval_status !== "SIGNED") {
-        return null;
-      }
-      const signedAt = sig?.signature_signed_at || row.contract_signed_at || null;
-      const official = readablePath
+      const [hasCompanyFile, hasEmployeeFile] = await Promise.all([
+        checkOfficialAccessible(row.official_file_path),
+        checkOfficialAccessible(row.emp_file_path),
+      ]);
+      const displayFile = hasCompanyFile
         ? {
-            signature_id: sig?.official_signature_id
-              ? Number(sig.official_signature_id)
-              : cf?.renewal_file_id
-                ? Number(cf.renewal_file_id)
-                : null,
-            file_name: hasSigFile ? sig.official_file_name : cf.renewal_file_name,
-            mime_type: hasSigFile ? sig.official_mime_type : cf.renewal_mime_type,
-            version_no: Number(
-              (hasSigFile ? sig.official_version_no : cf?.renewal_version_no) || 1,
-            ),
-            signed_at: signedAt,
-            signer_name: sig?.signer_name || row.signed_by_company_name || null,
-            signature_method: sig?.signature_method || "RENEWAL_ARCHIVE",
+          signature_id: Number(row.official_signature_id),
+          file_name: row.official_file_name,
+          mime_type: row.official_mime_type,
+          version_no: Number(row.official_version_no || 0),
+          signed_at: row.signed_at,
+          signer_name: row.signer_name,
+          signature_method: row.signature_method,
+          has_file: true,
+        }
+        : hasEmployeeFile
+          ? {
+            signature_id: Number(row.emp_signature_id),
+            file_name: row.emp_file_name,
+            mime_type: row.emp_mime_type,
+            version_no: Number(row.emp_version_no || 0),
+            signed_at: row.emp_signed_at,
+            signer_name: row.emp_signer_name,
+            signature_method: row.emp_signature_method,
+            has_file: true,
           }
-        : null;
+          : null;
 
       return {
         id: cid,
@@ -2712,27 +4146,105 @@ export const getMyOfficialContracts = async (user) => {
         insurance_salary: row.insurance_salary,
         status: row.status,
         approval_status: row.approval_status,
-        is_superseded: Boolean(Number(row.is_superseded) || row.superseded_at),
-        superseded_at: row.superseded_at || null,
-        renewed_to_contract_id: row.renewed_to_contract_id
-          ? Number(row.renewed_to_contract_id)
-          : null,
-        renewed_to_contract_code: row.renewed_to_contract_code || null,
-        previous_contract_id: row.previous_contract_id
-          ? Number(row.previous_contract_id)
-          : null,
-        previous_contract_code: row.previous_contract_code || null,
-        renewal_case_id: row.renewal_case_id ? Number(row.renewal_case_id) : null,
-        renewal_case_code: row.renewal_case_code || null,
-        is_renewed_contract: Boolean(row.previous_contract_id || row.renewal_case_id),
+        rejection_reason: row.rejection_reason,
+        revision_request: row.revision_request,
         note: row.note,
-        signed_at: signedAt,
-        official,
+        employee_sent_at: row.employee_sent_at,
+        employee_signed_at: row.employee_signed_at || row.emp_signed_at || null,
+        current_file_version_no: Number(row.current_file_version_no || 0) || null,
+        current_file_name: row.current_file_name || null,
+        is_reworked:
+          String(row.status || "").toUpperCase() === "DRAFT" &&
+          String(row.approval_status || "DRAFT").toUpperCase() === "DRAFT" &&
+          Boolean(String(row.revision_request || "").trim()),
+        can_sign: String(row.approval_status || "").toUpperCase() === "PENDING_EMPLOYEE_SIGN",
+        can_request_revision: String(row.approval_status || "").toUpperCase() === "PENDING_EMPLOYEE_SIGN",
+        has_official_file: Boolean(displayFile?.has_file),
+        official: displayFile,
+        employee_signature: row.emp_signature_id
+          ? {
+            signature_id: Number(row.emp_signature_id),
+            file_name: row.emp_file_name,
+            mime_type: row.emp_mime_type,
+            version_no: Number(row.emp_version_no || 0),
+            signed_at: row.emp_signed_at,
+            signer_name: row.emp_signer_name,
+            signature_method: row.emp_signature_method,
+            has_file: hasEmployeeFile,
+          }
+          : null,
       };
     }),
   );
 
-  return { contracts: contracts.filter(Boolean) };
+  return { contracts };
+};
+
+export const getMyContractApprovalHistory = async (user, contractId) => {
+  await ensureContractWorkflowSchema();
+  const employeeId = resolveSelfEmployeeId(user);
+  if (!employeeId) return { missingEmployee: true };
+
+  const contractPk = parsePositiveInt(contractId);
+  if (!contractPk) return { notFound: true };
+
+  const selfUser = {
+    ...user,
+    employee_id: employeeId,
+    data_scope: "SELF",
+  };
+  const contract = await findScopedContract(selfUser, contractPk);
+  if (!contract || Number(contract.employee_id) !== employeeId) {
+    return { notFound: true };
+  }
+
+  const upperStatus = String(contract.status || "").toUpperCase();
+  const upperApproval = String(contract.approval_status || "DRAFT").toUpperCase();
+  const isVisibleToEmployee =
+    ["ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED"].includes(upperStatus) ||
+    [
+      "PENDING_EMPLOYEE_SIGN",
+      "EMPLOYEE_REVISION_REQUESTED",
+      "EMPLOYEE_SIGNED",
+      "PENDING_APPROVAL",
+      "APPROVED",
+      "REJECTED",
+      "SIGNED",
+    ].includes(upperApproval) ||
+    (upperStatus === "DRAFT" &&
+      upperApproval === "DRAFT" &&
+      Boolean(String(contract.revision_request || "").trim()));
+  if (!isVisibleToEmployee) return { notFound: true };
+
+  const [history, submissions, signatures, versions] = await Promise.all([
+    getContractHistory(contractPk),
+    getContractSubmissions(contractPk),
+    getContractSignatures(contractPk),
+    getContractFileVersions(contractPk),
+  ]);
+  const approval = deriveApprovalState(history, contract.status, contract);
+
+  return {
+    contract: {
+      id: Number(contract.id),
+      contract_code: contract.contract_code,
+      contract_type: contract.contract_type,
+      start_date: contract.start_date,
+      end_date: contract.end_date,
+      signed_salary: contract.signed_salary,
+      insurance_salary: contract.insurance_salary,
+      status: contract.status,
+      approval_status: contract.approval_status,
+      rejection_reason: contract.rejection_reason,
+      revision_request: contract.revision_request,
+      note: contract.note,
+    },
+    approval,
+    history,
+    submissions,
+    signatures,
+    versions,
+  };
 };
 
 export const getMyOfficialContractFile = async (
@@ -2740,6 +4252,7 @@ export const getMyOfficialContractFile = async (
   contractId,
   signatureId = null,
 ) => {
+  await ensureContractWorkflowSchema();
   const employeeId = resolveSelfEmployeeId(user);
   if (!employeeId) return { missingEmployee: true };
 
@@ -2796,7 +4309,29 @@ export const getMyOfficialContractFile = async (
     cf = fileRows[0] || null;
   }
 
-  if (!sig && !cf) return { notFound: true };
+  const [rows] = await db.query(
+    `SELECT
+      c.id AS contract_id,
+      c.contract_code,
+      cs.id AS signature_id,
+      cs.official_file_path,
+      cs.official_file_name,
+      cs.mime_type,
+      cs.version_no,
+      cs.signed_at,
+      cs.signer_name,
+      cs.signature_method
+    FROM contracts c
+    INNER JOIN contract_signatures cs ON cs.contract_id = c.id
+    WHERE ${conditions.join(" AND ")}
+    ORDER BY
+      CASE WHEN COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY' THEN 0 ELSE 1 END ASC,
+      cs.id DESC
+    LIMIT 1`,
+    params,
+  );
+  const row = rows[0];
+  if (!row) return { notFound: true };
 
   const hasSigFile = Boolean(sig?.signature_id && sig?.official_file_path);
   const storedPath = hasSigFile ? sig.official_file_path : cf?.renewal_file_path;
@@ -2920,7 +4455,717 @@ const parseSignatureData = (value) => {
   };
 };
 
+const resolveUserIdsForContractRecipients = async ({
+  employeeIds = [],
+  roles = [],
+} = {}) => {
+  const userIds = new Set();
+  const empIds = [...new Set(employeeIds.map(Number).filter(Boolean))];
+  if (empIds.length) {
+    const placeholders = empIds.map(() => "?").join(",");
+    const [rows] = await db.query(
+      `SELECT id FROM users WHERE employee_id IN (${placeholders}) AND is_active = 1`,
+      empIds,
+    );
+    for (const row of rows) userIds.add(Number(row.id));
+  }
+  const roleIds = [...new Set(roles.map((r) => normalizeText(r).toUpperCase()).filter(Boolean))];
+  if (roleIds.length) {
+    const placeholders = roleIds.map(() => "?").join(",");
+    const [rows] = await db.query(
+      `SELECT id FROM users WHERE UPPER(role_id) IN (${placeholders}) AND is_active = 1`,
+      roleIds,
+    );
+    for (const row of rows) userIds.add(Number(row.id));
+  }
+  return [...userIds].filter(Boolean);
+};
+
+const emitRealtimeContractNotifications = async ({
+  employeeIds = [],
+  roles = [],
+  type,
+  title,
+  message,
+  priority = "HIGH",
+  displayMode = "TOAST_STICKY",
+  actionUrl = null,
+  actionLabel = null,
+  requireAction = false,
+  dedupeKey = null,
+  payload = {},
+} = {}) => {
+  try {
+    await ensureNotificationSchema();
+    const userIds = await resolveUserIdsForContractRecipients({ employeeIds, roles });
+    if (!userIds.length) return [];
+    const createdRows = [];
+    for (const userId of userIds) {
+      const row = await createNotification(db, {
+        recipient_user_id: userId,
+        recipient_employee_id: employeeIds.length === 1 ? Number(employeeIds[0]) : null,
+        title,
+        message,
+        type,
+        audience_scope: roles.length ? "ROLE" : "INDIVIDUAL",
+        target_role_id: roles.length === 1 ? roles[0] : null,
+        priority,
+        display_mode: displayMode,
+        payload,
+        action_url: actionUrl,
+        action_label: actionLabel,
+        require_action: requireAction ? 1 : 0,
+        dedupe_key: dedupeKey ? `${dedupeKey}:${userId}`.slice(0, 150) : null,
+      });
+      if (row) {
+        createdRows.push(row);
+        publishNotificationRow(row);
+      }
+    }
+    return createdRows;
+  } catch (err) {
+    console.warn("emitRealtimeContractNotifications error:", err?.message || err);
+    return [];
+  }
+};
+
+const resolveRealtimeContractNotifications = async (contractId, types = []) => {
+  try {
+    const contractPk = Number(contractId);
+    const typeList = [...new Set(types.map((t) => normalizeText(t)).filter(Boolean))];
+    if (!contractPk || !typeList.length) return;
+    await ensureNotificationSchema();
+    const placeholders = typeList.map(() => "?").join(",");
+    const [rows] = await db.query(
+      `SELECT id, recipient_user_id
+       FROM notifications
+       WHERE is_resolved = 0
+         AND type IN (${placeholders})
+         AND CAST(JSON_UNQUOTE(JSON_EXTRACT(payload, '$.contract_id')) AS UNSIGNED) = ?`,
+      [...typeList, contractPk],
+    );
+    if (!rows.length) return;
+    const idPlaceholders = rows.map(() => "?").join(",");
+    await db.query(
+      `UPDATE notifications
+       SET is_resolved = 1, is_read = 1, resolved_at = NOW(), read_at = COALESCE(read_at, NOW())
+       WHERE id IN (${idPlaceholders})`,
+      rows.map((r) => r.id),
+    );
+    for (const row of rows) {
+      if (!row.recipient_user_id) continue;
+      publishNotificationEvent(row.recipient_user_id, "notification:resolved", {
+        id: row.id,
+        contract_id: contractPk,
+      });
+    }
+  } catch (err) {
+    console.warn("resolveRealtimeContractNotifications error:", err?.message || err);
+  }
+};
+
+const prepareAndStampSignedPdf = async ({
+  contractPk,
+  contractCode,
+  versionId,
+  versionNo,
+  actorUserId,
+  sourcePath,
+  sourceFileName,
+  forcePdfBuffer = null,
+  signature,
+  payload = {},
+  filePrefix = "",
+}) => {
+  const previewClaims = verifySignPreviewToken(payload.previewToken, {
+    contractId: contractPk,
+    versionId,
+    actorId: actorUserId,
+  });
+  if (!previewClaims) return { error: { previewRequired: true } };
+
+  const placementValidation = validateSignaturePlacement(payload.signaturePlacement);
+  if (!placementValidation.valid) return { error: { invalidSignaturePlacement: true } };
+
+  const year = String(new Date().getFullYear());
+  const directory = path.resolve(CONTRACT_OFFICIAL_ROOT, year);
+  const safeCode =
+    normalizeText(contractCode).replace(/[^a-zA-Z0-9_-]/g, "_") || "hop_dong";
+  const stamp = Date.now();
+  const safePrefix = filePrefix ? `${filePrefix}_` : "";
+  const officialFileName = `${safeCode}_${safePrefix}v${Number(versionNo || 0)}_${stamp}.pdf`;
+  const officialPath = path.join(directory, officialFileName);
+  const signatureFileName = `${safeCode}_${safePrefix}v${Number(versionNo || 0)}_${stamp}_signature.${signature.ext}`;
+  const signaturePath = path.join(directory, signatureFileName);
+  const officialRelativePath = toStoredRelativePath(officialPath);
+  const signatureRelativePath = toStoredRelativePath(signaturePath);
+  const directoryPath = path.resolve(directory);
+  const officialsRoot = path.resolve(CONTRACT_OFFICIAL_ROOT);
+  if (directoryPath !== officialsRoot && !directoryPath.startsWith(`${officialsRoot}${path.sep}`)) {
+    return { error: { invalidFile: true } };
+  }
+  await fs.promises.mkdir(directoryPath, { recursive: true });
+
+  const generatedFiles = [officialPath, signaturePath];
+  let signatureWritten = false;
+  const failWithCleanup = async (result) => {
+    if (signatureWritten) await cleanupFiles(generatedFiles);
+    return { error: result };
+  };
+
+  try {
+    const extension = normalizeExtension(sourceFileName);
+    const previewHash = normalizeText(previewClaims.sourceHash) || null;
+    const rawSourceBuffer = forcePdfBuffer
+      ? forcePdfBuffer
+      : await fs.promises.readFile(sourcePath).catch(() => Buffer.alloc(0));
+    const sourceIsPdf = Boolean(forcePdfBuffer) || isPdfBuffer(rawSourceBuffer);
+    let officialPdfBuffer = null;
+
+    if (sourceIsPdf) {
+      if (!previewHash) return { error: { previewRequired: true } };
+      await validateA4PortraitPdf(rawSourceBuffer);
+      const signSourceHash = crypto.createHash("sha256").update(rawSourceBuffer).digest("hex");
+      if (previewHash !== signSourceHash) return { error: { invalidPreview: true } };
+      await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
+      await fs.promises.chmod(signaturePath, 0o600).catch(() => { });
+      signatureWritten = true;
+      officialPdfBuffer = await stampSignatureOnPdf({
+        pdfBuffer: rawSourceBuffer,
+        signatureBuffer: signature.buffer,
+        placement: placementValidation.value,
+      });
+    } else if (extension === "docx") {
+      const previewPath = normalizeText(previewClaims.previewPath);
+      const safePreviewPath =
+        previewPath && !path.isAbsolute(previewPath)
+          ? resolveSafePdfPath(CONTRACT_SIGN_PREVIEW_ROOT, path.join(CONTRACT_SIGN_PREVIEW_ROOT, previewPath))
+          : null;
+      if (!safePreviewPath || !previewHash) return { error: { previewRequired: true } };
+      const preview = await readSignPreviewRecord(safePreviewPath);
+      if (!preview) return failWithCleanup({ invalidPreview: true });
+      if (Number(preview.contractId) !== contractPk) return { error: { invalidPreview: true } };
+      if (Number(preview.versionId) !== Number(versionId)) return { error: { invalidPreview: true } };
+      if (String(preview.actorId || "") !== String(actorUserId || "")) {
+        return { error: { invalidPreview: true } };
+      }
+      if (Date.now() - Number(preview.createdAtMs || 0) > CONTRACT_SIGN_PREVIEW_TTL_MS) {
+        return { error: { invalidPreview: true } };
+      }
+      const previewBufferHash = crypto.createHash("sha256").update(preview.buffer).digest("hex");
+      if (previewHash !== preview.sourceHash || previewHash !== previewBufferHash) {
+        return { error: { invalidPreview: true } };
+      }
+      await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
+      await fs.promises.chmod(signaturePath, 0o600).catch(() => { });
+      signatureWritten = true;
+      officialPdfBuffer = await stampSignatureOnPdf({
+        pdfBuffer: preview.buffer,
+        signatureBuffer: signature.buffer,
+        placement: placementValidation.value,
+      });
+    } else {
+      throw Object.assign(new Error("UNSUPPORTED_OFFICIAL_PDF_SOURCE"), {
+        code: "UNSUPPORTED_OFFICIAL_PDF_SOURCE",
+      });
+    }
+
+    await fs.promises.writeFile(officialPath, officialPdfBuffer, { flag: "wx", mode: 0o600 });
+    await fs.promises.chmod(officialPath, 0o600).catch(() => { });
+    const officialFileStat = await fs.promises.stat(officialPath);
+
+    return {
+      officialPath,
+      officialFileName,
+      officialRelativePath,
+      signaturePath,
+      signatureFileName,
+      signatureRelativePath,
+      officialFileSize: Number(officialFileStat.size || 0),
+      generatedFiles,
+    };
+  } catch (error) {
+    await cleanupFiles(generatedFiles);
+    if (error?.code === "PDF_SIGN_NOT_IMPLEMENTED") return { error: { officialPdfRequired: true } };
+    if (error?.code === "INVALID_PLACEMENT") return { error: { invalidSignaturePlacement: true } };
+    if (error?.code === "INVALID_SIGNATURE_IMAGE") return { error: { invalidSignature: true } };
+    if (error?.code === "UNSUPPORTED_PDF_PAGE_FORMAT") {
+      return { error: { unsupportedPdfPageFormat: true, details: error.details || null } };
+    }
+    if (error?.code === "INVALID_PDF") return { error: { invalidPdf: true } };
+    if (error?.code === "UNSUPPORTED_OFFICIAL_PDF_SOURCE") {
+      return { error: { unsupportedOfficialSource: true } };
+    }
+    throw error;
+  }
+};
+
+export const sendContractToEmployee = async (user, contractId, note = "") => {
+  await ensureContractWorkflowSchema();
+  const context = await getContractAccessContext(user, contractId);
+  if (context.notFound) return { notFound: true };
+  if (!context.permissions.canSendToEmployee) {
+    return {
+      forbidden: true,
+      reason: context.permissions.sendToEmployeeBlockReason || "Không thể gửi hợp đồng cho nhân viên ký",
+    };
+  }
+
+  const contractPk = Number(contractId);
+  const actorId = context.actorEmployeeId;
+  if (!actorId) return { missingCreator: true };
+
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [contractRows] = await connection.query(
+      `SELECT id, contract_code, employee_id, approval_status
+       FROM contracts WHERE id = ? FOR UPDATE`,
+      [contractPk],
+    );
+    const lockedContract = contractRows[0] || null;
+    if (!lockedContract) {
+      await connection.rollback();
+      return { notFound: true };
+    }
+
+    const currentStatus = String(lockedContract.approval_status || "DRAFT").toUpperCase();
+    if (!["DRAFT", "EMPLOYEE_REVISION_REQUESTED", "REJECTED"].includes(currentStatus)) {
+      await connection.rollback();
+      return {
+        forbidden: true,
+        reason: "Trạng thái hợp đồng hiện tại không cho phép gửi nhân viên ký",
+      };
+    }
+
+    const contract = await findScopedContract(user, contractPk, connection);
+    if (!contract) {
+      await connection.rollback();
+      return { notFound: true };
+    }
+
+    const fileRow = await getContractFileRow(contractPk, connection);
+    const validationErrors = await validateSubmissionData(contract, fileRow, contractPk);
+    if (validationErrors.length) {
+      await connection.rollback();
+      return { validationErrors };
+    }
+
+    const cleanedNote = normalizeText(note).slice(0, 1000) || null;
+    const sentAt = new Date().toISOString().slice(0, 19).replace("T", " ");
+
+    await syncContractStatus(connection, {
+      contractId: contractPk,
+      contractCode: contract.contract_code,
+      status: "PENDING_EMPLOYEE_SIGN",
+      extraContract: {
+        employee_sent_at: sentAt,
+        employee_sent_by: actorId,
+        rejection_reason: null,
+        revision_request: null,
+      },
+    });
+
+    await connection.query(
+      `INSERT INTO contract_approval_logs
+        (contract_id, contract_source, actor_id, action, note)
+       VALUES (?, 'CONTRACT', ?, 'SEND_TO_EMPLOYEE', ?)`,
+      [
+        contractPk,
+        actorId,
+        cleanedNote || `Gửi hợp đồng v${Number(fileRow.version_no || 0)} cho nhân viên xem xét và ký`,
+      ],
+    );
+
+    await connection.commit();
+
+    await resolveRealtimeContractNotifications(contractPk, [
+      "CONTRACT_EMPLOYEE_REVISION",
+      "CONTRACT_DIRECTOR_REJECTED",
+    ]);
+    await emitRealtimeContractNotifications({
+      employeeIds: [Number(contract.employee_id)],
+      type: "CONTRACT_EMPLOYEE_SIGN_PENDING",
+      title: `Hợp đồng ${contract.contract_code} chờ bạn ký`,
+      message: `Phòng Nhân sự đã gửi hợp đồng "${contract.contract_code}" (${contract.contract_type || "Hợp đồng lao động"}). Vui lòng kiểm tra nội dung và ký xác nhận.${cleanedNote ? ` Ghi chú: ${cleanedNote}` : ""}`,
+      priority: "HIGH",
+      displayMode: "TOAST_STICKY",
+      actionUrl: `#/ho-so-ca-nhan?signContract=${contractPk}`,
+      actionLabel: "Xem & ký hợp đồng",
+      requireAction: true,
+      dedupeKey: `CONTRACT_EMP_SIGN:${contractPk}:v${Number(fileRow.version_no || 0)}:${Date.now()}`,
+      payload: {
+        contract_id: contractPk,
+        contract_code: contract.contract_code,
+        contract_type: contract.contract_type,
+        employee_id: Number(contract.employee_id),
+        version_id: Number(fileRow.id),
+        version_no: Number(fileRow.version_no || 0),
+        sent_at: sentAt,
+        note: cleanedNote || "",
+      },
+    });
+
+    return {
+      success: true,
+      contractId: contractPk,
+      sentAt,
+      approval: { state: "PENDING_EMPLOYEE_SIGN", reason: "", revisionRequest: "" },
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
+export const signContractAsEmployee = async (user, contractId, payload = {}) => {
+  await ensureContractWorkflowSchema();
+  const confirmed =
+    payload.confirm === true || String(payload.confirm || "").toLowerCase() === "true";
+  if (!confirmed) return { confirmationRequired: true };
+  const signature = parseSignatureData(payload.signatureData);
+  if (signature.missing) return { signatureRequired: true };
+  if (signature.invalid) return { invalidSignature: true };
+
+  const employeeId = resolveSelfEmployeeId(user);
+  if (!employeeId) return { missingEmployee: true };
+
+  const contractPk = parsePositiveInt(contractId);
+  if (!contractPk) return { notFound: true };
+
+  const selfUser = {
+    ...user,
+    employee_id: employeeId,
+    data_scope: "SELF",
+  };
+  const context = await getContractAccessContext(selfUser, contractPk);
+  if (context.notFound || Number(context.contract.employee_id) !== employeeId) {
+    return { notFound: true };
+  }
+  if (!context.actorActive) {
+    return { forbidden: true, reason: "Người thực hiện không còn trong diện làm việc" };
+  }
+  if (context.approval?.state !== "PENDING_EMPLOYEE_SIGN") {
+    return { invalidState: true, state: context.approval?.state || "DRAFT" };
+  }
+
+  const fileRow = context.latestFileRow;
+  if (!fileRow) return { missingFile: true };
+  if (
+    context.employeeSignature &&
+    Number(context.employeeSignature.version_no || 0) === Number(fileRow.version_no || 0)
+  ) {
+    return { alreadySigned: true };
+  }
+
+  const sourcePath = resolveContractFilePath(fileRow.file_path);
+  if (!sourcePath) return { missingFile: true };
+  try {
+    await fs.promises.access(sourcePath, fs.constants.R_OK);
+  } catch {
+    return { missingFile: true };
+  }
+
+  const stamped = await prepareAndStampSignedPdf({
+    contractPk,
+    contractCode: context.contract.contract_code,
+    versionId: Number(fileRow.id),
+    versionNo: Number(fileRow.version_no || 0),
+    actorUserId: user?.user_id,
+    sourcePath,
+    sourceFileName: fileRow.file_name,
+    signature,
+    payload,
+    filePrefix: "emp",
+  });
+  if (stamped.error) return stamped.error;
+
+  const signerName =
+    normalizeText(context.contract.full_name || user?.full_name || user?.username) ||
+    "Nhân viên";
+  const signedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
+  const transactionRef = normalizeText(payload.transactionRef).slice(0, 100) || null;
+
+  try {
+    const txResult = await runInTransactionWithCleanup(
+      async (connection) => {
+        const [contractRows] = await connection.query(
+          "SELECT approval_status FROM contracts WHERE id = ? FOR UPDATE",
+          [contractPk],
+        );
+        if (contractRows[0]?.approval_status !== "PENDING_EMPLOYEE_SIGN") {
+          return { invalidState: true, state: contractRows[0]?.approval_status || "DRAFT" };
+        }
+
+        const [signatureRows] = await connection.query(
+          `SELECT id FROM contract_signatures
+           WHERE contract_id = ? AND version_no = ? AND signer_party = 'EMPLOYEE'
+           LIMIT 1 FOR UPDATE`,
+          [contractPk, Number(fileRow.version_no || 0)],
+        );
+        if (signatureRows.length) {
+          return { alreadySigned: true };
+        }
+
+        const signatureColumns = await getContractSignatureColumnSet(connection);
+        const signatureInsertColumns = [
+          "contract_id",
+          "contract_code",
+          "employee_id",
+          "submission_id",
+          "file_id",
+          "version_no",
+          "signer_id",
+          "signer_role",
+          "signer_name",
+          "signed_at",
+          "result",
+          "signature_method",
+          "transaction_ref",
+        ];
+        const signatureInsertValues = [
+          contractPk,
+          context.contract.contract_code,
+          employeeId,
+          0,
+          Number(fileRow.id),
+          Number(fileRow.version_no || 0),
+          employeeId,
+          "EMPLOYEE",
+          signerName,
+          signedAt,
+          "SUCCESS",
+          "DRAWN_SIGNATURE",
+          transactionRef,
+        ];
+        if (signatureColumns.has("signer_party")) {
+          signatureInsertColumns.push("signer_party");
+          signatureInsertValues.push("EMPLOYEE");
+        }
+        if (signatureColumns.has("signature_file_path")) {
+          signatureInsertColumns.push(
+            "signature_file_path",
+            "signature_file_name",
+            "signature_mime_type",
+            "signature_file_size",
+          );
+          signatureInsertValues.push(
+            stamped.signatureRelativePath,
+            stamped.signatureFileName,
+            signature.mimeType,
+            Number(signature.buffer.length || 0),
+          );
+        }
+        signatureInsertColumns.push(
+          "official_file_path",
+          "official_file_name",
+          "mime_type",
+          "file_size",
+        );
+        signatureInsertValues.push(
+          stamped.officialRelativePath,
+          stamped.officialFileName,
+          "application/pdf",
+          stamped.officialFileSize,
+        );
+
+        const [signatureResult] = await connection.query(
+          `INSERT INTO contract_signatures
+            (${signatureInsertColumns.join(", ")})
+           VALUES (${signatureInsertColumns.map(() => "?").join(", ")})`,
+          signatureInsertValues,
+        );
+        const signatureId = Number(signatureResult.insertId);
+
+        await syncContractStatus(connection, {
+          contractId: contractPk,
+          contractCode: context.contract.contract_code,
+          status: "EMPLOYEE_SIGNED",
+          extraContract: {
+            employee_signed_at: signedAt,
+            signed_by_employee_id: employeeId,
+            signed_by_employee_name: signerName,
+            rejection_reason: null,
+            revision_request: null,
+          },
+        });
+
+        await connection.query(
+          `INSERT INTO contract_approval_logs
+            (contract_id, contract_source, actor_id, action, note)
+           VALUES (?, 'CONTRACT', ?, 'EMPLOYEE_SIGN', ?)`,
+          [
+            contractPk,
+            employeeId,
+            `Nhân viên ${signerName} đã ký xác nhận phiên bản v${Number(fileRow.version_no || 0)} (${stamped.officialFileName})`,
+          ],
+        );
+
+        return {
+          success: true,
+          signature_id: signatureId,
+          signed_at: signedAt,
+          signer_id: employeeId,
+          signer_name: signerName,
+          signer_role: "EMPLOYEE",
+          signer_party: "EMPLOYEE",
+          version_id: Number(fileRow.id),
+          version_no: Number(fileRow.version_no || 0),
+          official_file_name: stamped.officialFileName,
+          approval: { state: "EMPLOYEE_SIGNED" },
+        };
+      },
+      (result) => (result?.success ? [] : stamped.generatedFiles),
+    );
+
+    if (!txResult?.success) {
+      await cleanupFiles(stamped.generatedFiles);
+    } else {
+      await resolveRealtimeContractNotifications(contractPk, ["CONTRACT_EMPLOYEE_SIGN_PENDING"]);
+      await emitRealtimeContractNotifications({
+        roles: ["HR_ADMIN"],
+        type: "CONTRACT_EMPLOYEE_SIGNED",
+        title: `Nhân viên đã ký hợp đồng ${context.contract.contract_code}`,
+        message: `${signerName} (${context.contract.employee_code || ""}) đã ký xác nhận hợp đồng ${context.contract.contract_code}. Bạn có thể gửi Giám đốc phê duyệt.`,
+        priority: "HIGH",
+        displayMode: "TOAST_STICKY",
+        actionUrl: `#/hop-dong?contractId=${contractPk}`,
+        actionLabel: "Xem & trình Giám đốc",
+        requireAction: true,
+        dedupeKey: `CONTRACT_EMP_SIGNED:${contractPk}:v${Number(fileRow.version_no || 0)}`,
+        payload: {
+          contract_id: contractPk,
+          contract_code: context.contract.contract_code,
+          employee_id: employeeId,
+          employee_name: signerName,
+          version_no: Number(fileRow.version_no || 0),
+          signed_at: signedAt,
+        },
+      });
+    }
+
+    return txResult;
+  } catch (error) {
+    await cleanupFiles(stamped.generatedFiles);
+    throw error;
+  }
+};
+
+export const requestContractEmployeeRevision = async (user, contractId, payload = {}) => {
+  await ensureContractWorkflowSchema();
+  const employeeId = resolveSelfEmployeeId(user);
+  if (!employeeId) return { missingEmployee: true };
+
+  const contractPk = parsePositiveInt(contractId);
+  if (!contractPk) return { notFound: true };
+
+  const cleanedNote = normalizeText(
+    payload.note ?? payload.revisionRequest ?? payload.revision_request ?? payload.reason,
+  ).slice(0, 1000);
+  if (!cleanedNote) {
+    return {
+      validationErrors: ["Vui lòng nhập nội dung cần HR chỉnh sửa hoặc bổ sung"],
+    };
+  }
+
+  const selfUser = {
+    ...user,
+    employee_id: employeeId,
+    data_scope: "SELF",
+  };
+  const context = await getContractAccessContext(selfUser, contractPk);
+  if (context.notFound || Number(context.contract.employee_id) !== employeeId) {
+    return { notFound: true };
+  }
+  if (!context.actorActive) {
+    return { forbidden: true, reason: "Người thực hiện không còn trong diện làm việc" };
+  }
+  if (context.approval?.state !== "PENDING_EMPLOYEE_SIGN") {
+    return { invalidState: true, state: context.approval?.state || "DRAFT" };
+  }
+
+  const actorName =
+    normalizeText(context.contract.full_name || user?.full_name || user?.username) ||
+    "Nhân viên";
+
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const [contractRows] = await connection.query(
+      "SELECT approval_status FROM contracts WHERE id = ? FOR UPDATE",
+      [contractPk],
+    );
+    if (contractRows[0]?.approval_status !== "PENDING_EMPLOYEE_SIGN") {
+      await connection.rollback();
+      return { invalidState: true, state: contractRows[0]?.approval_status || "DRAFT" };
+    }
+
+    await syncContractStatus(connection, {
+      contractId: contractPk,
+      contractCode: context.contract.contract_code,
+      status: "EMPLOYEE_REVISION_REQUESTED",
+      extraContract: {
+        rejected_by: employeeId,
+        rejected_at: new Date(),
+        rejection_reason: cleanedNote,
+        revision_request: cleanedNote,
+      },
+    });
+
+    await connection.query(
+      `INSERT INTO contract_approval_logs
+        (contract_id, contract_source, actor_id, action, note)
+       VALUES (?, 'CONTRACT', ?, 'EMPLOYEE_REVISION_REQUEST', ?)`,
+      [contractPk, employeeId, cleanedNote],
+    );
+
+    await connection.commit();
+
+    await resolveRealtimeContractNotifications(contractPk, ["CONTRACT_EMPLOYEE_SIGN_PENDING"]);
+    await emitRealtimeContractNotifications({
+      roles: ["HR_ADMIN"],
+      type: "CONTRACT_EMPLOYEE_REVISION",
+      title: `Nhân viên yêu cầu bổ sung hợp đồng ${context.contract.contract_code}`,
+      message: `${actorName} đã gửi yêu cầu chỉnh sửa/bổ sung hợp đồng ${context.contract.contract_code}: ${cleanedNote}`,
+      priority: "HIGH",
+      displayMode: "TOAST_STICKY",
+      actionUrl: `#/hop-dong?contractId=${contractPk}`,
+      actionLabel: "Cập nhật hợp đồng",
+      requireAction: true,
+      dedupeKey: `CONTRACT_EMP_REVISION:${contractPk}:${Date.now()}`,
+      payload: {
+        contract_id: contractPk,
+        contract_code: context.contract.contract_code,
+        employee_id: employeeId,
+        employee_name: actorName,
+        revision_request: cleanedNote,
+      },
+    });
+
+    return {
+      success: true,
+      contractId: contractPk,
+      note: cleanedNote,
+      approval: {
+        state: "EMPLOYEE_REVISION_REQUESTED",
+        reason: cleanedNote,
+        revisionRequest: cleanedNote,
+      },
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
 export const signContract = async (user, contractId, payload = {}) => {
+  await ensureContractWorkflowSchema();
   const confirmed =
     payload.confirm === true || String(payload.confirm || "").toLowerCase() === "true";
   if (!confirmed) return { confirmationRequired: true };
@@ -2948,118 +5193,53 @@ export const signContract = async (user, contractId, payload = {}) => {
   if (context.approval?.state !== "APPROVED") {
     return { invalidState: true, state: context.approval?.state || "DRAFT" };
   }
-  if (context.latestSignature) return { alreadySigned: true };
+  if (context.companySignature) return { alreadySigned: true };
   if (!context.approvedSubmission) return { invalidState: true, state: "DRAFT" };
 
   const signerId = context.actorEmployeeId;
   if (!signerId) return { missingSigner: true };
 
-  const sourcePath = resolveContractFilePath(context.approvedSubmission.file_path);
-  if (!sourcePath) return { missingFile: true };
-  const extension = normalizeExtension(context.approvedSubmission.file_name);
-  try {
-    await fs.promises.access(sourcePath, fs.constants.R_OK);
-  } catch {
-    return { missingFile: true };
-  }
-
-  const previewClaims = verifySignPreviewToken(payload.previewToken, {
-    contractId: contractPk,
-    versionId: context.approvedSubmission.version_id,
-    actorId: user?.user_id,
-  });
-  if (!previewClaims) return { previewRequired: true };
-
-  const year = String(new Date().getFullYear());
-  const directory = path.resolve(CONTRACT_OFFICIAL_ROOT, year);
-  const safeCode =
-    normalizeText(context.contract.contract_code).replace(/[^a-zA-Z0-9_-]/g, "_") ||
-    "hop_dong";
-  const stamp = Date.now();
-  const officialFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${stamp}.pdf`;
-  const officialPath = path.join(directory, officialFileName);
-  const signatureFileName = `${safeCode}_v${Number(context.approvedSubmission.version_no || 0)}_${stamp}_signature.${signature.ext}`;
-  const signaturePath = path.join(directory, signatureFileName);
-  const officialRelativePath = toStoredRelativePath(officialPath);
-  const signatureRelativePath = toStoredRelativePath(signaturePath);
-  const directoryPath = path.resolve(directory);
-  const officialsRoot = path.resolve(CONTRACT_OFFICIAL_ROOT);
-  if (directoryPath !== officialsRoot && !directoryPath.startsWith(`${officialsRoot}${path.sep}`)) {
-    return { invalidFile: true };
-  }
-  await fs.promises.mkdir(directoryPath, { recursive: true });
-
-  const placementValidation = validateSignaturePlacement(payload.signaturePlacement);
-  if (!placementValidation.valid) return { invalidSignaturePlacement: true };
-
-  let signatureWritten = false;
-  const generatedFiles = [officialPath, signaturePath];
-  const cleanupGeneratedIfSignatureWritten = async (result) => {
-    if (signatureWritten) await cleanupFiles(generatedFiles);
-    return result;
-  };
-  try {
-    const sourceIsPdf = isPdfBuffer(await fs.promises.readFile(sourcePath).catch(() => Buffer.alloc(0)));
-    let officialPdfBuffer = null;
-    const previewHash = normalizeText(previewClaims.sourceHash) || null;
-
-    if (sourceIsPdf) {
-      if (!previewHash) return { previewRequired: true };
-      const sourceBuffer = await fs.promises.readFile(sourcePath);
-      await validateA4PortraitPdf(sourceBuffer);
-      const signSourceHash = crypto.createHash("sha256").update(sourceBuffer).digest("hex");
-      if (previewHash !== signSourceHash) return { invalidPreview: true };
-      await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
-      await fs.promises.chmod(signaturePath, 0o600).catch(() => {});
-      signatureWritten = true;
-      officialPdfBuffer = await stampSignatureOnPdf({
-        pdfBuffer: sourceBuffer,
-        signatureBuffer: signature.buffer,
-        placement: placementValidation.value,
-      });
-    } else if (extension === "docx") {
-      const previewPath = normalizeText(previewClaims.previewPath);
-      const safePreviewPath = previewPath && !path.isAbsolute(previewPath)
-        ? resolveSafePdfPath(CONTRACT_SIGN_PREVIEW_ROOT, path.join(CONTRACT_SIGN_PREVIEW_ROOT, previewPath))
-        : null;
-      if (!safePreviewPath || !previewHash) return { previewRequired: true };
-      const preview = await readSignPreviewRecord(safePreviewPath);
-      if (!preview) return cleanupGeneratedIfSignatureWritten({ invalidPreview: true });
-      if (Number(preview.contractId) !== contractPk) return { invalidPreview: true };
-      if (Number(preview.versionId) !== Number(context.approvedSubmission.version_id)) return { invalidPreview: true };
-      if (String(preview.actorId || "") !== String(user?.user_id || "")) return { invalidPreview: true };
-      if (Date.now() - Number(preview.createdAtMs || 0) > CONTRACT_SIGN_PREVIEW_TTL_MS) return { invalidPreview: true };
-      const previewBufferHash = crypto.createHash("sha256").update(preview.buffer).digest("hex");
-      if (previewHash !== preview.sourceHash || previewHash !== previewBufferHash) return { invalidPreview: true };
-      await fs.promises.writeFile(signaturePath, signature.buffer, { flag: "wx", mode: 0o600 });
-      await fs.promises.chmod(signaturePath, 0o600).catch(() => {});
-      signatureWritten = true;
-      officialPdfBuffer = await stampSignatureOnPdf({
-        pdfBuffer: preview.buffer,
-        signatureBuffer: signature.buffer,
-        placement: placementValidation.value,
-      });
-    } else {
-      throw Object.assign(new Error("UNSUPPORTED_OFFICIAL_PDF_SOURCE"), {
-        code: "UNSUPPORTED_OFFICIAL_PDF_SOURCE",
-      });
+  const versionId = Number(context.approvedSubmission.version_id);
+  const versionNo = Number(context.approvedSubmission.version_no || 0);
+  const employeeSignedPath = context.employeeSignature?.official_file_path
+    ? resolveOfficialFilePath(context.employeeSignature.official_file_path)
+    : null;
+  let forcePdfBuffer = null;
+  if (
+    employeeSignedPath &&
+    Number(context.employeeSignature?.file_id || 0) === versionId
+  ) {
+    try {
+      await fs.promises.access(employeeSignedPath, fs.constants.R_OK);
+      forcePdfBuffer = await readPdfBuffer(employeeSignedPath);
+    } catch {
+      forcePdfBuffer = null;
     }
-
-    await fs.promises.writeFile(officialPath, officialPdfBuffer, { flag: "wx", mode: 0o600 });
-    await fs.promises.chmod(officialPath, 0o600).catch(() => {});
-  } catch (error) {
-    await cleanupFiles(generatedFiles);
-    if (error?.code === "PDF_SIGN_NOT_IMPLEMENTED") return { officialPdfRequired: true };
-    if (error?.code === "INVALID_PLACEMENT") return { invalidSignaturePlacement: true };
-    if (error?.code === "INVALID_SIGNATURE_IMAGE") return { invalidSignature: true };
-    if (error?.code === "UNSUPPORTED_PDF_PAGE_FORMAT") return { unsupportedPdfPageFormat: true, details: error.details || null };
-    if (error?.code === "INVALID_PDF") return { invalidPdf: true };
-    if (error?.code === "UNSUPPORTED_OFFICIAL_PDF_SOURCE") return { unsupportedOfficialSource: true };
-    throw error;
-  } finally {
-    // No-op: generatedFiles are cleaned in catch for failures and by runInTransactionWithCleanup on DB failure.
-    // Early validation returns above must not leave signature file because signature is written only after preview validation.
   }
+
+  const sourcePath = resolveContractFilePath(context.approvedSubmission.file_path);
+  if (!forcePdfBuffer) {
+    if (!sourcePath) return { missingFile: true };
+    try {
+      await fs.promises.access(sourcePath, fs.constants.R_OK);
+    } catch {
+      return { missingFile: true };
+    }
+  }
+
+  const stamped = await prepareAndStampSignedPdf({
+    contractPk,
+    contractCode: context.contract.contract_code,
+    versionId,
+    versionNo,
+    actorUserId: user?.user_id,
+    sourcePath,
+    sourceFileName: context.approvedSubmission.file_name,
+    forcePdfBuffer,
+    signature,
+    payload,
+  });
+  if (stamped.error) return stamped.error;
 
   const signerName =
     normalizeText(user?.full_name || user?.username) ||
@@ -3069,7 +5249,7 @@ export const signContract = async (user, contractId, payload = {}) => {
   const signedAt = new Date().toISOString().slice(0, 19).replace("T", " ");
   const transactionRef = normalizeText(payload.transactionRef).slice(0, 100) || null;
   try {
-    return await runInTransactionWithCleanup(
+    const txResult = await runInTransactionWithCleanup(
       async (connection) => {
         const [contractRows] = await connection.query(
           "SELECT approval_status FROM contracts WHERE id = ? FOR UPDATE",
@@ -3081,12 +5261,13 @@ export const signContract = async (user, contractId, payload = {}) => {
 
         const [signatureRows] = await connection.query(
           `SELECT id FROM contract_signatures
-           WHERE submission_id = ? OR (contract_id = ? AND version_no = ?)
+           WHERE (submission_id = ? OR (contract_id = ? AND version_no = ?))
+             AND COALESCE(signer_party, 'COMPANY') = 'COMPANY'
            LIMIT 1 FOR UPDATE`,
           [
             context.approvedSubmission.id,
             contractPk,
-            Number(context.approvedSubmission.version_no || 0),
+            versionNo,
           ],
         );
         if (signatureRows.length) {
@@ -3114,8 +5295,8 @@ export const signContract = async (user, contractId, payload = {}) => {
           context.contract.contract_code,
           Number(context.contract.employee_id),
           Number(context.approvedSubmission.id),
-          Number(context.approvedSubmission.version_id),
-          Number(context.approvedSubmission.version_no || 0),
+          versionId,
+          versionNo,
           signerId,
           signerRole,
           signerName,
@@ -3124,6 +5305,10 @@ export const signContract = async (user, contractId, payload = {}) => {
           "DRAWN_SIGNATURE",
           transactionRef,
         ];
+        if (signatureColumns.has("signer_party")) {
+          signatureInsertColumns.push("signer_party");
+          signatureInsertValues.push("COMPANY");
+        }
         if (signatureColumns.has("signature_file_path")) {
           signatureInsertColumns.push(
             "signature_file_path",
@@ -3132,13 +5317,12 @@ export const signContract = async (user, contractId, payload = {}) => {
             "signature_file_size",
           );
           signatureInsertValues.push(
-            signatureRelativePath,
-            signatureFileName,
+            stamped.signatureRelativePath,
+            stamped.signatureFileName,
             signature.mimeType,
             Number(signature.buffer.length || 0),
           );
         }
-        const officialFileStat = await fs.promises.stat(officialPath);
         signatureInsertColumns.push(
           "official_file_path",
           "official_file_name",
@@ -3146,10 +5330,10 @@ export const signContract = async (user, contractId, payload = {}) => {
           "file_size",
         );
         signatureInsertValues.push(
-          officialRelativePath,
-          officialFileName,
+          stamped.officialRelativePath,
+          stamped.officialFileName,
           "application/pdf",
-          Number(officialFileStat.size || 0),
+          stamped.officialFileSize,
         );
 
         const [signatureResult] = await connection.query(
@@ -3164,13 +5348,31 @@ export const signContract = async (user, contractId, payload = {}) => {
           contractId: contractPk,
           contractCode: context.contract.contract_code,
           status: "SIGNED",
+          extraContract: {
+            signed_at: signedAt,
+            signed_by_company_user_id: signerId,
+            signed_by_company_name: signerName,
+          },
           extraLegacy: {
             signer_id: signerId,
             signed_at: signedAt,
-            official_file_path: officialRelativePath,
+            official_file_path: stamped.officialRelativePath,
             is_visible_to_employee: 1,
           },
         });
+        if (context.contract.employee_id && Number(context.contract.signed_salary) > 0) {
+          await connection.query(
+            `UPDATE employees
+             SET base_salary = ?,
+                 insurance_salary = COALESCE(NULLIF(?, 0), insurance_salary)
+             WHERE id = ?`,
+            [
+              context.contract.signed_salary,
+              context.contract.insurance_salary || 0,
+              context.contract.employee_id,
+            ],
+          );
+        }
         await connection.query(
           `INSERT INTO contract_approval_logs
             (contract_id, contract_source, actor_id, action, note)
@@ -3178,9 +5380,7 @@ export const signContract = async (user, contractId, payload = {}) => {
           [
             contractPk,
             signerId,
-            `Giám đốc ký chính thức phiên bản v${Number(
-              context.approvedSubmission.version_no || 0,
-            )} (${officialFileName}); chữ ký: ${signatureFileName}`,
+            `Giám đốc ký chính thức phiên bản v${versionNo} (${stamped.officialFileName}); chữ ký: ${stamped.signatureFileName}`,
           ],
         );
 
@@ -3195,11 +5395,11 @@ export const signContract = async (user, contractId, payload = {}) => {
           signerRole,
           signedAt,
           submissionId: Number(context.approvedSubmission.id),
-          versionId: Number(context.approvedSubmission.version_id),
-          versionNo: Number(context.approvedSubmission.version_no || 0),
+          versionId,
+          versionNo,
           signatureId,
           signatureMethod: "DRAWN_SIGNATURE",
-          officialFileName,
+          officialFileName: stamped.officialFileName,
           submitterId: Number(user?.employee_id || user?.user_id) || null,
         });
 
@@ -3212,9 +5412,9 @@ export const signContract = async (user, contractId, payload = {}) => {
           signer_role: signerRole,
           signature_method: "DRAWN_SIGNATURE",
           submission_id: Number(context.approvedSubmission.id),
-          version_id: Number(context.approvedSubmission.version_id),
-          version_no: Number(context.approvedSubmission.version_no || 0),
-          official_file_name: officialFileName,
+          version_id: versionId,
+          version_no: versionNo,
+          official_file_name: stamped.officialFileName,
           approval: { state: "SIGNED" },
           permissions: {
             ...context.permissions,
@@ -3224,10 +5424,35 @@ export const signContract = async (user, contractId, payload = {}) => {
           },
         };
       },
-      (result) => (result?.success ? [] : generatedFiles),
+      (result) => (result?.success ? [] : stamped.generatedFiles),
     );
+
+    if (!txResult?.success) {
+      await cleanupFiles(stamped.generatedFiles);
+    } else {
+      await resolveRealtimeContractNotifications(contractPk, ["CONTRACT_DIRECTOR_APPROVAL_PENDING"]);
+      await emitRealtimeContractNotifications({
+        employeeIds: [Number(context.contract.employee_id)],
+        type: "CONTRACT_SIGNED_OFFICIAL",
+        title: `Hợp đồng ${context.contract.contract_code} đã có hiệu lực`,
+        message: `Giám đốc đã ký chính thức hợp đồng ${context.contract.contract_code}. Bạn có thể xem và tải bản hợp đồng đầy đủ chữ ký trong Hồ sơ cá nhân.`,
+        priority: "MEDIUM",
+        displayMode: "TOAST",
+        actionUrl: "#/ho-so-ca-nhan",
+        actionLabel: "Xem hợp đồng",
+        requireAction: false,
+        dedupeKey: `CONTRACT_SIGNED:${contractPk}:v${versionNo}`,
+        payload: {
+          contract_id: contractPk,
+          contract_code: context.contract.contract_code,
+          signed_at: signedAt,
+        },
+      });
+    }
+
+    return txResult;
   } catch (error) {
-    await cleanupFiles(generatedFiles);
+    await cleanupFiles(stamped.generatedFiles);
     throw error;
   }
 };
@@ -3367,7 +5592,121 @@ export const requestContractSigningRevision = async (
   }
 };
 
-export const saveContractFile = async (user, contractId, uploadedFile) => {
+export const updateContractDraft = async (user, contractId, payload = {}) => {
+  await ensureContractWorkflowSchema();
+  const context = await getContractAccessContext(user, contractId);
+  if (context.notFound) return { notFound: true };
+  if (!context.permissions.canEdit) {
+    return {
+      forbidden: true,
+      reason: "Trạng thái hợp đồng hiện tại không cho phép chỉnh sửa",
+    };
+  }
+
+  const current = context.contract;
+  const contractType = normalizeText(payload.contract_type || current.contract_type).toUpperCase();
+  if (!DRAFT_CONTRACT_TYPES.includes(contractType)) {
+    return { validationError: "Loại hợp đồng không hợp lệ" };
+  }
+
+  const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  const currentStart =
+    current.start_date instanceof Date
+      ? current.start_date.toISOString().slice(0, 10)
+      : normalizeText(current.start_date).slice(0, 10);
+  const currentEnd =
+    current.end_date instanceof Date
+      ? current.end_date.toISOString().slice(0, 10)
+      : normalizeText(current.end_date).slice(0, 10) || null;
+
+  const startDate = normalizeText(payload.start_date || currentStart);
+  if (!datePattern.test(startDate)) {
+    return { validationError: "Ngày bắt đầu không hợp lệ" };
+  }
+
+  const noEndDate = ["INDEFINITE", "FREELANCE"].includes(contractType);
+  let endDate = noEndDate
+    ? null
+    : payload.end_date !== undefined
+      ? normalizeText(payload.end_date) || null
+      : currentEnd;
+  if (endDate && !datePattern.test(endDate)) {
+    return { validationError: "Ngày kết thúc không hợp lệ" };
+  }
+  if (!noEndDate && !endDate) {
+    return { validationError: "Hợp đồng xác định thời hạn bắt buộc phải có ngày kết thúc" };
+  }
+  if (endDate && endDate < startDate) {
+    return { validationError: "Ngày kết thúc phải sau ngày bắt đầu" };
+  }
+
+  const signedSalary =
+    payload.signed_salary !== undefined
+      ? Number(payload.signed_salary)
+      : payload.base_salary !== undefined
+        ? Number(payload.base_salary)
+        : Number(current.signed_salary ?? 0);
+  if (!Number.isFinite(signedSalary) || signedSalary < 0) {
+    return { validationError: "Lương ghi trên hợp đồng không hợp lệ" };
+  }
+
+  const insuranceSalary =
+    payload.insurance_salary !== undefined
+      ? Number(payload.insurance_salary)
+      : payload.allowance !== undefined
+        ? Number(payload.allowance)
+        : Number(current.insurance_salary ?? 0);
+  if (!Number.isFinite(insuranceSalary) || insuranceSalary < 0) {
+    return { validationError: "Lương đóng bảo hiểm không hợp lệ" };
+  }
+
+  const note =
+    payload.note !== undefined
+      ? normalizeText(payload.note).slice(0, 500) || null
+      : current.note || null;
+
+  const contractPk = Number(contractId);
+  const connection = await db.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.query(
+      `UPDATE contracts
+       SET contract_type = ?,
+           start_date = ?,
+           end_date = ?,
+           signed_salary = ?,
+           insurance_salary = ?,
+           note = ?
+       WHERE id = ?`,
+      [contractType, startDate, endDate, signedSalary, insuranceSalary, note, contractPk],
+    );
+
+    try {
+      await connection.query(
+        `UPDATE employment_contracts
+         SET contract_type = ?,
+             start_date = ?,
+             end_date = ?,
+             base_salary = ?
+         WHERE contract_code = ?`,
+        [contractType, startDate, endDate, signedSalary, current.contract_code],
+      );
+    } catch {
+      // Legacy employment_contracts table may not have this row or columns
+    }
+
+    await connection.commit();
+    return { success: true, detail: await getContractDetail(user, contractPk) };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+};
+
+export const saveContractFile = async (user, contractId, uploadedFile, options = {}) => {
+  const fromEditor = Boolean(options?.fromEditor);
   const extension = normalizeExtension(uploadedFile?.originalname);
   if (!CONTRACT_FILE_EXTENSIONS.includes(extension)) {
     return { invalidFile: true };
@@ -3377,17 +5716,17 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
     .readFile(uploadedFile?.path)
     .catch(() => null);
   if (!isAllowedUploadBuffer(uploadedBuffer, extension)) {
-    await fs.promises.unlink(uploadedFile?.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile?.path).catch(() => { });
     return { invalidFile: true };
   }
 
   const context = await getContractAccessContext(user, contractId);
   if (context.notFound) {
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     return { notFound: true };
   }
   if (!context.permissions.canEdit) {
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     return { forbidden: true };
   }
 
@@ -3395,7 +5734,7 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
   const relativePath = toStoredRelativePath(uploadedFile.path);
   const actorId = context.actorEmployeeId;
   if (!actorId) {
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     return {
       missingActor: true,
       reason: "Tài khoản chưa liên kết hồ sơ nhân sự để lưu file hợp đồng",
@@ -3416,6 +5755,12 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
     );
     const existing = existingRows[0] || null;
     const nextVersion = Number(existing?.version_no || 0) + 1;
+    await connection.query(
+      `UPDATE contract_files
+       SET is_current = 0
+       WHERE contract_id = ? AND is_current = 1`,
+      [contractId],
+    );
     const [insertResult] = await connection.query(
       `INSERT INTO contract_files
         (contract_id, version_no, file_name, stored_name, file_path, file_ext,
@@ -3442,14 +5787,16 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
       [
         contractId,
         actorId,
-        existing ? "FILE_REPLACE" : "FILE_UPLOAD",
-        existing
-          ? `Cập nhật file hợp đồng v${nextVersion}: ${uploadedFile.originalname}`
-          : `Upload file hợp đồng v${nextVersion}: ${uploadedFile.originalname}`,
+        fromEditor ? "EDIT_SAVE_DOCX" : existing ? "FILE_REPLACE" : "FILE_UPLOAD",
+        fromEditor
+          ? `Lưu chỉnh sửa nội dung DOCX v${nextVersion}: ${uploadedFile.originalname}`
+          : existing
+            ? `Cập nhật file hợp đồng v${nextVersion}: ${uploadedFile.originalname}`
+            : `Upload file hợp đồng v${nextVersion}: ${uploadedFile.originalname}`,
       ],
     );
 
-    if (context.approval?.state === "REJECTED") {
+    if (["REJECTED", "EMPLOYEE_REVISION_REQUESTED"].includes(context.approval?.state)) {
       await syncContractStatus(connection, {
         contractId,
         contractCode: contract.contract_code,
@@ -3467,7 +5814,7 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
     };
   } catch (error) {
     await connection.rollback();
-    await fs.promises.unlink(uploadedFile.path).catch(() => {});
+    await fs.promises.unlink(uploadedFile.path).catch(() => { });
     throw error;
   } finally {
     connection.release();
@@ -3475,19 +5822,11 @@ export const saveContractFile = async (user, contractId, uploadedFile) => {
 };
 
 export const submitContractApproval = async (user, contractId, note = "") => {
+  await ensureContractWorkflowSchema();
   const context = await getContractAccessContext(user, contractId);
   if (context.notFound) return { notFound: true };
   if (context.approval?.state === "PENDING_APPROVAL") {
     return { alreadyPending: true };
-  }
-  if (
-    context.approval?.state === "REJECTED" &&
-    String(context.permissions.submitBlockReason || "").includes("Cần cập nhật file")
-  ) {
-    return {
-      staleVersion: true,
-      reason: "Cần cập nhật file hợp đồng theo yêu cầu trước khi gửi duyệt lại",
-    };
   }
   if (!context.permissions.canSubmit) {
     return {
@@ -3520,19 +5859,17 @@ export const submitContractApproval = async (user, contractId, note = "") => {
       await connection.rollback();
       return { alreadyPending: true };
     }
-    if (!["DRAFT", "REJECTED"].includes(currentApprovalStatus)) {
+    if (currentApprovalStatus !== "EMPLOYEE_SIGNED") {
       await connection.rollback();
       return {
         forbidden: true,
-        reason: "Trạng thái hợp đồng hiện tại không cho phép gửi duyệt",
+        reason: "Cần gửi hợp đồng cho nhân viên xem xét và ký xác nhận trước khi gửi Giám đốc duyệt",
       };
     }
 
     const [rejectedRows] = await connection.query(
-      `SELECT s.id, s.version_id, s.rejection_reason, s.revision_request,
-              cf.version_no AS rejected_version_no
+      `SELECT s.id, s.version_id, s.rejection_reason, s.revision_request
        FROM contract_submission_history s
-       LEFT JOIN contract_files cf ON cf.id = s.version_id
        WHERE s.contract_id = ? AND s.status = 'REJECTED'
        ORDER BY s.id DESC LIMIT 1 FOR UPDATE`,
       [contractPk],
@@ -3543,17 +5880,26 @@ export const submitContractApproval = async (user, contractId, note = "") => {
        WHERE contract_id = ? ORDER BY version_no DESC, id DESC LIMIT 1 FOR UPDATE`,
       [contractPk],
     );
-    const currentFileVersion = Number(currentFileRows[0]?.version_no || 0);
+    const currentFile = currentFileRows[0] || null;
+    const [empSigRows] = await connection.query(
+      `SELECT id, file_id, version_no
+       FROM contract_signatures
+       WHERE contract_id = ?
+         AND (signer_party = 'EMPLOYEE' OR UPPER(COALESCE(signer_role, '')) = 'EMPLOYEE')
+         AND result IN ('SUCCESS', 'SIGNED')
+       ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+      [contractPk],
+    );
+    const empSig = empSigRows[0] || null;
     if (
-      currentApprovalStatus === "REJECTED" &&
-      (!rejectedSubmission ||
-        !currentFileVersion ||
-        currentFileVersion <= Number(rejectedSubmission.rejected_version_no || 0))
+      !currentFile ||
+      !empSig ||
+      Number(empSig.version_no || 0) !== Number(currentFile.version_no || 0)
     ) {
       await connection.rollback();
       return {
         staleVersion: true,
-        reason: "Cần cập nhật file hợp đồng theo yêu cầu trước khi gửi duyệt lại",
+        reason: "Nhân viên chưa ký xác nhận phiên bản hợp đồng hiện tại",
       };
     }
 
@@ -3655,6 +6001,27 @@ export const submitContractApproval = async (user, contractId, note = "") => {
     });
 
     await connection.commit();
+
+    await resolveRealtimeContractNotifications(contractPk, ["CONTRACT_EMPLOYEE_SIGNED"]);
+    await emitRealtimeContractNotifications({
+      roles: ["DIRECTOR"],
+      type: "CONTRACT_DIRECTOR_APPROVAL_PENDING",
+      title: `Hợp đồng ${contract.contract_code} chờ Giám đốc duyệt`,
+      message: `${contract.full_name} đã ký xác nhận hợp đồng ${contract.contract_code}. Phòng Nhân sự (${submittedByName}) đã trình lên để Giám đốc phê duyệt và ký chính thức.`,
+      priority: "HIGH",
+      displayMode: "TOAST_STICKY",
+      actionUrl: `#/hop-dong?contractId=${contractPk}`,
+      actionLabel: "Xem & phê duyệt",
+      requireAction: true,
+      dedupeKey: `CONTRACT_DIRECTOR_APPROVAL:${submissionId}`,
+      payload: {
+        contract_id: contractPk,
+        contract_code: contract.contract_code,
+        submission_id: submissionId,
+        employee_id: Number(contract.employee_id),
+        employee_name: contract.full_name,
+      },
+    });
 
     return {
       success: true,
@@ -3824,11 +6191,11 @@ export const reviewContractApproval = async (
 
     const decisionNote = isApprove
       ? normalizeText(payload.note).slice(0, 1000) ||
-        "Giám đốc đã phê duyệt hợp đồng"
+      "Giám đốc đã phê duyệt hợp đồng"
       : `Lý do từ chối: ${rejectionReason}. Yêu cầu chỉnh sửa: ${revisionRequest}`.slice(
-          0,
-          1000,
-        );
+        0,
+        1000,
+      );
 
     await connection.query(
       `INSERT INTO contract_approval_logs
@@ -3861,6 +6228,29 @@ export const reviewContractApproval = async (
     });
 
     await connection.commit();
+
+    await resolveRealtimeContractNotifications(contractPk, ["CONTRACT_DIRECTOR_APPROVAL_PENDING"]);
+    if (!isApprove) {
+      await emitRealtimeContractNotifications({
+        roles: ["HR_ADMIN"],
+        type: "CONTRACT_DIRECTOR_REJECTED",
+        title: `Giám đốc từ chối hợp đồng ${context.contract.contract_code}`,
+        message: `Hợp đồng ${context.contract.contract_code} (${context.contract.full_name}) cần chỉnh sửa và gửi lại nhân viên ký. Yêu cầu: ${revisionRequest}`,
+        priority: "HIGH",
+        displayMode: "TOAST_STICKY",
+        actionUrl: `#/hop-dong?contractId=${contractPk}`,
+        actionLabel: "Chỉnh sửa hợp đồng",
+        requireAction: true,
+        dedupeKey: `CONTRACT_DIRECTOR_REJECT:${submission.id}`,
+        payload: {
+          contract_id: contractPk,
+          contract_code: context.contract.contract_code,
+          submission_id: Number(submission.id),
+          rejection_reason: rejectionReason,
+          revision_request: revisionRequest,
+        },
+      });
+    }
 
     return {
       success: true,
@@ -3934,11 +6324,11 @@ export const getContractEditorConfig = async (
   });
   const editToken = canEdit
     ? buildCallbackToken({
-        purpose: "onlyoffice_edit",
-        contractId,
-        file_id: fileRow.id,
-        ...tokenPayload,
-      })
+      purpose: "onlyoffice_edit",
+      contractId,
+      file_id: fileRow.id,
+      ...tokenPayload,
+    })
     : null;
   const documentKey = crypto
     .createHash("sha1")
@@ -3975,8 +6365,8 @@ export const getContractEditorConfig = async (
       },
       ...(canEdit
         ? {
-            callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
-          }
+          callbackUrl: `${CONTRACT_PUBLIC_API_URL}/contracts/onlyoffice/callback?token=${editToken}`,
+        }
         : {}),
     },
   };
@@ -4052,10 +6442,10 @@ export const getContractFileForToken = async (token) => {
   }
   const file = requestedFileId
     ? await getContractFileVersion(
-        user,
-        Number(payload.contractId),
-        requestedFileId,
-      )
+      user,
+      Number(payload.contractId),
+      requestedFileId,
+    )
     : await getContractFile(user, Number(payload.contractId));
 
   if (file.notFound || file.forbidden || file.missingFile) return file;
@@ -4117,7 +6507,7 @@ export const saveOnlyOfficeCallbackFile = async (payload, body = {}) => {
   try {
     return await saveContractFile(user, contractId, uploadedFile);
   } catch (error) {
-    await fs.promises.unlink(savedPath).catch(() => {});
+    await fs.promises.unlink(savedPath).catch(() => { });
     throw error;
   }
 };
@@ -4163,6 +6553,17 @@ export const saveOnlyOfficeTemplateCallbackFile = async (payload, body = {}) => 
 
   const directory = CONTRACT_TEMPLATE_ROOT;
   await fs.promises.mkdir(directory, { recursive: true });
+  if (template.is_builtin) {
+    const overrideRelative = getBuiltinOverrideRelativePath(template.contract_type);
+    const overridePath = resolvePathWithinRoot(CONTRACT_TEMPLATE_ROOT, overrideRelative);
+    await fs.promises.writeFile(overridePath, buffer);
+    const updatedBuiltin = await getTemplateById(templateId);
+    return {
+      success: true,
+      template: updatedBuiltin ? buildTemplateSummary(updatedBuiltin) : null,
+    };
+  }
+
   const savedPath = path.join(directory, `${crypto.randomUUID()}.docx`);
   const templateFilePath = toStoredRelativePath(savedPath);
 
@@ -4178,14 +6579,17 @@ export const saveOnlyOfficeTemplateCallbackFile = async (payload, body = {}) => 
 
     if (template.template_file_path) {
       try {
-        const previousPath = resolveTemplatePath(template.template_file_path);
-        if (previousPath !== savedPath) {
-          await fs.promises.unlink(previousPath).catch(() => {});
+        const previousPath = resolvePathWithinRoot(
+          CONTRACT_TEMPLATE_ROOT,
+          template.template_file_path,
+        );
+        if (previousPath && previousPath !== savedPath) {
+          await fs.promises.unlink(previousPath).catch(() => { });
         }
-      } catch {}
+      } catch { }
     }
   } catch (error) {
-    await fs.promises.unlink(savedPath).catch(() => {});
+    await fs.promises.unlink(savedPath).catch(() => { });
     throw error;
   }
 
@@ -4212,11 +6616,20 @@ export const getContractSummary = async (user, filters = {}) => {
                AND lr.status = 'COMPLETED'
           )
         THEN 1 ELSE 0 END) AS terminated_count,
+      SUM(CASE WHEN c.status = 'DRAFT' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT' AND (c.revision_request IS NULL OR TRIM(c.revision_request) = '') AND (c.rejection_reason IS NULL OR TRIM(c.rejection_reason) = '') THEN 1 ELSE 0 END) AS draft_count,
+      SUM(CASE WHEN c.approval_status = 'PENDING_EMPLOYEE_SIGN' THEN 1 ELSE 0 END) AS pending_employee_sign_count,
+      SUM(CASE WHEN c.approval_status = 'EMPLOYEE_REVISION_REQUESTED' THEN 1 ELSE 0 END) AS employee_revision_count,
+      SUM(CASE WHEN c.status = 'DRAFT' AND COALESCE(c.approval_status, 'DRAFT') = 'DRAFT' AND ((c.revision_request IS NOT NULL AND TRIM(c.revision_request) <> '') OR (c.rejection_reason IS NOT NULL AND TRIM(c.rejection_reason) <> '')) THEN 1 ELSE 0 END) AS reworked_count,
+      SUM(CASE WHEN c.approval_status = 'EMPLOYEE_SIGNED' THEN 1 ELSE 0 END) AS employee_signed_count,
       SUM(CASE WHEN c.approval_status = 'PENDING_APPROVAL' THEN 1 ELSE 0 END) AS pending_count,
       SUM(CASE WHEN c.approval_status = 'REJECTED' THEN 1 ELSE 0 END) AS rejected_count,
       SUM(CASE
         WHEN c.approval_status = 'APPROVED'
-          AND NOT EXISTS (SELECT 1 FROM contract_signatures cs WHERE cs.contract_id = c.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM contract_signatures cs
+            WHERE cs.contract_id = c.id
+              AND COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY'
+          )
         THEN 1 ELSE 0 END) AS pending_sign_count,
       SUM(CASE WHEN c.approval_status = 'SIGNED' THEN 1 ELSE 0 END) AS signed_count
     FROM contracts c
@@ -4229,10 +6642,15 @@ export const getContractSummary = async (user, filters = {}) => {
 
   return {
     total: Number(summary.total_count || 0),
+    draft: Number(summary.draft_count || 0),
     active: Number(summary.active_count || 0),
     expiring: Number(summary.expiring_count || 0),
     expired: Number(summary.expired_count || 0),
     terminated: Number(summary.terminated_count || 0),
+    pending_employee_sign: Number(summary.pending_employee_sign_count || 0),
+    employee_revision: Number(summary.employee_revision_count || 0),
+    reworked: Number(summary.reworked_count || 0),
+    employee_signed: Number(summary.employee_signed_count || 0),
     pending: Number(summary.pending_count || 0),
     rejected: Number(summary.rejected_count || 0),
     pending_sign: Number(summary.pending_sign_count || 0),
@@ -4270,6 +6688,8 @@ export const getContractFilterOptions = async (user, canManage) => {
          e.phone,
          e.email,
          e.work_status,
+         e.base_salary,
+         e.insurance_salary,
          e.department_id,
          COALESCE(d.department_code, d.dept_code) AS department_code,
          COALESCE(d.department_name, d.name) AS department_name,
@@ -4390,10 +6810,10 @@ export const createContract = async (user, payload) => {
       ],
     );
 
-    if (payload.replaces_contract_id) {
+    if (payload.replaces_contract_id && String(payload.status || "").toUpperCase() === "ACTIVE") {
       await connection.query(
         `UPDATE contracts
-         SET status = 'TERMINATED'
+         SET status = 'TERMINATED', superseded_at = NOW(), actual_end_reason = 'RENEWED'
          WHERE id = ? AND employee_id = ? AND status <> 'TERMINATED'`,
         [payload.replaces_contract_id, payload.employee_id],
       );

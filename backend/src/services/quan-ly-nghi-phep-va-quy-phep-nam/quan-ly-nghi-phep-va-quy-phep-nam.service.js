@@ -1,10 +1,12 @@
 import { db } from "../../config/database.js";
 import { assertCanApprove, buildEmployeeScope } from "../../utils/helper.js";
+import { resolveOpenPayrollMonth } from "../../utils/monthLock.js";
 import { recalculateEmployeeMonth } from "../tong-hop-chot-cong/tongHopChotCong.service.js";
 import { recalculateDailyAttendance } from "../diem-danh-nhat-ky-quet-the-phan-ca/diemDanhNhatKyQuetThePhanCa.service.js";
 import {
   notifyApprovers,
   notifyEmployee,
+  publishAttendanceChanged,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
 
@@ -47,10 +49,8 @@ const lockEmployee = async (connection, employeeId) => {
   const [rows] = await connection.query("SELECT id FROM employees WHERE id = ? FOR UPDATE", [employeeId]);
   if (!rows.length) throw fail("Không tìm thấy hồ sơ nhân viên", 404);
 };
-const assertOpen = async (connection, employeeId, workDate) => {
-  const [rows] = await connection.query("SELECT id FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? AND status = 'LOCKED' FOR UPDATE", [employeeId, workDate.slice(0, 7)]);
-  if (rows.length) throw fail("Khoảng nghỉ thuộc bảng công đã khóa", 409);
-};
+const assertOpen = async (connection, employeeId, workDate) =>
+  resolveOpenPayrollMonth(connection, employeeId, workDate);
 const transaction = async operation => {
   const connection = await db.getConnection();
   try {
@@ -130,13 +130,16 @@ export const listLeaveRequests = async (user, filters = {}) => {
   }
   if (filters.month) {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(filters.month)) throw fail("Tháng không hợp lệ");
-    condition += " AND DATE_FORMAT(lr.work_date, '%Y-%m') = ?"; params.push(filters.month);
+    condition += " AND COALESCE(a.payroll_month_year, DATE_FORMAT(lr.work_date, '%Y-%m')) = ?"; params.push(filters.month);
   }
   const [rows] = await db.query(`SELECT lr.*,
     DATE_FORMAT(lr.work_date, '%Y-%m-%d') AS from_date,
     DATE_FORMAT(lr.work_date, '%Y-%m-%d') AS to_date,
     e.full_name, e.employee_code, COALESCE(d.department_name, d.name) AS department_name
-    FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id LEFT JOIN departments d ON d.id = e.department_id ${condition} ORDER BY lr.id DESC`, params);
+    FROM leave_requests lr JOIN employees e ON e.id = lr.employee_id
+     LEFT JOIN departments d ON d.id = e.department_id
+     LEFT JOIN attendances a ON a.employee_id = lr.employee_id AND a.work_date = lr.work_date
+     ${condition} ORDER BY lr.id DESC`, params);
   return rows.map(row => ({
     ...row,
     request_code: requestCode(row),
@@ -221,12 +224,12 @@ export const processLeaveRequest = async (user, id, action, payload = {}) => tra
     await connection.query("DELETE FROM leave_requests WHERE id = ?", [requestId]);
   } else {
     await assertCanApprove(connection, user, request.employee_id);
-    await assertOpen(connection, request.employee_id, workDate);
+    const targetMonth = await assertOpen(connection, request.employee_id, workDate);
     rejection = String(payload.reject_reason || payload.reason || "").trim();
     if (action === "reject" && !rejection) throw fail("Vui lòng nhập lý do từ chối");
     await connection.query("UPDATE leave_requests SET status = ?, approved_by = ?, approved_at = NOW(), reason = ? WHERE id = ?", [action === "approve" ? "APPROVED" : "REJECTED", user.employee_id, action === "reject" ? `${request.reason} | Từ chối: ${rejection}`.slice(0, 255) : request.reason, requestId]);
     await recalculateDailyAttendance(connection, request.employee_id, workDate);
-    await recalculateEmployeeMonth(connection, request.employee_id, workDate.slice(0, 7));
+    await recalculateEmployeeMonth(connection, request.employee_id, targetMonth);
   }
   await recalculateLeaveBalance(connection, request.employee_id, Number(workDate.slice(0, 4)));
   let notificationRows = [];
@@ -246,5 +249,12 @@ export const processLeaveRequest = async (user, id, action, payload = {}) => tra
     });
     setImmediate(() => notificationRows.forEach(publishNotificationRow));
   }
+  setImmediate(() => {
+    void publishAttendanceChanged([request.employee_id], {
+      employee_id: Number(request.employee_id),
+      work_date: workDate,
+      month: workDate.slice(0, 7),
+    });
+  });
   return { id: requestId, status: action === "cancel" ? "CANCELLED" : action === "approve" ? "APPROVED" : "REJECTED" };
 });

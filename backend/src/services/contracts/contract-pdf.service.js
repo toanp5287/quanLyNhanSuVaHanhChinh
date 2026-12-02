@@ -1,6 +1,8 @@
-﻿import fs from "node:fs/promises";
+﻿import { existsSync } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import jwt from "jsonwebtoken";
+import puppeteer from "puppeteer-core";
 import { PDFDocument, PDFName, degrees } from "pdf-lib";
 import { BACKEND_ROOT } from "./contract-paths.js";
 
@@ -11,6 +13,16 @@ const MAX_SIGNATURE_IMAGE_BYTES = 2 * 1024 * 1024;
 const A4_WIDTH_PT = 595.28;
 const A4_HEIGHT_PT = 841.89;
 const A4_TOLERANCE_PT = 2;
+const ONLYOFFICE_UNAVAILABLE_COOLDOWN_MS = 2 * 60 * 1000;
+
+let onlyOfficeUnavailableUntil = 0;
+let browserPdfQueue = Promise.resolve();
+
+const enqueueBrowserPdfTask = (fn) => {
+  const run = browserPdfQueue.then(fn, fn);
+  browserPdfQueue = run.catch(() => {});
+  return run;
+};
 
 const normalizeBaseUrl = (value) =>
   String(value || "")
@@ -264,6 +276,12 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     throw error;
   }
 
+  if (Date.now() < onlyOfficeUnavailableUntil) {
+    const error = new Error("ONLYOFFICE conversion temporarily unavailable (cooldown)");
+    error.code = "ONLYOFFICE_TEMP_UNAVAILABLE";
+    throw error;
+  }
+
   const { baseUrl, jwtSecret } = getOnlyOfficeConfig();
   const payload = {
     ...(async !== undefined ? { async: Boolean(async) } : {}),
@@ -275,12 +293,26 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     ...(password ? { password } : {}),
   };
 
-  const response = await fetch(`${baseUrl}/converter`, {
-    method: "POST",
-    headers: buildOnlyOfficeHeaders(payload, jwtSecret),
-    body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(30000),
-  });
+  let response;
+  try {
+    response = await fetch(`${baseUrl}/converter`, {
+      method: "POST",
+      headers: buildOnlyOfficeHeaders(payload, jwtSecret),
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch (err) {
+    const errCode = err?.cause?.code || err?.code || "";
+    const isNetworkOrTimeout =
+      err?.name === "AbortError" ||
+      err?.name === "TimeoutError" ||
+      err instanceof TypeError ||
+      ["ECONNREFUSED", "ETIMEDOUT", "ECONNRESET", "ENOTFOUND", "EHOSTUNREACH"].includes(errCode);
+    if (isNetworkOrTimeout) {
+      onlyOfficeUnavailableUntil = Date.now() + ONLYOFFICE_UNAVAILABLE_COOLDOWN_MS;
+    }
+    throw err;
+  }
 
   if (!response.ok) {
     const error = new Error(`ONLYOFFICE conversion request failed: ${response.status}`);
@@ -288,6 +320,8 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     error.status = response.status;
     throw error;
   }
+
+  onlyOfficeUnavailableUntil = 0;
 
   const data = await parseConversionResponse(response);
   if (data?.error !== undefined && data?.error !== 0) {
@@ -332,4 +366,103 @@ export const convertDocxToPdfWithOnlyOffice = async ({
     fileUrl,
     data,
   };
+};
+
+const resolveLocalBrowserPath = () =>
+  [
+    process.env.CHROME_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ]
+    .filter(Boolean)
+    .find((candidate) => existsSync(candidate));
+
+const escapePdfTitle = (value) =>
+  String(value || "Hợp đồng lao động")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+export const convertHtmlToA4PdfWithBrowser = async ({ html = "", title = "Hợp đồng lao động" } = {}) => {
+  const executablePath = resolveLocalBrowserPath();
+  if (!executablePath) {
+    const error = new Error("Không tìm thấy trình duyệt Chrome/Edge để tạo PDF xem trước");
+    error.code = "BROWSER_PDF_UNAVAILABLE";
+    throw error;
+  }
+
+  const documentHtml = `<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<title>${escapePdfTitle(title)}</title>
+<style>
+  @page { size: A4 portrait; margin: 20mm 18mm; }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: #ffffff;
+    color: #111827;
+    font-family: "Times New Roman", Times, serif;
+    font-size: 13pt;
+    line-height: 1.5;
+  }
+  p { margin: 0 0 6pt 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8pt 0; }
+  td, th { padding: 4pt 6pt; vertical-align: top; }
+  table[data-borderless="true"],
+  table[data-borderless="true"] td,
+  table[data-borderless="true"] th { border: none !important; }
+  tr { page-break-inside: avoid; }
+</style>
+</head>
+<body>${html || "<p></p>"}</body>
+</html>`;
+
+  return enqueueBrowserPdfTask(async () => {
+    const browser = await puppeteer.launch({
+      executablePath,
+      headless: true,
+      timeout: 30000,
+      args: [
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-gpu",
+        "--disable-extensions",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--mute-audio",
+      ],
+    });
+
+    try {
+      const page = await browser.newPage();
+      await page.setContent(documentHtml, { waitUntil: "domcontentloaded", timeout: 20000 });
+      const pdfBytes = await page.pdf({
+        format: "A4",
+        printBackground: true,
+        preferCSSPageSize: true,
+        timeout: 30000,
+      });
+      const buffer = Buffer.from(pdfBytes);
+      if (!isPdfBuffer(buffer)) {
+        const error = new Error("INVALID_PDF");
+        error.code = "INVALID_PDF";
+        throw error;
+      }
+      return { buffer, fileType: "pdf", source: "browser" };
+    } finally {
+      await browser.close().catch(() => {});
+    }
+  });
 };

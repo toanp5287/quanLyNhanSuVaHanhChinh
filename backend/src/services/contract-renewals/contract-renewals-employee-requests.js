@@ -78,29 +78,16 @@ export const getEmployeeRenewalRequests = async (user) => {
          no_renewal_log.payload_after AS no_renewal_payload
        FROM contract_renewals cr
        INNER JOIN contracts c ON c.id = cr.old_contract_id
-       LEFT JOIN contracts nc ON nc.id = cr.new_contract_id
-       INNER JOIN employees e ON e.id = cr.employee_id
-       LEFT JOIN departments d ON d.id = e.department_id
-       LEFT JOIN positions p ON p.id = e.position_id
-       LEFT JOIN employees mgr ON mgr.id = e.manager_id
-       LEFT JOIN (
-         SELECT renewal_case_id, MAX(id) AS max_log_id
+       INNER JOIN (
+         SELECT renewal_case_id, MAX(id) AS latest_id
          FROM contract_renewal_logs
          WHERE action_code = ?
          GROUP BY renewal_case_id
-       ) rl_latest ON rl_latest.renewal_case_id = cr.id
-       LEFT JOIN contract_renewal_logs request_log ON request_log.id = rl_latest.max_log_id
-       LEFT JOIN (
-         SELECT renewal_case_id, MAX(id) AS max_log_id
-         FROM contract_renewal_logs
-         WHERE action_code = ?
-         GROUP BY renewal_case_id
-       ) nr_latest ON nr_latest.renewal_case_id = cr.id
-       LEFT JOIN contract_renewal_logs no_renewal_log ON no_renewal_log.id = nr_latest.max_log_id
-       WHERE cr.employee_id = ?
-         AND (cr.is_open = 1 OR cr.completion_status = 'COMPLETED' OR cr.result_code = 'RENEWED' OR cr.status = 'NOT_RENEWED')
-       ORDER BY cr.is_open DESC, COALESCE(cr.completed_at, cr.updated_at, cr.created_at) DESC, cr.id DESC`,
-      [INTENT_REQUEST_ACTION_CODE, NO_RENEWAL_ACTION_CODE, employeeId],
+       ) latest_req ON latest_req.renewal_case_id = cr.id
+       INNER JOIN contract_renewal_logs request_log ON request_log.id = latest_req.latest_id
+       WHERE cr.employee_id = ? AND cr.is_open = 1
+       ORDER BY cr.id DESC`,
+      [INTENT_REQUEST_ACTION_CODE, employeeId],
     );
   } catch (error) {
     if (isSchemaMissingError(error)) {

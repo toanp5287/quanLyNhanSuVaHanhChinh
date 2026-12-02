@@ -11,7 +11,7 @@ const USER_QUERY = `
     u.last_login,
     r.id AS role_id,
     r.name AS role_name,
-    CASE WHEN r.id = 'SUPER_ADMIN' THEN 'ALL' ELSE COALESCE(e.data_scope, r.data_scope) END AS data_scope,
+    CASE WHEN r.id = 'SUPER_ADMIN' THEN 'ALL' ELSE COALESCE(r.data_scope, e.data_scope, 'SELF') END AS data_scope,
     e.id AS employee_id,
     e.manager_id,
     e.employee_code,

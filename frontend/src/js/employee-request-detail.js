@@ -1,11 +1,11 @@
 import employeeRequestDetailHtml from "../pages/employee-request-detail.html?raw";
-import api from "../services/api.js";
+import api, { uploadEmployeeRequestFiles } from "../services/api.js";
 import {
   getCurrentUser,
   hasPermission,
   logout,
 } from "../services/auth.service.js";
-import { setupShell } from "./home.js";
+import { openSignatureModal, setupShell } from "./home.js";
 import {
   REQUEST_TYPES,
   STATUS_META,
@@ -57,7 +57,12 @@ const state = {
   request: null,
   requestSeq: 0,
   currentUser: null,
+  attachmentViewerUrl: null,
+  attachmentViewerFile: null,
 };
+
+const DETAIL_DOCUMENT_CONTEXT_KEY = "hrm.documentEditor.requestContext";
+const DETAIL_DOCUMENT_DRAFT_KEY = "hrm.employeeRequest.documentDraft";
 
 export const getEmployeeRequestIdFromHash = (
   hash = window.location.hash,
@@ -104,7 +109,7 @@ const formatMoney = (value) => {
 };
 
 const errorMessage = (reason, fallback) =>
-  reason?.response?.data?.message || fallback;
+  reason?.response?.data?.message || reason?.message || fallback;
 
 const setText = (selector, value) => {
   const element = document.querySelector(selector);
@@ -118,6 +123,7 @@ const showNotice = (message, isError = false) => {
   notice.className = isError
     ? "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-error/30 bg-error-container text-on-error-container"
     : "flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm border-primary/30 bg-primary-fixed text-on-primary-fixed";
+  notice.scrollIntoView({ behavior: "smooth", block: "nearest" });
 };
 
 const hideNotice = () => {
@@ -161,10 +167,22 @@ const approvalStage = (action, request) => {
   if (action.action === "APPROVE" || action.action === "REJECT") {
     const decision = action.action === "REJECT" ? "từ chối" : "phê duyệt";
     if (action.from_status === "PENDING_DEPARTMENT") {
+      const forwardedToDirector =
+        action.action === "APPROVE" && action.to_status === "PENDING_DIRECTOR";
       return {
-        label: `Quản lý ${decision}`,
-        icon: decision === "từ chối" ? "cancel" : "check_circle",
-        color: decision === "từ chối" ? "text-red-700 bg-red-100" : "text-emerald-700 bg-emerald-100",
+        label: forwardedToDirector
+          ? "Trưởng phòng tiếp nhận & chuyển Giám đốc"
+          : `Trưởng phòng ${decision}`,
+        icon:
+          decision === "từ chối"
+            ? "cancel"
+            : forwardedToDirector
+              ? "forward_to_inbox"
+              : "check_circle",
+        color:
+          decision === "từ chối"
+            ? "text-red-700 bg-red-100"
+            : "text-emerald-700 bg-emerald-100",
       };
     }
     if (action.from_status === "PENDING_HR") {
@@ -178,8 +196,11 @@ const approvalStage = (action, request) => {
     }
     if (action.from_status === "PENDING_DIRECTOR") {
       return {
-        label: `Giám đốc ${decision}`,
-        icon: decision === "từ chối" ? "cancel" : "check_circle",
+        label:
+          action.action === "APPROVE"
+            ? "Giám đốc tiếp nhận & ký duyệt"
+            : `Giám đốc ${decision}`,
+        icon: decision === "từ chối" ? "cancel" : "draw",
         color: decision === "từ chối" ? "text-red-700 bg-red-100" : "text-purple-700 bg-purple-100",
       };
     }
@@ -194,73 +215,101 @@ const approvalStage = (action, request) => {
   );
 };
 
-const buildProgressSteps = (request) => {
-  const steps = [
-    { label: "Gửi đơn", statuses: ["DRAFT", "PENDING_DEPARTMENT", "PENDING_HR", "WAITING_EMPLOYEE_UPDATE", "PENDING_DIRECTOR", "APPROVED"] },
-    { label: "Quản lý duyệt", statuses: ["PENDING_DEPARTMENT", "PENDING_HR", "WAITING_EMPLOYEE_UPDATE", "PENDING_DIRECTOR", "APPROVED"] },
-    { label: "HR kiểm tra", statuses: ["PENDING_HR", "WAITING_EMPLOYEE_UPDATE", "PENDING_DIRECTOR", "APPROVED"] },
-  ];
-
-  if (request.request_type === "RESIGNATION") {
-    steps.push({
-      label: "Giám đốc duyệt",
-      statuses: ["PENDING_DIRECTOR", "APPROVED"],
-    });
-  }
-
-  steps.push({ label: "Hoàn tất", statuses: ["APPROVED"] });
-
-  let currentIndex = steps.findIndex((step) =>
-    step.statuses.includes(request.status),
-  );
-  if (request.status === "DRAFT") currentIndex = 0;
-  if (request.status === "REJECTED" || request.status === "CANCELLED") {
-    currentIndex = -1;
-  }
-
-  return steps.map((step, index) => {
-    const done =
-      currentIndex >= 0 &&
-      (index < currentIndex ||
-        (request.status === "APPROVED" && index === currentIndex));
-    const current = index === currentIndex;
-    const cancelled = currentIndex === -1 && index === 0;
-
-    return `
-      <div class="flex-1 min-w-[140px] flex flex-col gap-space-xs">
-        <div class="h-1.5 rounded-full ${
-          done || cancelled
-            ? "bg-emerald-500"
-            : current
-              ? "bg-primary"
-              : "bg-surface-container-high"
-        }"></div>
-        <div class="flex items-center gap-1.5">
-          <span class="w-6 h-6 rounded-full flex items-center justify-center ${
-            done || cancelled
-              ? "bg-emerald-100 text-emerald-700"
-              : current
-                ? "bg-primary-fixed text-on-primary-fixed"
-                : "bg-surface-container-high text-on-surface-variant"
-          }">
-            <span class="material-symbols-outlined text-[15px]">${
-              done ? "check" : current ? "radio_button_checked" : "radio_button_unchecked"
-            }</span>
-          </span>
-          <span class="font-label-md text-label-md ${
-            current ? "text-primary font-bold" : "text-on-surface-variant"
-          }">${escapeHtml(step.label)}</span>
-        </div>
-      </div>
-    `;
-  });
+const formatFileSize = (value) => {
+  const size = Number(value || 0);
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / 1024 / 1024).toFixed(1)} MB`;
 };
 
-const safeUrl = (value) => {
-  const url = String(value || "");
-  if (/^https?:\/\//i.test(url)) return url;
-  if (url.startsWith("/") && !url.startsWith("//")) return url;
-  return "";
+const fetchAttachmentBlob = async (
+  requestId,
+  fileId,
+  disposition = "inline",
+) => {
+  const query = disposition === "download" ? "?disposition=download" : "";
+  const response = await api.get(
+    `/employee-requests/${requestId}/files/${fileId}/download${query}`,
+    { responseType: "blob", timeout: 60000 },
+  );
+  return response.data;
+};
+
+const closeAttachmentViewer = () => {
+  if (state.attachmentViewerUrl) {
+    URL.revokeObjectURL(state.attachmentViewerUrl);
+  }
+  state.attachmentViewerUrl = null;
+  state.attachmentViewerFile = null;
+  const viewer = document.getElementById("detailAttachmentViewer");
+  const body = document.getElementById("detailAttachmentViewerBody");
+  if (body) body.innerHTML = "";
+  if (viewer) {
+    viewer.classList.add("hidden");
+    viewer.classList.remove("flex");
+  }
+};
+
+const downloadRequestAttachment = async (requestId, fileId, fileName) => {
+  const blob = await fetchAttachmentBlob(requestId, fileId, "download");
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName || "file";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const viewRequestAttachment = async (
+  requestId,
+  fileId,
+  fileName,
+  fileFormat,
+) => {
+  try {
+    const blob = await fetchAttachmentBlob(requestId, fileId);
+    closeAttachmentViewer();
+    const viewer = document.getElementById("detailAttachmentViewer");
+    const body = document.getElementById("detailAttachmentViewerBody");
+    if (!viewer || !body) return;
+
+    const url = URL.createObjectURL(blob);
+    state.attachmentViewerUrl = url;
+    state.attachmentViewerFile = { requestId, fileId, fileName };
+    setText("#detailAttachmentViewerTitle", fileName || "Xem file đính kèm");
+    setText(
+      "#detailAttachmentViewerMeta",
+      `${String(fileFormat || "FILE").toUpperCase()} • ${formatFileSize(blob.size)}`,
+    );
+    viewer.classList.remove("hidden");
+    viewer.classList.add("flex");
+
+    const format = String(fileFormat || "").toUpperCase();
+    if (format === "PDF") {
+      body.innerHTML = `<iframe class="h-full min-h-[60vh] w-full bg-white" src="${escapeHtml(url)}" title="${escapeHtml(fileName || "File đính kèm")}"></iframe>`;
+      return;
+    }
+    if (["JPG", "JPEG", "PNG"].includes(format)) {
+      body.innerHTML = `<div class="flex h-full min-h-[60vh] items-center justify-center p-space-sm"><img class="max-h-[70vh] max-w-full object-contain bg-white shadow" src="${escapeHtml(url)}" alt="${escapeHtml(fileName || "File đính kèm")}" /></div>`;
+      return;
+    }
+    if (format === "DOCX") {
+      body.innerHTML =
+        '<div class="mx-auto w-[210mm] min-h-[297mm] bg-white p-[20mm_18mm] text-black shadow"></div>';
+      const container = body.firstElementChild;
+      const { renderAsync } = await import("docx-preview");
+      await renderAsync(blob, container, container, { className: "docx-preview" });
+      return;
+    }
+    body.innerHTML = `<div class="rounded border border-surface-variant bg-surface-container-lowest p-space-md font-body-sm text-body-sm text-on-surface-variant">Không thể hiển thị trực tiếp định dạng ${escapeHtml(format || "này")}. Bạn có thể tải file xuống.</div>`;
+  } catch (error) {
+    showNotice(
+      error.response?.data?.message || "Không thể mở file đính kèm.",
+      true,
+    );
+  }
 };
 
 const renderAttachments = (request) => {
@@ -276,7 +325,7 @@ const renderAttachments = (request) => {
   if (!attachments.length) {
     list.innerHTML = `
       <div class="rounded border border-dashed border-surface-variant px-space-md py-space-md text-center text-on-surface-variant font-body-sm text-body-sm">
-        Chưa có file đính kèm. Backend hiện chưa cung cấp API tải lên/tải xuống file cho đơn từ.
+        Chưa có file đính kèm.
       </div>
     `;
     return;
@@ -284,33 +333,27 @@ const renderAttachments = (request) => {
 
   list.innerHTML = attachments
     .map((file) => {
-      const url = safeUrl(
-        file.file_url || file.url || file.download_url || file.file_path,
-      );
-      const name = escapeHtml(file.file_name || file.original_name || "File đính kèm");
-      if (!url) {
-        return `<div class="flex items-center justify-between gap-space-sm rounded border border-surface-variant px-space-md py-space-sm">
-          <span class="font-body-sm text-body-sm text-on-surface">${name}</span>
-          <span class="font-label-sm text-label-sm text-on-surface-variant">Không có đường dẫn tải</span>
-        </div>`;
-      }
-
-      return `<a
-        class="flex items-center justify-between gap-space-sm rounded border border-surface-variant hover:bg-surface-container-low px-space-md py-space-sm transition-colors"
-        href="${escapeHtml(url)}"
-        target="_blank"
-        rel="noopener noreferrer"
-        download="${name}"
+      const name = escapeHtml(file.file_name || "File đính kèm");
+      const meta = `${escapeHtml(file.file_format || "FILE")} • ${formatFileSize(file.file_size)}`;
+      return `<button
+        type="button"
+        class="flex items-center justify-between gap-space-sm rounded border border-surface-variant hover:bg-surface-container-low px-space-md py-space-sm transition-colors w-full text-left"
+        data-attachment-id="${Number(file.id) || 0}"
+        data-file-name="${name}"
+        data-file-format="${escapeHtml(file.file_format || "FILE")}"
       >
         <span class="flex items-center gap-space-xs min-w-0">
           <span class="material-symbols-outlined text-primary shrink-0">description</span>
-          <span class="font-body-sm text-body-sm text-on-surface truncate">${name}</span>
+          <span class="flex flex-col min-w-0">
+            <span class="font-body-sm text-body-sm text-on-surface truncate">${name}</span>
+            <span class="font-label-sm text-label-sm text-on-surface-variant">${meta}</span>
+          </span>
         </span>
         <span class="inline-flex items-center gap-1 font-label-sm text-label-sm text-primary shrink-0">
-          <span class="material-symbols-outlined text-[16px]">download</span>
-          Tải xuống
+          <span class="material-symbols-outlined text-[16px]">visibility</span>
+          Xem
         </span>
-      </a>`;
+      </button>`;
     })
     .join("");
 };
@@ -430,6 +473,99 @@ const renderHrActions = (request) => {
   document.getElementById("btnHrReceiveDetail")?.classList.toggle("hidden", !hasSupplement);
 };
 
+const renderManagerActions = (request) => {
+  const section = document.getElementById("detailManagerActionsSection");
+  if (!section) return;
+  const isSelf =
+    Number(request.employee_id) === Number(state.currentUser?.employee_id);
+  const visible =
+    state.currentUser?.role_id === "MANAGER" &&
+    request.status === "PENDING_DEPARTMENT" &&
+    !isSelf;
+  section.classList.toggle("hidden", !visible);
+};
+
+const renderHrLiquidationSection = (request) => {
+  const section = document.getElementById("detailHrLiquidationSection");
+  if (!section) return;
+  const isHrOrAdmin = ["HR_ADMIN", "SUPER_ADMIN"].includes(
+    state.currentUser?.role_id,
+  );
+  const visible =
+    isHrOrAdmin &&
+    request.status === "APPROVED" &&
+    request.request_type === "RESIGNATION";
+  section.classList.toggle("hidden", !visible);
+  if (!visible) return;
+
+  if (request.liquidation_id) {
+    setText(
+      "#detailHrLiquidationTitle",
+      `Đã lập đề xuất thanh lý & bàn giao (#${request.liquidation_id})`,
+    );
+    setText(
+      "#detailHrLiquidationSubtitle",
+      "Theo dõi trạng thái nhân viên xác nhận bàn giao, Nhân sự/Hành chính kiểm tra và Giám đốc ký hoàn tất.",
+    );
+    setText("#btnCreateLiquidationFromDetailLabel", "Xem hồ sơ thanh lý & bàn giao");
+  } else {
+    setText(
+      "#detailHrLiquidationTitle",
+      "Giám đốc đã ký duyệt — Tự động chuyển về HR",
+    );
+    setText(
+      "#detailHrLiquidationSubtitle",
+      "HR vui lòng lập đề xuất thanh lý hợp đồng và bàn giao công việc để nhân viên xác nhận bàn giao.",
+    );
+    setText(
+      "#btnCreateLiquidationFromDetailLabel",
+      "Lập đề xuất thanh lý & bàn giao",
+    );
+  }
+};
+
+const REQUEST_SIGNATURE_STAGE_LABELS = {
+  SUBMIT: "Người làm đơn",
+  PENDING_DEPARTMENT: "Trưởng phòng",
+  PENDING_HR: "HR",
+  PENDING_DIRECTOR: "Giám đốc",
+};
+
+const renderRequestSignatures = (request) => {
+  const section = document.getElementById("detailSignaturesSection");
+  const container = document.getElementById("detailSignaturesList");
+  if (!section || !container) return;
+
+  const signatures = Array.isArray(request.signatures) ? request.signatures : [];
+  section.classList.toggle("hidden", !signatures.length);
+  if (!signatures.length) return;
+
+  container.innerHTML = signatures
+    .map((sig) => {
+      const src = String(sig.signature_data || "");
+      const valid = /^data:image\/(png|jpeg|webp);base64,/.test(src);
+      const stageLabel =
+        REQUEST_SIGNATURE_STAGE_LABELS[sig.stage] || sig.role_id || "Người ký";
+      return `
+        <div class="rounded-lg border border-surface-variant bg-surface-container-low/50 p-space-sm flex flex-col justify-between gap-2">
+          <div>
+            <p class="font-label-md text-label-md font-bold text-on-surface">${escapeHtml(stageLabel)}</p>
+            <p class="font-body-sm text-body-sm text-on-surface-variant">${escapeHtml(sig.signer_name || "—")}</p>
+            <p class="font-label-sm text-label-sm text-outline">${formatDateTime(sig.signed_at)}</p>
+          </div>
+          <div class="h-16 rounded border border-surface-variant bg-white flex items-center justify-center p-1">
+            ${
+              valid
+                ? `<img src="${src}" alt="Chữ ký ${escapeHtml(sig.signer_name || "")}" class="max-h-14 max-w-full object-contain" />`
+                : `<span class="font-label-sm text-label-sm text-outline">Chưa có ảnh chữ ký</span>`
+            }
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+};
+
 const renderDirectorActions = (request) => {
   const section = document.getElementById("detailDirectorActionsSection");
   if (!section) return;
@@ -475,6 +611,32 @@ const runDetailHrAction = async (action, button, message) => {
   }
 };
 
+const runManagerApprove = async (button) => {
+  const id = state.request?.id;
+  if (!id) return;
+
+  hideNotice();
+  const originalHtml = button.innerHTML;
+  button.disabled = true;
+  button.innerHTML = "<span>Đang chuyển Giám đốc...</span>";
+
+  try {
+    await api.post(`/employee-requests/${id}/approve`, {
+      note: "Trưởng phòng tiếp nhận và chuyển lên Giám đốc",
+    });
+    await loadDetail(id);
+    showNotice(`Đã tiếp nhận và chuyển đơn #${id} lên Giám đốc.`, false);
+  } catch (error) {
+    showNotice(
+      errorMessage(error, "Không thể tiếp nhận và chuyển đơn. Vui lòng thử lại."),
+      true,
+    );
+  } finally {
+    button.disabled = false;
+    button.innerHTML = originalHtml;
+  }
+};
+
 const runDirectorApprove = async (button) => {
   const id = state.request?.id;
   if (!id) return;
@@ -482,16 +644,24 @@ const runDirectorApprove = async (button) => {
   hideNotice();
   const originalHtml = button.innerHTML;
   button.disabled = true;
-  button.innerHTML = "<span>Đang duyệt...</span>";
+  button.innerHTML = "<span>Đang ký duyệt...</span>";
 
   try {
     await api.post(`/employee-requests/${id}/approve`, {
-      note: "Giám đốc phê duyệt",
+      note: "Giám đốc tiếp nhận và ký duyệt",
     });
     await loadDetail(id);
-    showNotice(`Đã duyệt đơn #${id}.`, false);
+    const isResignation = state.request?.request_type === "RESIGNATION";
+    showNotice(
+      isResignation
+        ? `Giám đốc đã ký duyệt đơn #${id} và tự động chuyển về HR lập đề xuất thanh lý & bàn giao.`
+        : `Giám đốc đã ký duyệt đơn #${id}.`,
+      false,
+    );
   } catch (error) {
-    showNotice(errorMessage(error, "Không thể duyệt đơn. Vui lòng thử lại."), true);
+    const msg = errorMessage(error, "Không thể duyệt đơn. Vui lòng thử lại.");
+    showNotice(msg, true);
+    if (msg.toLowerCase().includes("chữ ký")) openSignatureModal();
   } finally {
     button.disabled = false;
     button.innerHTML = originalHtml;
@@ -601,7 +771,21 @@ const fetchProfileByEmployee = async (request) => {
       (employee) => Number(employee.id) === Number(request.employee_id),
     ) ||
     employees.find((employee) => employee.employee_code === code) ||
-    null
+    {
+      id: request.employee_id,
+      employee_code: code,
+      employee_code_at_submit: request.employee_code_at_submit,
+      full_name: request.full_name_at_submit || request.full_name,
+      department_name: request.department_name_at_submit || request.department_name,
+      position_title: request.profile_position_title,
+      position_name: request.profile_position_title,
+      work_status: request.profile_work_status,
+      hire_date: request.profile_hire_date,
+      phone: request.profile_phone,
+      email: request.profile_email,
+      grade_level: request.profile_grade_level,
+      citizen_id: request.profile_citizen_id,
+    }
   );
 };
 
@@ -650,7 +834,7 @@ const hrNoteBlock = (title, message) => `
   </div>
 `;
 
-const renderHrInfoBlock = (employee, error) => {
+const renderHrInfoBlock = (employee, error, isHr = false) => {
   if (error) return hrNoteBlock("Thông tin hồ sơ", error);
   if (!employee) {
     return hrNoteBlock("Thông tin hồ sơ", "Không tìm thấy hồ sơ nhân viên tương ứng.");
@@ -669,8 +853,8 @@ const renderHrInfoBlock = (employee, error) => {
     ["Điện thoại", employee.phone],
     ["Email", employee.email],
     ["Cấp bậc", employee.grade_level],
-    ["CCCD/Hộ chiếu", employee.citizen_id],
   ];
+  if (isHr) rows.push(["CCCD/Hộ chiếu", employee.citizen_id]);
 
   return `
     <div class="rounded-lg border border-surface-variant p-space-md">
@@ -826,12 +1010,19 @@ const renderHrLeaveBlock = (balance, leaves, balanceError, leaveError, canView) 
 const renderHrProfile = async (request) => {
   const section = document.getElementById("detailHrProfileSection");
   const content = document.getElementById("detailHrProfileContent");
-  if (!section || !content || !canViewHrProfile()) {
+  if (!section || !content || !state.currentUser) {
     section?.classList.add("hidden");
     return;
   }
 
+  const isHr = canViewHrProfile();
   section.classList.remove("hidden");
+  setText(
+    "#detailHrProfileSubtitle",
+    isHr
+      ? "Dữ liệu hiện tại từ hồ sơ nhân sự, hợp đồng và quỹ phép."
+      : "Dữ liệu hiện tại từ hồ sơ nhân sự và quỹ phép.",
+  );
   setText(
     "#detailHrProfileEmployee",
     `${request.full_name_at_submit || request.full_name || "—"} (${request.employee_code_at_submit || request.employee_code || "—"})`,
@@ -841,10 +1032,8 @@ const renderHrProfile = async (request) => {
   `;
 
   const sequence = state.requestSeq;
-  const canViewContracts = hasPermission(
-    "HR.CONTRACT_MANAGE",
-    state.currentUser,
-  );
+  const canViewContracts =
+    isHr && hasPermission("HR.CONTRACT_MANAGE", state.currentUser);
   const canViewLeave = hasPermission("ESS.SELF_PROFILE", state.currentUser);
 
   const [profileResult, contractsResult, balanceResult, leaveResult] =
@@ -857,16 +1046,23 @@ const renderHrProfile = async (request) => {
 
   if (sequence !== state.requestSeq) return;
 
-  content.innerHTML = [
+  const blocks = [
     renderHrInfoBlock(
       settledValue(profileResult),
       settledError(profileResult, "Không thể tải hồ sơ nhân viên."),
+      isHr,
     ),
-    renderHrContractsBlock(
-      settledValue(contractsResult, []),
-      settledError(contractsResult, "Không thể tải hợp đồng lao động."),
-      canViewContracts,
-    ),
+  ];
+  if (isHr) {
+    blocks.push(
+      renderHrContractsBlock(
+        settledValue(contractsResult, []),
+        settledError(contractsResult, "Không thể tải hợp đồng lao động."),
+        canViewContracts,
+      ),
+    );
+  }
+  blocks.push(
     renderHrLeaveBlock(
       settledValue(balanceResult),
       settledValue(leaveResult, []),
@@ -874,7 +1070,8 @@ const renderHrProfile = async (request) => {
       settledError(leaveResult, "Không thể tải đơn nghỉ."),
       canViewLeave,
     ),
-  ].join("");
+  );
+  content.innerHTML = blocks.join("");
 };
 
 const renderDetail = (request) => {
@@ -925,12 +1122,12 @@ const renderDetail = (request) => {
   const documentContent = document.getElementById("detailDocumentContent");
   if (documentContent) documentContent.innerHTML = getRequestDocumentHtml(request);
 
+  renderManagerActions(request);
   renderHrActions(request);
   renderDirectorActions(request);
+  renderHrLiquidationSection(request);
+  renderRequestSignatures(request);
   renderHrProfile(request);
-
-  const progress = document.getElementById("detailProgress");
-  if (progress) progress.innerHTML = buildProgressSteps(request).join("");
 
   const timeline = Array.isArray(request.timeline) ? request.timeline : [];
   const rejectAction = [...timeline]
@@ -979,6 +1176,55 @@ const bindOnce = (element, event, handler) => {
   element.addEventListener(event, handler);
 };
 
+const openDetailDocument = () => {
+  const request = state.request;
+  if (!request) return;
+
+  const templateId =
+    request.document_template_code ||
+    (request.request_type === "TEMPORARY_LEAVE"
+      ? "temporary-leave"
+      : "resignation");
+  const title = request.document_title || requestDocumentTitle(request);
+  let content = request.document_content_json || null;
+  if (typeof content === "string") {
+    try {
+      content = JSON.parse(content);
+    } catch (error) {
+      content = null;
+    }
+  }
+
+  const draft = {
+    type: request.request_type,
+    template_id: templateId,
+    title,
+    number: "",
+    meta: { title, number: "" },
+    content: null,
+    html: getRequestDocumentHtml(request),
+    saved_at: new Date().toISOString(),
+  };
+  const context = {
+    type: request.request_type,
+    template_id: templateId,
+    draft_key: DETAIL_DOCUMENT_DRAFT_KEY,
+    return_hash: window.location.hash || `#/don-tu/${request.id}`,
+    return_key: "hrm.employeeRequest.reopenDetail",
+    read_only: true,
+  };
+
+  try {
+    sessionStorage.setItem(DETAIL_DOCUMENT_DRAFT_KEY, JSON.stringify(draft));
+    sessionStorage.setItem(DETAIL_DOCUMENT_CONTEXT_KEY, JSON.stringify(context));
+  } catch (error) {
+    showNotice("Không thể mở văn bản. Vui lòng thử lại.", true);
+    return;
+  }
+
+  window.location.hash = "#/soan-van-ban/don-tu";
+};
+
 const submitResubmit = async (event, id) => {
   event.preventDefault();
   hideNotice();
@@ -991,6 +1237,9 @@ const submitResubmit = async (event, id) => {
     return;
   }
 
+  const attachmentFiles = Array.from(
+    document.getElementById("detailResubmitFiles")?.files || [],
+  );
   const button = document.getElementById("btnResubmitEmployeeRequest");
   const originalHtml = button?.innerHTML || "";
   if (button) {
@@ -1003,7 +1252,16 @@ const submitResubmit = async (event, id) => {
       response_note: responseNote,
       reason: reason || undefined,
     });
+    let uploadWarning = "";
+    if (attachmentFiles.length) {
+      try {
+        await uploadEmployeeRequestFiles(id, attachmentFiles);
+      } catch (uploadError) {
+        uploadWarning = ` Tải file bổ sung chưa thành công: ${uploadError.response?.data?.message || "vui lòng thử lại sau."}`;
+      }
+    }
     await loadDetail(id);
+    showNotice(`Đã gửi lại hồ sơ.${uploadWarning}`, Boolean(uploadWarning));
   } catch (error) {
     showNotice(
       error.response?.data?.message || "Không thể gửi lại hồ sơ. Vui lòng thử lại.",
@@ -1050,6 +1308,39 @@ const bindEvents = (id, user) => {
   bindOnce(document.getElementById("btnReloadEmployeeRequestDetail"), "click", () => {
     loadDetail(id);
   });
+  bindOnce(document.getElementById("btnViewDetailDocument"), "click", openDetailDocument);
+  bindOnce(document.getElementById("detailAttachmentList"), "click", (event) => {
+    const button = event.target.closest("[data-attachment-id]");
+    if (!button) return;
+    const fileId = Number(button.dataset.attachmentId);
+    if (!fileId) return;
+    viewRequestAttachment(
+      id,
+      fileId,
+      button.dataset.fileName,
+      button.dataset.fileFormat,
+    );
+  });
+  bindOnce(document.getElementById("btnCloseDetailAttachmentViewer"), "click", closeAttachmentViewer);
+  bindOnce(
+    document.getElementById("btnDownloadDetailAttachmentViewer"),
+    "click",
+    async () => {
+      const file = state.attachmentViewerFile;
+      if (!file) return;
+      try {
+        await downloadRequestAttachment(file.requestId, file.fileId, file.fileName);
+      } catch (error) {
+        showNotice(
+          error.response?.data?.message || "Không thể tải file đính kèm.",
+          true,
+        );
+      }
+    },
+  );
+  bindOnce(document.getElementById("detailAttachmentViewer"), "click", (event) => {
+    if (event.target === event.currentTarget) closeAttachmentViewer();
+  });
   bindOnce(document.getElementById("btnHrCheckDetail"), "click", (event) => {
     runDetailHrAction("check", event.currentTarget, (label) => `Đã kiểm tra hồ sơ đơn ${label}.`);
   });
@@ -1058,6 +1349,25 @@ const bindEvents = (id, user) => {
   });
   bindOnce(document.getElementById("btnHrForwardDetail"), "click", (event) => {
     runDetailHrAction("approve", event.currentTarget, (label) => `Đã duyệt đơn ${label}.`);
+  });
+  bindOnce(document.getElementById("btnManagerApproveDetail"), "click", (event) => {
+    runManagerApprove(event.currentTarget);
+  });
+  bindOnce(document.getElementById("btnManagerRejectDetail"), "click", openDirectorRejectModal);
+  bindOnce(document.getElementById("btnManagerSignatureDetail"), "click", () => {
+    openSignatureModal();
+  });
+  bindOnce(document.getElementById("btnDirectorSignatureDetail"), "click", () => {
+    openSignatureModal();
+  });
+  bindOnce(document.getElementById("btnCreateLiquidationFromDetail"), "click", () => {
+    const req = state.request;
+    if (!req) return;
+    if (req.liquidation_id) {
+      window.location.hash = `#/chi-tiet-thanh-ly/${req.liquidation_id}`;
+    } else {
+      window.location.hash = `#/thanh-ly-hop-dong?from_request=${req.id}`;
+    }
   });
   bindOnce(document.getElementById("btnDirectorApproveDetail"), "click", (event) => {
     runDirectorApprove(event.currentTarget);

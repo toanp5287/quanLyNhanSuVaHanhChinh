@@ -30,11 +30,13 @@ import {
   getExplanations,
   getShiftAssignments,
   getKioskConfigHandler,
+  getPenaltyRulesHandler,
   getWorkShifts,
   listAttendancePoliciesHandler,
   previewAttendancePenaltyHandler,
   removeAttendancePolicyHandler,
   saveAttendancePolicyHandler,
+  savePenaltyRulesHandler,
   postExplanation,
   postShiftAssignment,
   postWorkShift,
@@ -47,6 +49,16 @@ import {
 } from "../controllers/diem-danh-nhat-ky-quet-the-phan-ca/diemDanhNhatKyQuetThePhanCa.controller.js";
 
 const router = express.Router();
+
+const requirePenaltyRuleManager = (req, res, next) => {
+  if (!["HR_ADMIN", "SUPER_ADMIN"].includes(req.user?.role_id)) {
+    return res.status(403).json({
+      success: false,
+      message: "Bạn không có quyền quản lý quy chế phạt đi muộn",
+    });
+  }
+  return next();
+};
 
 const failureAttempts = new Map();
 const normalizeClientIp = (req) =>
@@ -203,7 +215,7 @@ router.get(
 );
 router.get(
   "/logs",
-  requireAnyPermission(["ATT.VIEW", "HR.PROFILE_MANAGE"]),
+  requireAnyPermission(["ATT.VIEW", "HR.PROFILE_MANAGE"], { minScope: "DEPARTMENT" }),
   attendanceList,
 );
 router.post(
@@ -228,6 +240,18 @@ router.put(
   "/shifts/:id",
   requirePermission("ATT.SHIFT_OT_MANAGE"),
   putWorkShift,
+);
+
+// Quy chế phạt đi muộn động
+router.get(
+  "/penalty-rules",
+  requirePenaltyRuleManager,
+  getPenaltyRulesHandler,
+);
+router.put(
+  "/penalty-rules",
+  requirePenaltyRuleManager,
+  savePenaltyRulesHandler,
 );
 
 // Quy chế tính công & cấu hình kiosk

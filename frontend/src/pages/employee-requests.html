@@ -142,11 +142,11 @@
               <option value="ALL">Trạng thái: Tất cả</option>
               <option value="PENDING_GROUP">Đang xử lý (gộp)</option>
               <option value="DRAFT">Nháp</option>
-              <option value="PENDING_DEPARTMENT">Chờ quản lý duyệt</option>
+              <option value="PENDING_DEPARTMENT">Chờ Trưởng phòng tiếp nhận</option>
               <option value="PENDING_HR">Chờ HR duyệt</option>
               <option value="WAITING_EMPLOYEE_UPDATE">Chờ bổ sung hồ sơ</option>
-              <option value="PENDING_DIRECTOR">Chờ Giám đốc duyệt</option>
-              <option value="APPROVED">Đã duyệt</option>
+              <option value="PENDING_DIRECTOR">Chờ Giám đốc tiếp nhận &amp; ký</option>
+              <option value="APPROVED">Giám đốc đã ký duyệt</option>
               <option value="REJECTED">Từ chối</option>
               <option value="CANCELLED">Đã hủy</option>
             </select>
@@ -225,7 +225,7 @@
       </button>
     </div>
 
-    <form id="employeeRequestForm" class="p-space-md flex flex-col gap-space-md">
+    <form id="employeeRequestForm" class="p-space-md flex flex-col gap-space-md" novalidate>
       <div
         class="hidden rounded-lg border border-error/30 bg-error-container px-space-md py-space-sm font-body-sm text-body-sm text-on-error-container"
         id="employeeRequestFormError"
@@ -282,12 +282,34 @@
         </div>
       </div>
 
+      <div class="flex flex-col gap-1.5">
+        <span class="font-label-md text-label-md font-semibold text-on-surface">
+          Cách tạo đơn <span class="text-error">*</span>
+        </span>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-space-sm">
+          <label class="flex items-start gap-2.5 p-space-sm rounded-lg border border-primary bg-primary-fixed/40 cursor-pointer transition-colors" id="lblRequestModeTemplate">
+            <input class="mt-0.5 accent-primary" type="radio" name="employeeRequestCreationMode" value="FROM_TEMPLATE" checked />
+            <div class="min-w-0">
+              <p class="font-label-md text-label-md font-semibold text-on-surface">Tạo đơn theo mẫu</p>
+              <p class="font-body-sm text-body-sm text-on-surface-variant">Soạn trực tiếp trên mẫu Word hoặc tự động điền từ thông tin đơn.</p>
+            </div>
+          </label>
+          <label class="flex items-start gap-2.5 p-space-sm rounded-lg border border-surface-variant bg-surface-container-low cursor-pointer transition-colors" id="lblRequestModeUpload">
+            <input class="mt-0.5 accent-primary" type="radio" name="employeeRequestCreationMode" value="UPLOAD" />
+            <div class="min-w-0">
+              <p class="font-label-md text-label-md font-semibold text-on-surface">Upload file đơn lên</p>
+              <p class="font-body-sm text-body-sm text-on-surface-variant">Tải file đơn đã soạn sẵn (PDF, DOC, DOCX, ảnh) để nộp duyệt.</p>
+            </div>
+          </label>
+        </div>
+      </div>
+
       <div class="flex flex-col gap-1">
         <label class="font-label-md text-label-md font-semibold text-on-surface" for="employeeRequestReason">
-          Lý do <span class="text-error">*</span>
+          Lý do <span class="text-error" id="employeeRequestReasonReq">*</span>
         </label>
         <textarea
-          class="w-full min-h-[110px] px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none resize-y"
+          class="w-full min-h-[100px] px-3 py-2 rounded border border-surface-variant bg-surface-container-low text-on-surface focus:ring-1 focus:ring-primary outline-none resize-y"
           id="employeeRequestReason"
           maxlength="5000"
           placeholder="Nhập lý do gửi đơn..."
@@ -296,9 +318,9 @@
         <span class="font-label-sm text-label-sm text-on-surface-variant self-end" id="employeeRequestReasonCount">0 / 5000</span>
       </div>
 
-      <div class="flex flex-col gap-1">
+      <div class="hidden flex flex-col gap-1 rounded-lg border border-primary/40 bg-primary-fixed/30 px-space-md py-space-sm" id="employeeRequestFilesWrap">
         <label class="font-label-md text-label-md font-semibold text-on-surface" for="employeeRequestFiles">
-          File đính kèm
+          <span id="employeeRequestFilesLabel">File đơn tải lên *</span>
         </label>
         <input
           class="w-full text-body-sm text-body-sm text-on-surface file:mr-3 file:rounded file:border-0 file:bg-primary-fixed file:text-on-primary-fixed file:px-3 file:py-2 file:font-semibold"
@@ -307,21 +329,21 @@
           multiple
           accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
         />
-        <p class="font-label-sm text-label-sm text-on-surface-variant">
-          Hiện hệ thống chưa có API lưu file; bạn có thể nhập nội dung bổ sung ở phần lý do.
+        <p class="font-label-sm text-label-sm text-on-surface-variant" id="employeeRequestFilesHint">
+          Bắt buộc chọn ít nhất 1 file đơn (PDF, DOC, DOCX, JPG, PNG, tối đa 10MB/file).
         </p>
       </div>
 
-      <div class="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary-fixed/40 px-space-md py-space-sm">
+      <div class="flex flex-col gap-2 rounded-lg border border-primary/30 bg-primary-fixed/40 px-space-md py-space-sm" id="employeeRequestTemplateWrap">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-space-xs">
           <div>
-            <p class="font-label-md text-label-md font-semibold text-on-surface">Văn bản đính kèm</p>
+            <p class="font-label-md text-label-md font-semibold text-on-surface">Soạn văn bản theo mẫu</p>
             <p class="font-body-sm text-body-sm text-on-surface-variant" id="employeeRequestDocumentHint">
-              Chọn loại đơn rồi mở mẫu Word tương ứng để soạn thảo.
+              Chọn loại đơn rồi mở mẫu Word tương ứng để soạn thảo ngay tại đây.
             </p>
           </div>
           <button
-            class="h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-lg text-label-lg flex items-center gap-1.5"
+            class="h-9 px-space-md rounded border border-primary text-primary hover:bg-primary-fixed font-label-lg text-label-lg flex items-center gap-1.5 shrink-0"
             id="btnOpenRequestDocument"
             type="button"
           >
@@ -333,6 +355,24 @@
           class="hidden rounded border border-primary/30 bg-surface-container-lowest px-space-sm py-space-xs font-body-sm text-body-sm text-on-surface"
           id="employeeRequestDocumentSummary"
         ></div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-space-sm rounded-lg border border-surface-variant bg-surface-container-low px-space-md py-space-sm">
+        <div class="min-w-0">
+          <p class="font-label-md text-label-md font-semibold text-on-surface">Chữ ký cá nhân của người làm đơn</p>
+          <p class="font-body-sm text-body-sm text-on-surface-variant" id="employeeRequestSignatureStatus">Đang kiểm tra chữ ký cá nhân...</p>
+        </div>
+        <div class="flex items-center gap-space-xs shrink-0">
+          <img id="employeeRequestSignatureImg" class="hidden h-10 max-w-[120px] rounded border border-surface-variant bg-white px-1 object-contain" alt="Chữ ký cá nhân" />
+          <button
+            class="h-8 px-space-sm rounded border border-primary text-primary hover:bg-primary-fixed font-label-sm text-label-sm flex items-center gap-1"
+            id="btnManageRequestSignature"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[16px]">draw</span>
+            <span>Tạo / Đổi chữ ký</span>
+          </button>
+        </div>
       </div>
 
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-space-xs pt-space-sm border-t border-surface-variant">

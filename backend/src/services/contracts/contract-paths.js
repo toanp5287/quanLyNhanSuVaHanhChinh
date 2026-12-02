@@ -10,6 +10,12 @@ export const CONTRACT_FILE_ROOT = path.resolve(UPLOADS_ROOT, "contracts");
 export const CONTRACT_OFFICIAL_ROOT = path.resolve(UPLOADS_ROOT, "officials");
 export const CONTRACT_SIGN_PREVIEW_ROOT = path.resolve(UPLOADS_ROOT, "sign-previews");
 export const CONTRACT_TEMPLATE_ROOT = path.resolve(UPLOADS_ROOT, "templates");
+export const CONTRACT_BUILTIN_TEMPLATE_ROOT = path.resolve(
+  BACKEND_ROOT,
+  "src",
+  "templates",
+  "contracts",
+);
 export const CONTRACT_DRAFT_ROOT = path.resolve(UPLOADS_ROOT, "drafts");
 
 export const resolvePathWithinRoot = (rootDir, storedPath) => {

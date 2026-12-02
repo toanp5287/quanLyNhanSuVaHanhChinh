@@ -662,11 +662,11 @@ function renderSavedDocuments() {
   const documents = readSavedDocuments();
   select.innerHTML = documents.length
     ? documents
-        .map(
-          (document) =>
-            `<option value="${escapeHtml(document.id)}">${escapeHtml(document.title || "Văn bản chưa đặt tên")} — ${escapeHtml(formatSavedAt(document.updated_at || document.created_at))}</option>`,
-        )
-        .join("")
+      .map(
+        (document) =>
+          `<option value="${escapeHtml(document.id)}">${escapeHtml(document.title || "Văn bản chưa đặt tên")} — ${escapeHtml(formatSavedAt(document.updated_at || document.created_at))}</option>`,
+      )
+      .join("")
     : '<option value="">Chưa có văn bản đã lưu</option>';
   if (
     state.activeDocumentId &&
@@ -690,16 +690,16 @@ function renderDocumentVersions() {
 
   select.innerHTML = versions.length
     ? versions
-        .map(
-          (version) =>
-            `<option value="${escapeHtml(version.id)}">#${escapeHtml(version.version_number)} • ${escapeHtml(version.edited_by)} • ${escapeHtml(formatSavedAt(version.edited_at))}</option>`,
-        )
-        .join("")
+      .map(
+        (version) =>
+          `<option value="${escapeHtml(version.id)}">#${escapeHtml(version.version_number)} • ${escapeHtml(version.edited_by)} • ${escapeHtml(formatSavedAt(version.edited_at))}</option>`,
+      )
+      .join("")
     : '<option value="">Chưa có phiên bản</option>';
 
   const preferredId =
     state.activeVersionId &&
-    versions.some((version) => String(version.id) === String(state.activeVersionId))
+      versions.some((version) => String(version.id) === String(state.activeVersionId))
       ? state.activeVersionId
       : entry?.current_version_id || versions[0]?.id || "";
   if (preferredId) select.value = String(preferredId);
@@ -1142,7 +1142,7 @@ function buildPlaceholderValues() {
   const meta = getDocumentMeta();
   const today = new Date();
 
-  return {
+  const values = {
     "document.title": meta.title || "Văn bản",
     "document.number": meta.number || "..........",
     "document.date": formatDate(today),
@@ -1355,20 +1355,31 @@ function setupRequestFlow(context) {
       : formDraft && String(formDraft.type) === String(context.type)
         ? formDraft
         : formDraft || null;
-  state.can = { view: true, edit: true, export: true, manage: false };
+  state.can = context.read_only
+    ? { view: true, edit: false, export: false, manage: false }
+    : { view: true, edit: true, export: true, manage: false };
 
   const isLiquidationFlow = String(context.type || "").startsWith("LIQUIDATION_");
   setText(
     "#documentEditorTitle",
-    isLiquidationFlow ? "Soạn văn bản thanh lý hợp đồng" : "Soạn văn bản cho đơn từ",
+    context.read_only
+      ? "Xem văn bản đơn từ"
+      : isLiquidationFlow
+        ? "Soạn văn bản thanh lý hợp đồng"
+        : "Soạn văn bản cho đơn từ",
   );
   setText(
     "#documentEditorDescription",
-    isLiquidationFlow
-      ? "Biên bản đã tự điền từ đề xuất. Chỉnh sửa rồi nhấn “Lưu và quay lại đề xuất”."
-      : "Mẫu đã được chọn theo loại đơn. Chỉnh sửa nội dung rồi nhấn “Lưu và quay lại đơn”.",
+    context.read_only
+      ? "Chỉ xem nội dung văn bản đã lưu của đơn. Nhấn “Quay lại chi tiết đơn” để trở về."
+      : isLiquidationFlow
+        ? "Biên bản đã tự điền từ đề xuất. Chỉnh sửa rồi nhấn “Lưu và quay lại đề xuất”."
+        : "Mẫu đã được chọn theo loại đơn. Chỉnh sửa nội dung rồi nhấn “Lưu và quay lại đơn”.",
   );
-  setText("#documentEditorPermissionInfo", "Quyền: soạn văn bản đính kèm");
+  setText(
+    "#documentEditorPermissionInfo",
+    context.read_only ? "Quyền: chỉ xem" : "Quyền: soạn văn bản đính kèm",
+  );
 
   const templateSelect = document.getElementById("documentEditorTemplate");
   if (templateSelect) templateSelect.value = templateId;
@@ -1376,16 +1387,26 @@ function setupRequestFlow(context) {
   returnButton?.classList.remove("hidden");
   const returnButtonLabel = returnButton?.querySelector("span:last-child");
   if (returnButtonLabel) {
-    returnButtonLabel.textContent = isLiquidationFlow
-      ? "Lưu và quay lại đề xuất"
-      : "Lưu và quay lại đơn";
+    returnButtonLabel.textContent = context.read_only
+      ? "Quay lại chi tiết đơn"
+      : isLiquidationFlow
+        ? "Lưu và quay lại đề xuất"
+        : "Lưu và quay lại đơn";
   }
 
   let initialContent = DEFAULT_CONTENT;
-  if (savedDraft?.content) {
+  if (context.read_only && savedDraft?.html) {
+    initialContent = savedDraft.html;
+    setDocumentMeta(savedDraft.meta || {});
+    setText("#documentEditorStatus", "Đang xem văn bản chính thức (bao gồm chữ ký nếu có).");
+  } else if (savedDraft?.content) {
     initialContent = savedDraft.content;
     setDocumentMeta(savedDraft.meta || {});
     setText("#documentEditorStatus", "Đã tải lại văn bản bạn soạn trước đó.");
+  } else if (savedDraft?.html) {
+    initialContent = savedDraft.html;
+    setDocumentMeta(savedDraft.meta || {});
+    setText("#documentEditorStatus", "Đã tải lại nội dung văn bản đã lưu.");
   } else {
     const template = DOCUMENT_TEMPLATES.find((item) => item.id === templateId);
     if (template) {
@@ -1409,12 +1430,46 @@ function setupRequestFlow(context) {
 
   if (editor && !editor.isDestroyed) editor.destroy();
   createEditor(initialContent);
+
+  if (!context.read_only && !savedDraft?.content && !savedDraft?.html && !isLiquidationFlow) {
+    api
+      .get("/signatures/me")
+      .then((res) => {
+        const sig = String(res.data?.data?.signature_data || "");
+        if (!/^data:image\/(png|jpeg|webp);base64,/.test(sig)) return;
+        if (!editor || editor.isDestroyed) return;
+        const currentHtml = editor.getHTML();
+        if (currentHtml.includes("data:image/")) return;
+        const sigHtml = `<p style="text-align:right"><img src="${sig}" alt="Chữ ký người làm đơn"></p>`;
+        const updatedHtml = currentHtml.replace(
+          /(<p[^>]*>\s*<strong>Người làm đơn<\/strong>\s*<\/p>)/i,
+          `$1${sigHtml}`,
+        );
+        if (updatedHtml !== currentHtml) {
+          editor.commands.setContent(updatedHtml, { emitUpdate: false });
+        }
+      })
+      .catch(() => {});
+  }
   return true;
 }
 
 function saveRequestDocumentAndReturn() {
   const context = state.requestContext;
   if (!context || !editor || editor.isDestroyed) return;
+
+  if (context.read_only) {
+    try {
+      sessionStorage.setItem(context.return_key || REQUEST_RETURN_KEY, "1");
+      sessionStorage.removeItem(REQUEST_CONTEXT_KEY);
+    } catch (error) {
+      showNotice("Không thể quay lại chi tiết đơn.", true);
+      return;
+    }
+    showNotice("Đang quay lại chi tiết đơn...");
+    window.location.hash = context.return_hash || "#/don-tu";
+    return;
+  }
 
   const meta = getDocumentMeta();
   const draftKey = context.draft_key || REQUEST_DOCUMENT_DRAFT_KEY;
@@ -1653,7 +1708,7 @@ function createEditor(initialContent = DEFAULT_CONTENT) {
       }),
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       TableKit.configure({ table: { resizable: true } }),
-      Image.configure({ allowBase64: false }),
+      Image.configure({ allowBase64: true, inline: true }),
       CharacterCount.configure({ limit: null }),
     ],
     content: initialContent,
@@ -2252,9 +2307,8 @@ function renderValidationResult(result, label) {
     ...result.warnings.map((warning) => `<span>• Cảnh báo: ${escapeHtml(warning)}</span>`),
   ];
   if (result.valid && !result.warnings.length) lines.push("<span>Không phát hiện lỗi định dạng.</span>");
-  panel.className = `flex flex-col gap-1 rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${
-    result.valid ? "border-primary/30 bg-primary-fixed/60 text-on-primary-fixed" : "border-error/40 bg-error-container text-error"
-  }`;
+  panel.className = `flex flex-col gap-1 rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${result.valid ? "border-primary/30 bg-primary-fixed/60 text-on-primary-fixed" : "border-error/40 bg-error-container text-error"
+    }`;
   panel.innerHTML = lines.join("");
   panel.classList.remove("hidden");
 }
@@ -2549,11 +2603,11 @@ async function renderOfficialFiles() {
     const files = await listOfficialFiles();
     select.innerHTML = files.length
       ? files
-          .map(
-            (file) =>
-              `<option value="${escapeHtml(file.id)}">${escapeHtml(file.title || "Văn bản")} • ${escapeHtml(file.format)} • ${escapeHtml(formatSavedAt(file.created_at))}</option>`,
-          )
-          .join("")
+        .map(
+          (file) =>
+            `<option value="${escapeHtml(file.id)}">${escapeHtml(file.title || "Văn bản")} • ${escapeHtml(file.format)} • ${escapeHtml(formatSavedAt(file.created_at))}</option>`,
+        )
+        .join("")
       : '<option value="">Chưa có file chính thức</option>';
     if (
       state.selectedOfficialFileId &&

@@ -161,7 +161,16 @@ export const getRenewalDraft = async (user, caseId) => {
   const scope = buildScopeClause(user);
   try {
     const [rows] = await db.query(
-      `${DRAFT_CASE_SELECT}
+      `SELECT cr.id AS case_id, cr.case_code, cr.status AS case_status,
+              cr.current_stage, cr.proposal_status, cr.approval_status,
+              cr.draft_status, cr.employee_review_status, cr.sign_status,
+              cr.signed_at, cr.completion_status, cr.new_contract_id,
+              DATE_FORMAT(cr.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
+              cr.employee_id, e.employee_code, e.full_name AS employee_name,
+              c.id AS old_contract_id, c.contract_code
+         FROM contract_renewals cr
+         INNER JOIN employees e ON e.id = cr.employee_id
+         INNER JOIN contracts c ON c.id = cr.old_contract_id
         WHERE cr.id = ? AND ${scope.clause}
         LIMIT 1`,
       [caseIdValue, ...scope.params],

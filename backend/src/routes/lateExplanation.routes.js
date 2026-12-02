@@ -39,39 +39,39 @@ const uploadEvidenceSafe = (req, res, next) => {
 
 router.use(verifyToken);
 
+const selfPermissions = ["ESS.SELF_PROFILE", "ESS.LATE_EXPLAIN_CREATE", "ATT.LATE_EXPLAIN_SELF"];
+const approvePermissions = ["ATT.LATE_EXPLAIN_APPROVE", "LEAVE.APPROVE", "ATT.VIEW", "ESS.SELF_PROFILE"];
+const hrPermissions = ["ATT.LATE_EXPLAIN_HR_VERIFY", "HR.PROFILE_MANAGE", "ATT.VIEW", "LEAVE.APPROVE"];
+
 router.get("/rules", getRules);
-router.get("/my", requirePermission("ESS.SELF_PROFILE"), getMy);
-router.post("/evidence", requirePermission("ESS.SELF_PROFILE"), uploadEvidenceSafe, uploadEvidence);
+router.get("/my", requireAnyPermission(selfPermissions), getMy);
+router.post("/evidence", requireAnyPermission(selfPermissions), uploadEvidenceSafe, uploadEvidence);
 router.get("/evidence/:filename", getEvidenceFile);
-router.post("/:id/submit", requirePermission("ESS.SELF_PROFILE"), submitExplanation);
+router.post("/:id/submit", requireAnyPermission(selfPermissions), submitExplanation);
+router.patch("/:id/submit", requireAnyPermission(selfPermissions), submitExplanation);
 
 router.get(
   "/pending-approval",
-  requireAnyPermission(["LEAVE.APPROVE", "ATT.VIEW", "ESS.SELF_PROFILE"]),
+  requireAnyPermission(approvePermissions),
   pendingApproval,
 );
 router.patch(
   "/:id/approve",
-  requireAnyPermission(["LEAVE.APPROVE", "ATT.VIEW", "ESS.SELF_PROFILE"]),
+  requireAnyPermission(approvePermissions),
   approveExplanation,
 );
 
-const hrPermissions = ["HR.PROFILE_MANAGE", "ATT.VIEW", "LEAVE.APPROVE"];
-router.get("/hr-queue", requireAnyPermission(hrPermissions), hrQueue);
 router.patch("/:id/hr-verify", requireAnyPermission(hrPermissions), hrVerify);
 router.get("/stats/monthly", requireAnyPermission(hrPermissions), monthlyStats);
 
-delegationRouter.use(verifyToken);
-delegationRouter.post(
-  "/",
-  requireAnyPermission(["LEAVE.APPROVE", "ATT.SHIFT_OT_MANAGE", "ESS.SELF_PROFILE"]),
+delegationRouter.use((verifyToken),
   createDelegationHandler,
 );
 delegationRouter.get("/my", listDelegationsHandler);
 delegationRouter.get("/candidates", delegationCandidatesHandler);
 delegationRouter.patch(
   "/:id/revoke",
-  requireAnyPermission(["LEAVE.APPROVE", "ATT.SHIFT_OT_MANAGE", "ESS.SELF_PROFILE"]),
+  requireAnyPermission(["ATT.LATE_EXPLAIN_APPROVE", "LEAVE.APPROVE", "ATT.SHIFT_OT_MANAGE", "ESS.SELF_PROFILE"]),
   revokeDelegationHandler,
 );
 

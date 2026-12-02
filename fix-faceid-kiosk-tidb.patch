@@ -1,0 +1,20 @@
+diff --git a/backend/src/utils/monthLock.js b/backend/src/utils/monthLock.js
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/backend/src/utils/monthLock.js
+@@ -0,0 +1,14 @@
++const monthLockError = (message) =>
++  Object.assign(new Error(message), { status: 403, code: "MONTH_LOCKED" });
++
++export const assertMonthUnlocked = async (connection, employeeId, workDate) => {
++  const month = String(workDate || "").slice(0, 7);
++  if (!employeeId || !month) return;
++  const [rows] = await connection.query(
++    "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? LIMIT 1 FOR UPDATE",
++    [employeeId, month],
++  );
++  if (["LOCKED", "PAID"].includes(rows[0]?.status)) {
++    throw monthLockError("Bảng công tháng này đã khóa, không thể chỉnh sửa");
++  }
++};

@@ -65,6 +65,7 @@ export const loadCaseForProposal = async (
        INNER JOIN contracts c ON c.id = cr.old_contract_id
       WHERE cr.id = ?
         AND cr.is_open = 1
+        AND COALESCE(cr.completion_status, '') <> 'COMPLETED'
         AND cr.employee_intent = 'Đồng ý'
         AND cr.employee_responded_at IS NOT NULL
         AND cr.current_stage IN (?, ?, ?, ?)
