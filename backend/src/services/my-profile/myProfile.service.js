@@ -252,16 +252,22 @@ const validateEnrollmentCapture = (capture) => {
   if (!capture || typeof capture !== "object") return;
   const quality = capture.quality || {};
   const liveness = capture.liveness || {};
-  const minReal = Number(quality.min_real ?? liveness.min_real ?? 0);
-  const minLive = Number(quality.min_live ?? liveness.min_live ?? 0);
-  if (Number.isFinite(minReal) && minReal < FACE_ENROLLMENT_CONFIG.minReal)
-    throw Object.assign(attendanceError("Xác thực chống giả mạo chưa đạt yêu cầu. Vui lòng quét lại trong điều kiện thật.", 400), {
-      error_code: "FACE_LIVENESS_FAILED",
-    });
-  if (Number.isFinite(minLive) && minLive < FACE_ENROLLMENT_CONFIG.minLive)
-    throw Object.assign(attendanceError("Xác thực sống chưa đạt yêu cầu. Vui lòng quét lại.", 400), {
-      error_code: "FACE_LIVENESS_FAILED",
-    });
+  const rawReal = quality.min_real ?? liveness.min_real;
+  const rawLive = quality.min_live ?? liveness.min_live;
+  if (rawReal !== undefined && rawReal !== null) {
+    const minReal = Number(rawReal);
+    if (!Number.isFinite(minReal) || minReal < FACE_ENROLLMENT_CONFIG.minReal)
+      throw Object.assign(attendanceError("Xác thực chống giả mạo chưa đạt yêu cầu. Vui lòng quét lại trong điều kiện thật.", 400), {
+        error_code: "FACE_LIVENESS_FAILED",
+      });
+  }
+  if (rawLive !== undefined && rawLive !== null) {
+    const minLive = Number(rawLive);
+    if (!Number.isFinite(minLive) || minLive < FACE_ENROLLMENT_CONFIG.minLive)
+      throw Object.assign(attendanceError("Xác thực sống chưa đạt yêu cầu. Vui lòng quét lại.", 400), {
+        error_code: "FACE_LIVENESS_FAILED",
+      });
+  }
 };
 
 const normalizeEnrollmentSamples = (values, blinkVerified, capture) => {
@@ -269,6 +275,8 @@ const normalizeEnrollmentSamples = (values, blinkVerified, capture) => {
   validateEnrollmentCapture(capture);
   const samples = validateBiometricCapture(values, Boolean(blinkVerified), FACE_ENROLLMENT_CONFIG.intraMin, capture, {
     liveness_enabled: false,
+    expected_samples: FACE_ENROLLMENT_CONFIG.sampleCount,
+    profile: "ENROLL",
   });
   let minSim = 1;
   let maxSim = -1;
@@ -361,6 +369,14 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
           [employeeId],
         );
         const duplicate = evaluateEnrollmentDuplicate(prepared.centroid, prepared.samples, others, FACE_ENROLLMENT_CONFIG);
+        console.log("[FACE_CHECK]", JSON.stringify({
+          currentUserId: employeeId,
+          bestMatchScore: Number(duplicate.bestMatchScore.toFixed(6)),
+          matchedEmployeeId: duplicate.matchedEmployeeId,
+          thresholdUsed: duplicate.thresholdUsed,
+          status: duplicate.status,
+          context: "FACE_ENROLL",
+        }));
         console.log("[FACE_ENROLL]", JSON.stringify({
           currentUserId: employeeId,
           bestMatchScore: Number(duplicate.bestMatchScore.toFixed(6)),

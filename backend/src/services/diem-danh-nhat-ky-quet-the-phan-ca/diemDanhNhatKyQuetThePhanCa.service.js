@@ -20,8 +20,8 @@ import {
 } from "../notifications/notification.service.js";
 import {
   handleLateCheckinHook,
+  isLateExplanationSubjectRole,
   resolveEmployeeRoleId,
-
 } from "../late-explanation/lateExplanation.service.js";
 
 export const attendanceError = (message, status = 400) =>
@@ -211,11 +211,11 @@ export const FACE_MIN_PASS_RATIO = 0.8;
 export const FACE_AMBIGUITY_MARGIN = 0.06;
 export const FACE_CAPTURE_MODEL = "human-faceres1024-subjectlock-v3";
 export const FACE_ENROLLMENT_CONFIG = Object.freeze({
-  sampleCount: 5,
+  sampleCount: 3,
   vectorDimension: 1024,
-  duplicateHardThreshold: 0.72,
+  duplicateHardThreshold: 0.64,
   duplicateWarnThreshold: 0.64,
-  intraMin: 0.84,
+  intraMin: 0.82,
   staticSampleMax: 0.9988,
   minReal: 0.72,
   minLive: 0.68,
@@ -245,13 +245,16 @@ const assertCaptureMetadata = (capture, total, options = {}) => {
   const quality = capture.quality || {};
   const liveness = capture.liveness || {};
   const subject = capture.subject || {};
+  const enrollment = options.profile === "ENROLL";
   assertMin(quality.min_score, CAPTURE_MIN.score, "Độ tin cậy khuôn mặt");
-  assertMin(quality.min_real, CAPTURE_MIN.real, "Khả năng chống ảnh giả");
-  assertMin(quality.min_live, CAPTURE_MIN.live, "Xác thực sống");
-  assertMin(quality.min_sharpness, CAPTURE_MIN.sharpness, "Độ nét khuôn mặt");
-  assertMin(quality.min_face_width, CAPTURE_MIN.faceWidth, "Kích thước khuôn mặt");
-  assertMin(quality.brightness_min, CAPTURE_MIN.brightnessMin, "Độ sáng tối thiểu");
-  if (!Number.isFinite(Number(quality.brightness_max)) || Number(quality.brightness_max) > CAPTURE_MIN.brightnessMax)
+  if (!enrollment) {
+    assertMin(quality.min_real, CAPTURE_MIN.real, "Khả năng chống ảnh giả");
+    assertMin(quality.min_live, CAPTURE_MIN.live, "Xác thực sống");
+    assertMin(quality.min_sharpness, CAPTURE_MIN.sharpness, "Độ nét khuôn mặt");
+    assertMin(quality.min_face_width, CAPTURE_MIN.faceWidth, "Kích thước khuôn mặt");
+  }
+  assertMin(quality.brightness_min, enrollment ? 75 : CAPTURE_MIN.brightnessMin, "Độ sáng tối thiểu");
+  if (!Number.isFinite(Number(quality.brightness_max)) || Number(quality.brightness_max) > (enrollment ? 230 : CAPTURE_MIN.brightnessMax))
     throw attendanceError("Ánh sáng quá chói. Vui lòng quét lại.", 400);
   if (
     options.liveness_enabled !== false &&
@@ -482,8 +485,9 @@ export const validateBiometricCapture = (
       "Vui lòng CHỚP MẮT trước khi quét khuôn mặt chấm công!",
       400,
     );
-  if (!Array.isArray(embeddings) || embeddings.length !== 5)
-    throw attendanceError("Cần đúng 5 mẫu khuôn mặt để xác thực", 400);
+  const expectedSamples = Math.max(1, Number(options.expected_samples) || 5);
+  if (!Array.isArray(embeddings) || embeddings.length !== expectedSamples)
+    throw attendanceError(`Cần đúng ${expectedSamples} mẫu khuôn mặt để xác thực`, 400);
   if (embeddings.some((vector) => !Array.isArray(vector) || vector.length < 64))
     throw attendanceError("Mẫu sinh trắc học không hợp lệ", 400);
   if (capture) assertCaptureMetadata(capture, embeddings.length, options);
@@ -1841,14 +1845,24 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
     return { error: "NO_CHECK_IN_FOUND" };
   }
   const config = await getKioskConfig(connection);
-  if (
-    existing.check_out &&
-    config.checkout_repeat_policy === "LOCK_FIRST"
-  )
-    return {
-      error: "ALREADY_CHECKED_OUT",
-      log: legacyLog(existing, "FACE_ID"),
-    };
+  if (existing.check_out) {
+    if (config.checkout_repeat_policy === "LOCK_FIRST")
+      return {
+        error: "ALREADY_CHECKED_OUT",
+        log: legacyLog(existing, "FACE_ID"),
+      };
+    const storedOutMinutes = toMinutes(existing.check_out);
+    const scanMinutes = toMinutes(now.now_time);
+    if (
+      storedOutMinutes !== null &&
+      scanMinutes !== null &&
+      scanMinutes <= storedOutMinutes
+    )
+      return {
+        error: "ALREADY_CHECKED_OUT",
+        log: legacyLog(existing, "FACE_ID"),
+      };
+  }
 
   const shift =
     (await getShiftById(existing.shift_id, connection)) ||
@@ -2040,9 +2054,24 @@ export const kioskAttendance = async (
     const openOvernight = current?.check_in && !current.check_out
       ? null
       : await getOpenOvernightAttendance(match.employee.id, today);
-    resolvedAction = current?.check_in || openOvernight?.check_in
-      ? "check-out"
-      : "check-in";
+    const target = current?.check_in ? current : openOvernight;
+    if (!target?.check_in) {
+      resolvedAction = "check-in";
+    } else if (!target.check_out) {
+      resolvedAction = "check-out";
+    } else {
+      const now = await serverNow();
+      const nowMinutes = toMinutes(now.now_time);
+      const storedOutMinutes = toMinutes(target.check_out);
+      const shiftEndMinutes = getShiftWorkWindow(target)?.end ?? null;
+      const canUpdateLatestCheckout =
+        nowMinutes !== null &&
+        storedOutMinutes !== null &&
+        shiftEndMinutes !== null &&
+        nowMinutes >= shiftEndMinutes &&
+        nowMinutes > storedOutMinutes;
+      resolvedAction = canUpdateLatestCheckout ? "check-out" : "check-in";
+    }
   }
   const result = await recordSelfAttendance(
     match.employee.id,
@@ -2804,9 +2833,14 @@ export const validateShiftPayload = (payload = {}) => {
       name,
       start_time: startTime,
       end_time: endTime,
+      checkin_start: checkinStart,
+      checkin_end: checkinEnd,
+      checkout_start: checkoutStart,
+      checkout_end: checkoutEnd,
       break_start: breakStart,
       break_end: breakEnd,
       grace_period: gracePeriod,
+      grace_period_minutes: gracePeriod,
       min_ot_minutes: minOtMinutes,
       standard_hours: round2(standardHours),
       standard_work_hours: standardWorkHours,
@@ -2916,7 +2950,8 @@ export const updateWorkShift = async (shiftId, payload) => {
   await db.query(
     `UPDATE work_shifts
         SET code = ?, name = ?, start_time = ?, end_time = ?,
-            break_start = ?, break_end = ?, grace_period = ?,
+            checkin_start = ?, checkin_end = ?, checkout_start = ?, checkout_end = ?,
+            break_start = ?, break_end = ?, grace_period = ?, grace_period_minutes = ?,
             min_ot_minutes = ?, standard_hours = ?, workday_value = ?,
             is_default = ?, is_active = ?, is_overnight = ?, has_break = ?,
             require_break_punch = ?, standard_work_hours = ?,
@@ -2928,9 +2963,14 @@ export const updateWorkShift = async (shiftId, payload) => {
       payload.name,
       payload.start_time,
       payload.end_time,
+      payload.checkin_start ?? null,
+      payload.checkin_end ?? null,
+      payload.checkout_start ?? null,
+      payload.checkout_end ?? null,
       payload.break_start,
       payload.break_end,
       payload.grace_period,
+      payload.grace_period_minutes ?? payload.grace_period,
       payload.min_ot_minutes,
       payload.standard_hours,
       payload.workday_value,

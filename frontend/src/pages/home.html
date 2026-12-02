@@ -2942,6 +2942,12 @@
                     <div class="text-center space-y-1">
                       <p id="faceEnrollStatus" class="font-body-md text-body-md text-on-surface">Chuẩn bị quét khuôn mặt...</p>
                       <p id="faceEnrollHint" class="font-label-sm text-label-sm text-on-surface-variant">Giữ khuôn mặt chính diện, đủ ánh sáng trong khung hình.</p>
+                      <div id="faceEnrollProgressWrap" class="hidden pt-1">
+                        <div class="h-2 w-full overflow-hidden rounded-full bg-surface-variant">
+                          <div id="faceEnrollProgressBar" class="h-full w-0 rounded-full bg-emerald-500 transition-all duration-150"></div>
+                        </div>
+                        <p id="faceEnrollProgressText" class="mt-1 font-label-sm text-label-sm text-on-surface-variant">0/3</p>
+                      </div>
                     </div>
                     <div class="flex justify-end gap-space-xs pt-space-xs">
                       <button id="faceEnrollCancel" type="button" class="h-9 px-space-md rounded text-on-surface-variant hover:bg-surface-container-high font-label-lg text-label-lg">Hủy</button>

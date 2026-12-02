@@ -81,11 +81,16 @@ export const attendanceCheckIn = async (req, res) => {
     });
 
     if (result.error) {
-      const messages = ({
+      const messages = {
+        NO_EMPLOYEE: "Tài khoản chưa liên kết hồ sơ nhân sự",
         NO_SHIFT: "Chưa cấu hình ca làm việc cho nhân viên",
         DAY_OFF: result.message || "Hôm nay là ngày nghỉ, không thể chấm công",
         ALREADY_CHECKED_IN: "Đã chấm công vào ca hôm nay",
+        CHECK_IN_WINDOW_CLOSED: "Ngoài khung giờ cho phép chấm công vào ca",
+        OVERNIGHT_SHIFT_OPEN: "Ca qua đêm hôm trước chưa chấm công ra",
         DOUBLE_PUNCH_TOO_FAST: `Quét quá nhanh sau lần chấm trước. Vui lòng đợi ${result.wait_seconds || 0} giây.`,
+      };
+      return res.status(result.error === "ALREADY_CHECKED_IN" ? 409 : 400).json({
         success: false,
         message: messages[result.error] || "Không thể chấm công vào ca",
         code: result.error,
