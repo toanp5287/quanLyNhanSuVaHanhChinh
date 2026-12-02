@@ -16,6 +16,10 @@ routerLiquidation.use(
   verifyToken,
   requireAnyPermission([
     "ESS.SELF_PROFILE",
+    "ESS.PROFILE_VIEW",
+    "ASSET.ALLOCATE_MANAGE",
+    "ASSET.VIEW_OWN",
+    "INS.MATERNITY_ACCIDENT",
     "LEAVE.APPROVE",
     "HR.PROFILE_MANAGE",
     "HR.CONTRACT_MANAGE",

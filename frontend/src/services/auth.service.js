@@ -1,8 +1,34 @@
 import api, { TOKEN_KEY, USER_KEY, LOGIN_IP_BLOCK_KEY } from "./api.js";
 
 const PREVIEW_ROLE_KEY = "hrm_rbac_preview_role";
+const WORKFLOW_DRAFT_PREFIXES = [
+  "hrm.liquidation.",
+  "hrm.employeeRequest.",
+  "hrm.documentEditor.",
+  "hrm.nav.",
+];
+
+export const clearWorkflowDrafts = () => {
+  try {
+    Object.keys(sessionStorage).forEach((key) => {
+      if (WORKFLOW_DRAFT_PREFIXES.some((prefix) => key.startsWith(prefix))) {
+        sessionStorage.removeItem(key);
+      }
+    });
+  } catch {
+    // Ignore storage access errors
+  }
+};
 
 export const saveSession = (token, user) => {
+  const previousUser = getRawCurrentUser();
+  if (
+    previousUser?.user_id &&
+    user?.user_id &&
+    String(previousUser.user_id) !== String(user.user_id)
+  ) {
+    clearWorkflowDrafts();
+  }
   sessionStorage.setItem(TOKEN_KEY, token);
   sessionStorage.setItem(USER_KEY, JSON.stringify(user));
   sessionStorage.removeItem(LOGIN_IP_BLOCK_KEY);
@@ -12,6 +38,7 @@ export const clearSession = () => {
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(USER_KEY);
   sessionStorage.removeItem(PREVIEW_ROLE_KEY);
+  clearWorkflowDrafts();
 };
 
 export const getToken = () => sessionStorage.getItem(TOKEN_KEY);
