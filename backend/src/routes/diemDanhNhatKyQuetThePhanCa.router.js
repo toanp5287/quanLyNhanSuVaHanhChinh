@@ -20,7 +20,9 @@ import {
   approveExplanationHandler,
   attendanceCheckIn,
   attendanceCheckOut,
+  attendanceDetail,
   attendanceList,
+  attendanceManualDelete,
   attendanceManualUpdate,
   attendanceMyHistory,
   attendanceQuickMark,
@@ -44,7 +46,7 @@ import {
   putWorkShift,
   rejectExplanationHandler,
   removeShiftAssignment,
-
+  removeWorkShift,
   updateKioskConfigHandler,
 } from "../controllers/diem-danh-nhat-ky-quet-the-phan-ca/diemDanhNhatKyQuetThePhanCa.controller.js";
 
@@ -218,6 +220,26 @@ router.get(
   requireAnyPermission(["ATT.VIEW", "HR.PROFILE_MANAGE"], { minScope: "DEPARTMENT" }),
   attendanceList,
 );
+router.get(
+  "/detail",
+  requireAnyPermission(["ATT.VIEW", "ATT.SHIFT_OT_MANAGE", "HR.PROFILE_MANAGE"], { minScope: "DEPARTMENT" }),
+  attendanceDetail,
+);
+router.put(
+  "/manual",
+  requirePermission("ATT.SHIFT_OT_MANAGE"),
+  attendanceManualUpdate,
+);
+router.post(
+  "/manual",
+  requirePermission("ATT.SHIFT_OT_MANAGE"),
+  attendanceManualUpdate,
+);
+router.delete(
+  "/manual",
+  requirePermission("ATT.SHIFT_OT_MANAGE"),
+  attendanceManualDelete,
+);
 router.post(
   "/quick-mark",
   requirePermission("ATT.SHIFT_OT_MANAGE"),
@@ -240,6 +262,11 @@ router.put(
   "/shifts/:id",
   requirePermission("ATT.SHIFT_OT_MANAGE"),
   putWorkShift,
+);
+router.delete(
+  "/shifts/:id",
+  requirePermission("ATT.SHIFT_OT_MANAGE"),
+  removeWorkShift,
 );
 
 // Quy chế phạt đi muộn động

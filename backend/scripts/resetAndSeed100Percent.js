@@ -469,7 +469,7 @@ const run = async () => {
   };
 
   const prevWorkdays = getWorkdaysInMonth(prevYear, prevMonthNum);
-  const currWorkdays = getWorkdaysInMonth(currYear, currMonthNum, Math.max(now.getDate(), 5));
+  const currWorkdays = getWorkdaysInMonth(currYear, currMonthNum, Math.max(0, now.getDate() - 1));
   const trackedAttIds = {};
 
   for (const e of workingEmps) {
@@ -574,9 +574,11 @@ const run = async () => {
   }
 
   // Giải trình đi muộn (5 kịch bản)
-  const attEmp5Curr = trackedAttIds[`5_${currWorkdays[0]}`];
-  const attEmp8Curr = trackedAttIds[`8_${currWorkdays[0]}`];
-  const attEmp14Curr = trackedAttIds[`14_${currWorkdays[0]}`];
+  const sampleCurrDay = currWorkdays[0] || prevWorkdays[prevWorkdays.length - 1];
+  const sampleCurrMonth = sampleCurrDay.slice(0, 7);
+  const attEmp5Curr = trackedAttIds[`5_${sampleCurrDay}`];
+  const attEmp8Curr = trackedAttIds[`8_${sampleCurrDay}`];
+  const attEmp14Curr = trackedAttIds[`14_${sampleCurrDay}`];
   const attEmp5Prev = trackedAttIds[`5_${prevWorkdays[5]}`];
   const attEmp6Prev = trackedAttIds[`6_${prevWorkdays[3]}`];
 
@@ -595,9 +597,9 @@ const run = async () => {
        (4, 5,  ?, ?, 3, NULL, '22:00:00', '22:12:00', 12, 'LEGITIMATE',    'Gặp đối tác bàn giao chứng từ hạ tầng', 'https://drive.company.vn/ev-04', 'SUBMITTED', ?, NOW(), 'APPROVED', 3, NOW(), 'Xác nhận đúng công tác, gỡ phạt đi muộn', 'RECORDED', 'NONE', NULL, 3, ?),
        (5, 6,  ?, ?, 3, NULL, '09:00:00', '09:35:00', 35, 'PERSONAL_ROUTINE', 'Ngủ quên không báo trước', NULL, 'SUBMITTED', ?, NOW(), 'REJECTED', 3, NOW(), 'Lý do cá nhân không hợp lệ, giữ nguyên phạt', 'RECORDED', 'LEVEL_3_DISCIPLINARY', NULL, 2, ?)`,
     [
-      attEmp5Curr, currWorkdays[0], dlFuture, CURR_MONTH,
-      attEmp8Curr, currWorkdays[0], dlFuture, dlSoon, CURR_MONTH,
-      attEmp14Curr, currWorkdays[0], dlFuture, CURR_MONTH,
+      attEmp5Curr, sampleCurrDay, dlFuture, sampleCurrMonth,
+      attEmp8Curr, sampleCurrDay, dlFuture, dlSoon, sampleCurrMonth,
+      attEmp14Curr, sampleCurrDay, dlFuture, sampleCurrMonth,
       attEmp5Prev, prevWorkdays[5], `${prevWorkdays[5]} 23:59:00`, PREV_MONTH,
       attEmp6Prev, prevWorkdays[3], `${prevWorkdays[3]} 23:59:00`, PREV_MONTH,
     ],

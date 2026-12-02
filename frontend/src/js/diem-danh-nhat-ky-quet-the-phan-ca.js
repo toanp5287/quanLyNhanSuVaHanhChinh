@@ -58,8 +58,8 @@ export const initFaceKiosk = () => {
         </div>
       </header>
 
-      <div class="mx-auto max-w-6xl px-4 py-4 md:py-6">
-        <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6">
+      <div class="mx-auto max-w-4xl px-4 py-4 md:py-6">
+        <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6 items-start">
           <section class="overflow-hidden rounded-3xl border border-white/10 bg-slate-900 shadow-2xl shadow-black/20">
             <div class="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
               <div class="flex items-center gap-2">
@@ -69,15 +69,14 @@ export const initFaceKiosk = () => {
               <span id="kioskState" class="rounded-full bg-white/5 px-3 py-1 text-xs font-medium text-slate-300">Sẵn sàng</span>
             </div>
 
-            <div class="relative aspect-[4/3] bg-slate-950 sm:aspect-[16/10] lg:aspect-[4/3]">
-              <video id="kioskVideo" autoplay muted playsinline class="h-full w-full object-cover" style="transform:scaleX(-1)"></video>
-              <div class="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_center,transparent_35%,rgba(2,6,23,0.35)_100%)]"></div>
-              <div id="kioskOval" class="pointer-events-none absolute inset-[12%] rounded-[38%] border-[3px] transition-all duration-300 sm:inset-[14%]" style="border-color:#64748b;box-shadow:0 0 0 9999px rgba(2,6,23,0.12)"></div>
-              <div class="absolute inset-x-0 bottom-0 p-4 sm:p-5">
-                <div class="mx-auto max-w-xl rounded-2xl bg-slate-950/70 px-4 py-3 text-center backdrop-blur">
-                  <p id="kioskCameraHint" class="text-sm font-medium text-white sm:text-base">Bật camera, nhìn thẳng vào khung để điểm danh</p>
-                  <p class="mt-1 text-xs text-slate-300">Chỉ cần 1 người trong khung, giữ yên khoảng 1 giây.</p>
-                </div>
+            <div class="flex flex-col items-center justify-center gap-4 bg-slate-950/90 px-4 py-6">
+              <div id="kioskOval" class="relative h-[285px] w-[225px] overflow-hidden rounded-[46%] border-[3px] bg-slate-950 transition-all duration-300 sm:h-[315px] sm:w-[250px]" style="border-color:#64748b;box-shadow:0 12px 32px rgba(0,0,0,0.45)">
+                <video id="kioskVideo" autoplay muted playsinline class="h-full w-full object-cover" style="transform:scaleX(-1)"></video>
+                <div class="pointer-events-none absolute inset-0 rounded-[46%] bg-[radial-gradient(ellipse_at_center,transparent_58%,rgba(2,6,23,0.45)_100%)]"></div>
+              </div>
+              <div class="w-full max-w-sm rounded-2xl bg-white/5 px-4 py-2.5 text-center">
+                <p id="kioskCameraHint" class="text-sm font-medium text-white">Bật camera, nhìn thẳng vào khung để điểm danh</p>
+                <p class="mt-0.5 text-xs text-slate-400">Chỉ cần 1 người trong khung, giữ yên khoảng 1 giây.</p>
               </div>
             </div>
 
@@ -253,7 +252,9 @@ export const initFaceKiosk = () => {
     if (!active()) return;
     const color = SCAN_STATE_COLOR[next] || SCAN_STATE_COLOR.IDLE;
     el("Oval").style.borderColor = color;
-    el("Oval").style.boxShadow = next === "SCANNING" ? `0 0 0 9999px rgba(2,6,23,0.12), 0 0 28px ${color}55` : "0 0 0 9999px rgba(2,6,23,0.12)";
+    el("Oval").style.boxShadow = next === "SCANNING"
+      ? `0 0 28px ${color}66, 0 12px 32px rgba(0,0,0,0.45)`
+      : `0 0 14px ${color}33, 0 12px 32px rgba(0,0,0,0.45)`;
     el("State").textContent = SCAN_STATE_TEXT[next] || next;
     const dot = document.getElementById("kioskStateDot");
     if (dot) dot.style.backgroundColor = color;
@@ -584,18 +585,39 @@ export const initFaceKiosk = () => {
         return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
       };
       const checkInMin = toMin(log.check_in);
-      const startMin = toMin(shift?.start_time);
-      const grace = Number(shift?.grace_period_minutes ?? shift?.grace_period ?? 15);
-      const allowedMin = toMin(shift?.allowed_limit_time) ?? (startMin == null ? null : startMin + grace);
+      const startTimeStr = shift?.start_time || log?.start_time || null;
+      const endTimeStr = shift?.end_time || log?.end_time || null;
+      const startMin = toMin(startTimeStr);
+      const grace = Number(shift?.grace_period_minutes ?? shift?.grace_period ?? log?.grace_period_minutes ?? 0);
+      const allowedMin = toMin(shift?.allowed_limit_time || log?.allowed_limit_time) ?? (startMin == null ? null : startMin + grace);
       const lateMinutes = Number(log?.late_minutes || 0);
+      const earlyInMinutes = Number(
+        log?.early_in_minutes ??
+          (checkInMin != null && startMin != null && checkInMin < startMin ? startMin - checkInMin : 0),
+      );
+      const graceLateMinutes = Number(
+        log?.grace_late_minutes ??
+          (lateMinutes === 0 && checkInMin != null && startMin != null && checkInMin > startMin && allowedMin != null && checkInMin <= allowedMin
+            ? checkInMin - startMin
+            : 0),
+      );
+      const earlyLeaveMinutes = Number(log?.early_leave_minutes || 0);
+      const penaltyAmount = Number(log?.penalty_amount || 0);
+      const shiftCode = shift?.shift_code || shift?.code || log?.shift_code || "";
+      const shiftSchedule =
+        startTimeStr && endTimeStr
+          ? `${String(startTimeStr).slice(0, 5)} – ${String(endTimeStr).slice(0, 5)}`
+          : "";
       let punctualityDetail = "";
-      if (scannedAction === "check-in" && checkInMin != null && startMin != null) {
+      if (checkInMin != null && startMin != null) {
         if (lateMinutes > 0) {
-          punctualityDetail = `Đi muộn ${lateMinutes} phút (quá ân hạn ${grace} phút so với giờ bắt đầu ca)`;
-        } else if (checkInMin > startMin && allowedMin != null && checkInMin <= allowedMin) {
-          punctualityDetail = `Đúng giờ - trong ân hạn ${grace} phút (trễ ${checkInMin - startMin} phút nhưng không tính đi muộn)`;
+          punctualityDetail = `Đi muộn ${lateMinutes} phút (quá ân hạn ${grace} phút so với giờ vào ca ${String(startTimeStr).slice(0, 5)})`;
+        } else if (earlyInMinutes > 0) {
+          punctualityDetail = `Đi sớm ${earlyInMinutes} phút (so với giờ vào ca ${String(startTimeStr).slice(0, 5)})`;
+        } else if (graceLateMinutes > 0) {
+          punctualityDetail = `Đúng giờ - trong ân hạn ${grace} phút (trễ ${graceLateMinutes} phút nhưng không tính đi muộn)`;
         } else {
-          punctualityDetail = "Đúng giờ";
+          punctualityDetail = `Đúng giờ (${String(startTimeStr).slice(0, 5)})`;
         }
       }
       status(
@@ -608,7 +630,7 @@ export const initFaceKiosk = () => {
           ? response.data.message
           : scannedAction === "check-in"
             ? `Đã ghi nhận giờ vào ca. ${punctualityDetail || "Đúng giờ"}.`
-            : "Đã ghi nhận giờ tan ca. Công đã được tính theo quy chế.",
+            : `Đã ghi nhận giờ tan ca.${earlyLeaveMinutes > 0 ? ` Về sớm ${earlyLeaveMinutes} phút.` : ""} Công đã được tính theo quy chế.`,
         false,
         "success",
       );
@@ -616,9 +638,11 @@ export const initFaceKiosk = () => {
         `${employee.employee_code} • ${employee.full_name}`,
         `Tài khoản: ${account?.username || employee.username || "—"}`,
         employee.department_name || "",
+        shiftCode || shiftSchedule ? `Ca làm việc: ${[shiftCode, shiftSchedule].filter(Boolean).join(" • ")}` : "",
         `Giờ vào: ${String(log.check_in || "-").slice(0, 5)} - Giờ ra: ${String(log.check_out || "-").slice(0, 5)}`,
         punctualityDetail ? `Trạng thái vào ca: ${punctualityDetail}` : "",
-        `Công: ${Number(log.work_day ?? log.work_unit).toFixed(2)} - Đi muộn: ${lateMinutes} phút`,
+        `Công: ${Number(log.work_day ?? log.work_unit).toFixed(2)} • Đi sớm: ${earlyInMinutes}p • Đi muộn: ${lateMinutes}p • Về sớm: ${earlyLeaveMinutes}p`,
+        penaltyAmount > 0 ? `Tiền phạt tạm tính: ${penaltyAmount.toLocaleString("vi-VN")}đ` : "",
         ...(Number(config?.show_estimated_workday)
           ? [`Thời gian làm ròng: ${Number(log.net_work_minutes || 0)} phút`]
           : []),
