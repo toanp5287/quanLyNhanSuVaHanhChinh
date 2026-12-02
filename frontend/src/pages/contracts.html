@@ -1225,6 +1225,113 @@
             </div>
           </section>
 
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
+            <div class="md:col-span-2">
+              <label
+                class="block font-label-md text-label-md text-on-surface mb-1"
+                for="contractCode"
+                >Số hợp đồng <span class="text-error">*</span></label
+              >
+              <input
+                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
+                id="contractCode"
+                maxlength="50"
+                placeholder="VD: HDLD-2026/013"
+                type="text"
+              />
+            </div>
+
+            <div id="contractTypeFieldWrap">
+              <label
+                class="block font-label-md text-label-md text-on-surface mb-1"
+                for="contractType"
+                >Loại hợp đồng <span class="text-error">*</span></label
+              >
+              <select
+                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
+                id="contractType"
+              >
+                <option value="">Chọn loại hợp đồng</option>
+              </select>
+            </div>
+
+            <div id="contractStatusWrap">
+              <label
+                class="block font-label-md text-label-md text-on-surface mb-1"
+                for="contractStatus"
+                >Trạng thái <span class="text-error">*</span></label
+              >
+              <select
+                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
+                id="contractStatus"
+              >
+                <option value="ACTIVE">Hiện hành</option>
+                <option value="EXPIRING_SOON">Sắp hết hạn</option>
+                <option value="EXPIRED">Quá hạn</option>
+                <option value="TERMINATED">Đã chấm dứt</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                class="block font-label-md text-label-md text-on-surface mb-1"
+                for="contractStart"
+                >Ngày bắt đầu <span class="text-error">*</span></label
+              >
+              <input
+                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
+                id="contractStart"
+                type="date"
+              />
+            </div>
+
+            <div>
+              <label
+                class="block font-label-md text-label-md text-on-surface mb-1"
+                for="contractEnd"
+                >Ngày kết thúc</label
+              >
+              <input
+                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none disabled:bg-surface-container"
+                id="contractEnd"
+                type="date"
+              />
+              <p class="hidden" id="contractEndHint"></p>
+            </div>
+
+            <div>
+              <label
+                class="block font-label-md text-label-md text-on-surface mb-1"
+                for="contractSalary"
+                >Lương ký hợp đồng <span class="text-error">*</span></label
+              >
+              <input
+                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
+                id="contractSalary"
+                min="0"
+                placeholder="0"
+                step="1000"
+                type="number"
+              />
+            </div>
+
+            <div>
+              <label
+                class="block font-label-md text-label-md text-on-surface mb-1"
+                for="contractInsurance"
+                >Lương đóng BHXH <span class="text-error">*</span></label
+              >
+              <input
+                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
+                id="contractInsurance"
+                min="0"
+                placeholder="0"
+                step="1000"
+                type="number"
+              />
+            </div>
+          </div>
+
           <section
             class="rounded-lg border border-surface-variant bg-surface-container-lowest p-space-md space-y-4"
             id="contractCreationWrap"
@@ -1413,118 +1520,6 @@
               </div>
             </div>
           </section>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-space-md">
-            <div>
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractCode"
-                >Số hợp đồng <span class="text-error">*</span></label
-              >
-              <input
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
-                id="contractCode"
-                maxlength="50"
-                placeholder="VD: HDLD-2026/013"
-                type="text"
-              />
-            </div>
-
-            <div id="contractTypeFieldWrap">
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractType"
-                >Loại hợp đồng <span class="text-error">*</span></label
-              >
-              <select
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
-                id="contractType"
-              >
-                <option value="">Chọn loại hợp đồng</option>
-              </select>
-            </div>
-
-            <div id="contractStatusWrap">
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractStatus"
-                >Trạng thái <span class="text-error">*</span></label
-              >
-              <select
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
-                id="contractStatus"
-              >
-                <option value="ACTIVE">Hiện hành</option>
-                <option value="EXPIRING_SOON">Sắp hết hạn</option>
-                <option value="EXPIRED">Quá hạn</option>
-                <option value="TERMINATED">Đã chấm dứt</option>
-              </select>
-            </div>
-
-            <div>
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractStart"
-                >Ngày bắt đầu <span class="text-error">*</span></label
-              >
-              <input
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
-                id="contractStart"
-                type="date"
-              />
-            </div>
-
-            <div>
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractEnd"
-                >Ngày kết thúc</label
-              >
-              <input
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none disabled:bg-surface-container"
-                id="contractEnd"
-                type="date"
-              />
-              <p
-                class="mt-1 font-body-sm text-body-sm text-on-surface-variant"
-                id="contractEndHint"
-              >
-                Tự động điền khi chọn HĐ xác định thời hạn 12, 24 hoặc 36 tháng.
-              </p>
-            </div>
-
-            <div>
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractSalary"
-                >Lương ký hợp đồng <span class="text-error">*</span></label
-              >
-              <input
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
-                id="contractSalary"
-                min="0"
-                placeholder="0"
-                step="1000"
-                type="number"
-              />
-            </div>
-
-            <div>
-              <label
-                class="block font-label-md text-label-md text-on-surface mb-1"
-                for="contractInsurance"
-                >Lương đóng BHXH <span class="text-error">*</span></label
-              >
-              <input
-                class="w-full h-10 px-3 rounded border border-surface-variant bg-surface-container-lowest text-body-md font-body-md focus:ring-1 focus:ring-primary focus:border-primary outline-none"
-                id="contractInsurance"
-                min="0"
-                placeholder="0"
-                step="1000"
-                type="number"
-              />
-            </div>
-          </div>
 
           <div>
             <label
