@@ -599,8 +599,7 @@ const run = async () => {
     return days;
   };
   const prevWorkdays = getWorkdaysInMonth(prevYear, prevMonthNum);
-  const currWorkdays = getWorkdaysInMonth(currYear, currMonthNum, Math.max(now.getDate(), 4));
-  const currentDay = currMonthDay(now.getDate());
+  const currWorkdays = getWorkdaysInMonth(currYear, currMonthNum, Math.max(0, now.getDate() - 1));
 
   const attRows = [];
   const logRows = [];

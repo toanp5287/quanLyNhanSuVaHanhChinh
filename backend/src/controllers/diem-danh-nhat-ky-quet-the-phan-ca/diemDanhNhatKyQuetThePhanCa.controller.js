@@ -5,7 +5,10 @@ import {
   checkOut,
   createShiftAssignment,
   createWorkShift,
+  deleteAttendanceManual,
   deleteShiftAssignment,
+  deleteWorkShift,
+  formatScanWindowLabel,
   getAttendanceDetail,
   getMyAttendanceHistory,
   getTodayStatus,
@@ -81,13 +84,17 @@ export const attendanceCheckIn = async (req, res) => {
     });
 
     if (result.error) {
+      const windowLabel = formatScanWindowLabel(result.window);
+      const shiftLabel = result.shift?.shift_code || result.shift?.code || "";
+      const windowHint = windowLabel
+        ? ` (${shiftLabel ? `${shiftLabel}: ` : ""}${windowLabel})`
+        : "";
       const messages = {
-        NO_EMPLOYEE: "Tài khoản chưa liên kết hồ sơ nhân sự",
         NO_SHIFT: "Chưa cấu hình ca làm việc cho nhân viên",
         DAY_OFF: result.message || "Hôm nay là ngày nghỉ, không thể chấm công",
         ALREADY_CHECKED_IN: "Đã chấm công vào ca hôm nay",
-        CHECK_IN_WINDOW_CLOSED: "Ngoài khung giờ cho phép chấm công vào ca",
-        OVERNIGHT_SHIFT_OPEN: "Ca qua đêm hôm trước chưa chấm công ra",
+        CHECK_IN_WINDOW_CLOSED: `Ngoài khung giờ cho phép chấm công vào ca${windowHint}`,
+        OVERNIGHT_SHIFT_OPEN: "Bạn đang có ca đêm chưa chấm công ra ca",
         DOUBLE_PUNCH_TOO_FAST: `Quét quá nhanh sau lần chấm trước. Vui lòng đợi ${result.wait_seconds || 0} giây.`,
       };
       return res.status(result.error === "ALREADY_CHECKED_IN" ? 409 : 400).json({
@@ -229,6 +236,21 @@ export const attendanceManualUpdate = async (req, res) => {
   }
 };
 
+export const attendanceManualDelete = async (req, res) => {
+  try {
+    const payload = {
+      employee_id: req.body?.employee_id ?? req.query?.employee_id,
+      date: req.body?.date ?? req.query?.date,
+    };
+    const data = await deleteAttendanceManual(payload, req.user);
+    return res
+      .status(200)
+      .json({ success: true, message: "Đã xóa bản ghi chấm công trong ngày", data });
+  } catch (error) {
+    return respondError(res, error, "Không thể xóa bản ghi chấm công");
+  }
+};
+
 export const attendanceQuickMark = async (req, res) => {
   try {
     const { employee_id, date, type } = req.body || {};
@@ -307,6 +329,17 @@ export const putWorkShift = async (req, res) => {
       });
   } catch (error) {
     return respondError(res, error, "Không thể cập nhật ca làm việc");
+  }
+};
+
+export const removeWorkShift = async (req, res) => {
+  try {
+    const data = await deleteWorkShift(req.params.id);
+    return res
+      .status(200)
+      .json({ success: true, message: "Đã xóa ca làm việc", data });
+  } catch (error) {
+    return respondError(res, error, "Không thể xóa ca làm việc");
   }
 };
 

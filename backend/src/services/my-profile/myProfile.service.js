@@ -3,13 +3,9 @@ import { db } from "../../config/database.js";
 import { verifyPassword } from "../auth/auth.service.js";
 import {
   attendanceError,
-  validateBiometricCapture,
   computeCentroid,
-  computeIntraFaceScore,
-  findDuplicateFace,
   l2Normalize,
   cosineSimilarity,
-  DUPLICATE_FACE_THRESHOLD,
   FACE_STORAGE_MODEL,
   FACE_ENROLLMENT_CONFIG,
   evaluateEnrollmentDuplicate,
@@ -250,34 +246,51 @@ const assertEnrollmentSamples = (values) => {
 
 const validateEnrollmentCapture = (capture) => {
   if (!capture || typeof capture !== "object") return;
-  const quality = capture.quality || {};
-  const liveness = capture.liveness || {};
-  const rawReal = quality.min_real ?? liveness.min_real;
-  const rawLive = quality.min_live ?? liveness.min_live;
-  if (rawReal !== undefined && rawReal !== null) {
-    const minReal = Number(rawReal);
-    if (!Number.isFinite(minReal) || minReal < FACE_ENROLLMENT_CONFIG.minReal)
-      throw Object.assign(attendanceError("Xác thực chống giả mạo chưa đạt yêu cầu. Vui lòng quét lại trong điều kiện thật.", 400), {
-        error_code: "FACE_LIVENESS_FAILED",
-      });
+  if (
+    capture.samples !== undefined &&
+    Number(capture.samples) !== FACE_ENROLLMENT_CONFIG.sampleCount
+  ) {
+    throw Object.assign(
+      attendanceError(`Cần đúng ${FACE_ENROLLMENT_CONFIG.sampleCount} khung hình để kích hoạt FaceID.`, 400),
+      { error_code: "INVALID_FACE_SAMPLES" },
+    );
   }
-  if (rawLive !== undefined && rawLive !== null) {
-    const minLive = Number(rawLive);
-    if (!Number.isFinite(minLive) || minLive < FACE_ENROLLMENT_CONFIG.minLive)
-      throw Object.assign(attendanceError("Xác thực sống chưa đạt yêu cầu. Vui lòng quét lại.", 400), {
-        error_code: "FACE_LIVENESS_FAILED",
-      });
+  const quality = capture.quality || {};
+  if (
+    quality.min_score !== undefined &&
+    (!Number.isFinite(Number(quality.min_score)) || Number(quality.min_score) < FACE_ENROLLMENT_CONFIG.minFaceScore)
+  ) {
+    throw Object.assign(
+      attendanceError("Độ tin cậy khuôn mặt chưa đạt chuẩn (>= 0.85). Vui lòng quét lại.", 400),
+      { error_code: "LOW_FACE_QUALITY" },
+    );
+  }
+  if (
+    quality.avg_luma_min !== undefined &&
+    (!Number.isFinite(Number(quality.avg_luma_min)) || Number(quality.avg_luma_min) < FACE_ENROLLMENT_CONFIG.minAvgLuma)
+  ) {
+    throw Object.assign(
+      attendanceError("Ánh sáng khuôn mặt chưa đủ chuẩn (avgLuma >= 75). Vui lòng quét lại.", 400),
+      { error_code: "LOW_FACE_QUALITY" },
+    );
+  }
+  for (const key of ["max_yaw_rad", "max_pitch_rad", "max_roll_rad"]) {
+    if (
+      quality[key] !== undefined &&
+      (!Number.isFinite(Number(quality[key])) || Math.abs(Number(quality[key])) > FACE_ENROLLMENT_CONFIG.maxPoseRad)
+    ) {
+      throw Object.assign(
+        attendanceError("Góc nghiêng khuôn mặt vượt quá ±0.25 rad. Vui lòng nhìn thẳng vào camera.", 400),
+        { error_code: "LOW_FACE_QUALITY" },
+      );
+    }
   }
 };
 
-const normalizeEnrollmentSamples = (values, blinkVerified, capture) => {
+export const normalizeEnrollmentSamples = (values, _blinkVerified, capture) => {
   assertEnrollmentSamples(values);
   validateEnrollmentCapture(capture);
-  const samples = validateBiometricCapture(values, Boolean(blinkVerified), FACE_ENROLLMENT_CONFIG.intraMin, capture, {
-    liveness_enabled: false,
-    expected_samples: FACE_ENROLLMENT_CONFIG.sampleCount,
-    profile: "ENROLL",
-  });
+  const samples = values.map(l2Normalize);
   let minSim = 1;
   let maxSim = -1;
   for (let i = 0; i < samples.length; i++) {
@@ -287,27 +300,22 @@ const normalizeEnrollmentSamples = (values, blinkVerified, capture) => {
       maxSim = Math.max(maxSim, score);
     }
   }
-  if (maxSim > FACE_ENROLLMENT_CONFIG.staticSampleMax)
-    throw Object.assign(attendanceError("Phát hiện ảnh tĩnh không hợp lệ. Vui lòng quét khuôn mặt thật trực tiếp.", 400), {
-      error_code: "SPOOF_STATIC_SAMPLES",
-    });
   if (minSim < FACE_ENROLLMENT_CONFIG.intraMin)
-    throw Object.assign(attendanceError("Các mẫu khuôn mặt không đồng nhất, vui lòng giữ yên nhìn thẳng.", 400), {
+    throw Object.assign(attendanceError("3 mẫu khuôn mặt không đồng nhất (intraMin < 0.82), vui lòng giữ yên nhìn thẳng.", 400), {
       error_code: "INCONSISTENT_SAMPLES",
     });
   const compact = (vector) => l2Normalize(vector).map((value) => Number(value.toFixed(6)));
   const normalizedSamples = samples.map(compact);
   const centroid = compact(computeCentroid(normalizedSamples));
   const quality = capture?.quality || {};
-  const liveness = capture?.liveness || {};
   return {
     samples: normalizedSamples,
     centroid,
     quality: {
       intraMin: Number(minSim.toFixed(6)),
       intraMax: Number(maxSim.toFixed(6)),
-      realMedian: Number(quality.min_real ?? liveness.min_real ?? 0) || undefined,
-      liveMedian: Number(quality.min_live ?? liveness.min_live ?? 0) || undefined,
+      minScore: Number.isFinite(Number(quality.min_score)) ? Number(quality.min_score) : undefined,
+      avgLumaMin: Number.isFinite(Number(quality.avg_luma_min)) ? Number(quality.avg_luma_min) : undefined,
     },
   };
 };
@@ -317,10 +325,10 @@ const enrollmentError = (message, status, errorCode, extra = {}) =>
 
 export const updateSelfFaceDescriptor = async (employeeId, values, password, blinkVerified, capture = null, securityMeta = {}) => {
   if (!employeeId) return null;
-  const prepared = normalizeEnrollmentSamples(values, blinkVerified, capture);
   if (typeof password !== "string" || !password)
-    throw attendanceError("Nhập mật khẩu tài khoản để xác nhận đăng ký hoặc thay đổi FaceID.");
+    throw enrollmentError("Nhập mật khẩu tài khoản để xác nhận đăng ký hoặc thay đổi FaceID.", 400, "PASSWORD_REQUIRED");
   await verifySelfFacePassword(employeeId, password);
+  const prepared = normalizeEnrollmentSamples(values, blinkVerified, capture);
 
   const descriptorJson = JSON.stringify({
     model: FACE_STORAGE_MODEL,
@@ -352,7 +360,7 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
             currentUserId: employeeId,
             bestMatchScore: 0,
             matchedEmployeeId: null,
-            thresholdUsed: FACE_ENROLLMENT_CONFIG.duplicateHardThreshold,
+            thresholdUsed: FACE_ENROLLMENT_CONFIG.duplicateThreshold,
             isDuplicate: false,
             intraMin: prepared.quality.intraMin,
             blockedReason: "FACE_ALREADY_ENROLLED",
@@ -387,17 +395,11 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
           intraMin: prepared.quality.intraMin,
           intraMax: prepared.quality.intraMax,
         }));
-        if (duplicate.status === "DUPLICATE_FACE_DETECTED")
+        if (duplicate.isDuplicate)
           throw enrollmentError(
             "Khuôn mặt này đã được đăng ký cho một tài khoản nhân viên khác trong hệ thống.",
             409,
             "DUPLICATE_FACE_DETECTED",
-          );
-        if (duplicate.status === "SIMILAR_FACE_REVIEW_REQUIRED")
-          throw enrollmentError(
-            "Khuôn mặt có độ tương đồng bất thường với dữ liệu đã tồn tại. Vui lòng liên hệ HR/Admin xác minh trực tiếp.",
-            409,
-            "SIMILAR_FACE_REVIEW_REQUIRED",
           );
 
         const withDevice = await hasEmployeeColumn(connection, "device_id");
@@ -405,7 +407,7 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
         const sets = [
           "face_descriptor = ?",
           "face_status = 'ACTIVE'",
-          "face_enrolled_at = NOW()",
+          "face_enrolled_at = DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)",
         ];
         const params = [descriptorJson];
         if (withDevice) {
@@ -418,7 +420,7 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
         }
         params.push(employeeId);
         const [result] = await connection.query(
-          `UPDATE employees SET ${sets.join(", ")} WHERE id = ? AND face_status = 'UNREGISTERED'`,
+          `UPDATE employees SET ${sets.join(", ")} WHERE id = ? AND (face_status = 'UNREGISTERED' OR face_status IS NULL)`,
           params,
         );
         if (result.affectedRows !== 1)
@@ -482,17 +484,11 @@ export const checkRegisteredFaceOwner = async (employeeId, embedding) => {
       isDuplicate: duplicate.isDuplicate,
       status: duplicate.status,
     }));
-    if (duplicate.status === "DUPLICATE_FACE_DETECTED")
+    if (duplicate.isDuplicate)
       throw enrollmentError(
         "Khuôn mặt này đã được đăng ký cho một tài khoản nhân viên khác trong hệ thống.",
         409,
         "DUPLICATE_FACE_DETECTED",
-      );
-    if (duplicate.status === "SIMILAR_FACE_REVIEW_REQUIRED")
-      throw enrollmentError(
-        "Khuôn mặt có độ tương đồng bất thường với dữ liệu đã tồn tại. Vui lòng liên hệ HR/Admin xác minh trực tiếp.",
-        409,
-        "SIMILAR_FACE_REVIEW_REQUIRED",
       );
     return { allowed: true };
   });

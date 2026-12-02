@@ -505,124 +505,62 @@ const showToast = (message, options = {}) => {
 
 const DEBUG_FACE_SCAN = false;
 const FACE_CAPTURE_MODEL = "human-faceres1024-subjectlock-v3";
-const FACE_SAMPLE_COUNT = 5;
-const FACE_ENROLL_CONFIG = {
-  scanIntervalMs: 80,
-  sampleIntervalMs: 180,
-  faceHeightMin: 0.28,
-  faceHeightMax: 0.62,
-  maxYawRad: 12 * Math.PI / 180,
-  maxPitchRad: 15 * Math.PI / 180,
-  maxRollRad: 10 * Math.PI / 180,
-  luminanceMin: 65,
-  luminanceMax: 215,
-  blurScoreMin: 30,
-  realMin: 0.72,
-  liveMin: 0.68,
-  scoreMin: 0.85,
-  emotionScoreMax: 0.28,
-  marMax: 0.14,
-  mouthWidthRatioMax: 0.44,
-  intraScoreMin: 0.84,
-  staticSampleMax: 0.9988,
-  duplicateHardThreshold: 0.72,
-  duplicateWarnThreshold: 0.64,
-};
-const TRACK_CONFIG = {
-  face: {
-    enabled: true,
-    detector: { modelPath: "blazeface.json", maxDetected: 4, rotation: true, minConfidence: 0.45, skipFrames: 0, skipTime: 0 },
-    mesh: { enabled: false }, attention: { enabled: false }, iris: { enabled: false },
-    description: { enabled: false }, antispoof: { enabled: false }, liveness: { enabled: false }, emotion: { enabled: false },
-  },
-  body: { enabled: false },
-  hand: { enabled: false }, object: { enabled: false }, gesture: { enabled: false },
-};
-const RECOGNIZE_CONFIG = {
-  face: {
-    enabled: true,
-    detector: { modelPath: "blazeface.json", maxDetected: 1, rotation: true, minConfidence: 0.5, skipFrames: 0, skipTime: 0 },
-    mesh: { enabled: true }, attention: { enabled: false }, iris: { enabled: true },
-    description: { enabled: true, skipFrames: 0, skipTime: 0 },
-    antispoof: { enabled: true, skipFrames: 0, skipTime: 0 },
-    liveness: { enabled: true, skipFrames: 0, skipTime: 0 }, emotion: { enabled: false },
-  },
-  body: { enabled: false }, hand: { enabled: false }, object: { enabled: false }, gesture: { enabled: true },
-};
-const ENROLL_RECOGNIZE_CONFIG = {
-  ...RECOGNIZE_CONFIG,
-  face: {
-    ...RECOGNIZE_CONFIG.face,
-    emotion: { enabled: true, skipFrames: 0, skipTime: 0 },
-  },
-};
-
-const human = new Human({
-  modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human/models/",
-  cacheSensitivity: 0,
-  face: {
-    enabled: true, detector: { maxDetected: 2, rotation: true }, mesh: { enabled: true },
-    iris: { enabled: true }, description: { enabled: true, skipFrames: 0, skipTime: 0 }, antispoof: { enabled: true, skipFrames: 0, skipTime: 0 }, liveness: { enabled: true, skipFrames: 0, skipTime: 0 },
-    emotion: { enabled: false }
-  },
-  body: { enabled: false }, hand: { enabled: false }, object: { enabled: false }, gesture: { enabled: true },
-});
-
-const FACE_ENROLL_FAST_CONFIG = Object.freeze({
-  sampleCount: 3,
-  scanIntervalMs: 40,
-  frameIntervalMs: 200,
-  timeoutMs: 15000,
+const FACE_ENROLL_SAMPLE_COUNT = 3;
+const FACE_ENROLL_CONFIG = Object.freeze({
   canvasWidth: 320,
   canvasHeight: 240,
-  scoreMin: 0.85,
+  sampleCount: FACE_ENROLL_SAMPLE_COUNT,
+  sampleIntervalMs: 200,
+  timeoutMs: 25000,
+  minFaceScore: 0.85,
   maxYawRad: 0.25,
   maxPitchRad: 0.25,
   maxRollRad: 0.25,
-  luminanceMin: 75,
-  luminanceMax: 230,
-  faceHeightMin: 0.25,
-  faceHeightMax: 0.75,
-  faceWidthMin: 0.18,
-  roi: { x: 0.12, y: 0.04, w: 0.76, h: 0.92 },
+  roi: Object.freeze({ xMin: 0.18, xMax: 0.82, yMin: 0.1, yMax: 0.9 }),
+  faceHeightMinRatio: 0.28,
+  faceHeightMaxRatio: 0.78,
+  avgLumaMin: 75,
+  avgLumaMax: 225,
+  blownOutMaxRatio: 0.22,
   intraMin: 0.82,
-  staticSampleMax: 0.9988,
+  vectorDimension: 1024,
 });
+
 const FACE_ENROLL_HUMAN_CONFIG = {
-  modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human/models/",
   backend: "webgl",
+  modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human/models/",
   cacheSensitivity: 0,
-  filter: { enabled: false },
+  deallocate: true,
+  filter: { enabled: false, equalization: false },
   face: {
     enabled: true,
-    detector: { modelPath: "blazeface.json", maxDetected: 1, rotation: true, minConfidence: 0.6, skipFrames: 0, skipTime: 0 },
-    mesh: { enabled: true },
+    detector: {
+      modelPath: "blazeface.json",
+      maxDetected: 2,
+      rotation: true,
+      minConfidence: 0.65,
+      return: false,
+      skipFrames: 0,
+      skipTime: 0,
+    },
+    mesh: { enabled: true, skipFrames: 0, skipTime: 0 },
     description: { enabled: true, skipFrames: 0, skipTime: 0 },
-    iris: { enabled: false },
     attention: { enabled: false },
+    iris: { enabled: false },
+    emotion: { enabled: false },
+    age: { enabled: false },
+    gender: { enabled: false },
     antispoof: { enabled: false },
     liveness: { enabled: false },
-    emotion: { enabled: false },
   },
   body: { enabled: false },
   hand: { enabled: false },
   object: { enabled: false },
   gesture: { enabled: false },
-};
-const enrollHuman = new Human(FACE_ENROLL_HUMAN_CONFIG);
-let enrollHumanPromise;
-const ensureEnrollHuman = async () => {
-  if (!enrollHumanPromise)
-    enrollHumanPromise = (async () => {
-      await enrollHuman.load();
-      await enrollHuman.warmup();
-    })().catch((error) => {
-      enrollHumanPromise = null;
-      throw error;
-    });
-  await enrollHumanPromise;
+  segmentation: { enabled: false },
 };
 
+const human = new Human(FACE_ENROLL_HUMAN_CONFIG);
 let faceModelPromise;
 let faceEnrollStream = null;
 let faceEnrollDescriptor = null;
@@ -641,25 +579,29 @@ const stopFaceEnrollStream = () => {
   if (video) video.srcObject = null;
 };
 
-const setFaceEnrollProgress = (count = 0, total = FACE_ENROLL_FAST_CONFIG.sampleCount, visible = true) => {
-  const wrap = document.getElementById("faceEnrollProgressWrap");
-  const bar = document.getElementById("faceEnrollProgressBar");
-  const text = document.getElementById("faceEnrollProgressText");
-  if (wrap) {
-    wrap.classList.toggle("hidden", !visible);
-    if (visible) wrap.classList.remove("hidden");
+const setFaceEnrollProgress = (count, total = FACE_ENROLL_SAMPLE_COUNT) => {
+  const safeCount = Math.max(0, Math.min(total, Number(count) || 0));
+  const pct = Math.round((safeCount / total) * 100);
+  const label = `${safeCount}/${total}`;
+  const textEl = document.getElementById("faceEnrollProgressText");
+  const badgeEl = document.getElementById("faceEnrollProgressBadge");
+  const barEl = document.getElementById("faceEnrollProgressBar");
+  if (textEl) textEl.textContent = label;
+  if (badgeEl) {
+    badgeEl.textContent = label;
+    badgeEl.className = `absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 rounded-full px-3 py-0.5 text-xs font-bold text-white backdrop-blur-sm ${
+      safeCount >= total ? "bg-emerald-600/90" : safeCount > 0 ? "bg-sky-600/85" : "bg-black/70"
+    }`;
   }
-  const safeTotal = Math.max(1, Number(total) || FACE_ENROLL_FAST_CONFIG.sampleCount);
-  const safeCount = Math.min(safeTotal, Math.max(0, Number(count) || 0));
-  if (bar) bar.style.width = `${Math.round((safeCount / safeTotal) * 100)}%`;
-  if (text) text.textContent = `${safeCount}/${safeTotal}`;
+  if (barEl) barEl.style.width = `${pct}%`;
 };
 
 const closeFaceEnrollModal = () => {
   faceEnrollSession++;
   stopFaceEnrollStream();
   faceEnrollDescriptor = null;
-  setFaceEnrollProgress(0, FACE_ENROLL_FAST_CONFIG.sampleCount, false);
+  setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
+  document.getElementById("faceEnrollProgressWrap")?.classList.add("hidden");
   const password = document.getElementById("faceEnrollPassword");
   if (password) password.value = "";
   const modal = document.getElementById("modal-faceid-enroll");
@@ -680,751 +622,435 @@ const setFaceEnrollStatus = (text, hint) => {
 };
 
 export const ensureFaceModels = async () => {
-  if (!faceModelPromise) faceModelPromise = (async () => { await human.load(); await human.warmup(); })().catch(error => { faceModelPromise = null; throw error; });
+  if (!faceModelPromise) {
+    faceModelPromise = (async () => {
+      await human.load();
+      await human.warmup();
+    })().catch((error) => {
+      faceModelPromise = null;
+      throw error;
+    });
+  }
   await faceModelPromise;
 };
 
-let faceEnrollModelPromise;
-let faceWarmupPromise;
-const ensureEnrollFaceModels = async () => {
-  await ensureFaceModels();
-  if (!faceEnrollModelPromise) faceEnrollModelPromise = human.load(ENROLL_RECOGNIZE_CONFIG).catch(error => {
-    faceEnrollModelPromise = null;
-    throw error;
-  });
-  await faceEnrollModelPromise;
-  if (!faceWarmupPromise) faceWarmupPromise = human.warmup(ENROLL_RECOGNIZE_CONFIG).catch(() => undefined);
-  await faceWarmupPromise;
-};
+const ensureEnrollFaceModels = () => ensureFaceModels();
 
 const vectorSimilarity = (a, b) => {
   if (!a || !b || a.length !== b.length) return -1;
-  const norm = Math.hypot(...a) * Math.hypot(...b);
-  return norm ? a.reduce((sum, value, index) => sum + value * b[index], 0) / norm : -1;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA * normB);
+  return denom > 1e-10 ? dot / denom : -1;
 };
-const eyeRatio = face => {
-  const distance = (a, b) => a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : NaN;
-  const mesh = face.mesh || [];
-  const eye = indices => {
-    const [a, b, c, d, e, f] = indices.map(index => mesh[index]);
+
+const eyeRatio = (face) => {
+  const distance = (a, b) => (a && b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : NaN);
+  const mesh = face?.mesh || [];
+  const eye = (indices) => {
+    const [a, b, c, d, e, f] = indices.map((index) => mesh[index]);
     return (distance(b, f) + distance(c, e)) / (2 * distance(a, d));
   };
   const meshRatios = [eye([33, 160, 158, 133, 153, 144]), eye([362, 385, 387, 263, 373, 380])];
   if (meshRatios.every(Number.isFinite)) return (meshRatios[0] + meshRatios[1]) / 2;
-  const ratios = ["left", "right"].map(side => {
-    const upper = face.annotations?.[`${side}EyeUpper0`], lower = face.annotations?.[`${side}EyeLower0`];
-    if (!upper?.length || !lower?.length) return NaN;
-    const width = Math.max(...[...upper, ...lower].map(p => p[0])) - Math.min(...[...upper, ...lower].map(p => p[0]));
-    return Math.abs(upper.reduce((sum, p) => sum + p[1], 0) / upper.length - lower.reduce((sum, p) => sum + p[1], 0) / lower.length) / width;
-  });
-  return ratios.every(Number.isFinite) ? (ratios[0] + ratios[1]) / 2 : NaN;
+  return NaN;
 };
+
 export const detectEyeBlink = (face, gestures, state = {}, now = performance.now()) => {
   const ear = eyeRatio(face);
-  const blinkGesture = (gestures || []).some(item => /blink (left|right) eye/i.test(typeof item === "string" ? item : item.gesture || ""));
+  const blinkGesture = (gestures || []).some((item) =>
+    /blink (left|right) eye/i.test(typeof item === "string" ? item : item.gesture || ""),
+  );
   if (ear > 0.23 && !state.closedAt) state.open = true;
   if (state.open && (ear < 0.175 || blinkGesture) && !state.closedAt) state.closedAt = now;
-  if (state.closedAt && now - state.closedAt > 900) { state.closedAt = null; state.open = false; }
+  if (state.closedAt && now - state.closedAt > 900) {
+    state.closedAt = null;
+    state.open = false;
+  }
   if (state.closedAt && ear > 0.22 && !blinkGesture) {
     const duration = now - state.closedAt;
-    state.closedAt = null; state.open = true;
+    state.closedAt = null;
+    state.open = true;
     return duration >= 60 && duration <= 900;
   }
   return false;
 };
 
-const mouthMetrics = (face) => {
-  const mesh = face?.mesh;
-  if (!Array.isArray(mesh)) return null;
-  const distance = (first, second) => first && second ? Math.hypot(first[0] - second[0], first[1] - second[1]) : NaN;
-  const mouthWidth = distance(mesh[61], mesh[291]);
-  const lipGap = distance(mesh[13], mesh[14]);
-  const jawWidth = distance(mesh[234], mesh[454]);
-  if (![mouthWidth, lipGap, jawWidth].every(Number.isFinite) || mouthWidth <= 0 || jawWidth <= 0) return null;
-  return { mar: lipGap / mouthWidth, mouthWidthRatio: mouthWidth / jawWidth };
-};
+const nextAnimationFrame = () =>
+  new Promise((resolve) => window.requestAnimationFrame(resolve));
 
-const evaluateNeutralFace = (face) => {
-  const mouth = mouthMetrics(face);
-  if (!mouth) return { ok: false, message: "Giữ khuôn mặt tự nhiên, không cười khi kích hoạt", mar: 0, mouthWidthRatio: 0, emotion: null };
-  if (mouth.mar > FACE_ENROLL_CONFIG.marMax || mouth.mouthWidthRatio > FACE_ENROLL_CONFIG.mouthWidthRatioMax)
-    return { ok: false, message: "Giữ khuôn mặt tự nhiên, không cười khi kích hoạt", mar: mouth.mar, mouthWidthRatio: mouth.mouthWidthRatio, emotion: null };
-  const emotions = Array.isArray(face?.emotion) ? face.emotion : [];
-  const dominant = emotions.reduce((best, item) => {
-    const score = Number(item?.score || 0);
-    return !best || score > best.score ? { name: item?.emotion || item?.name || "", score } : best;
-  }, null);
-  const blocked = emotions.find(item => {
-    const name = item?.emotion || item?.name || "";
-    return ["happy", "surprised", "angry", "disgust"].includes(name) && Number(item?.score || 0) > FACE_ENROLL_CONFIG.emotionScoreMax;
-  });
-  if (blocked || (dominant && dominant.name && dominant.name !== "neutral" && dominant.score > 0.35))
-    return { ok: false, message: "Giữ khuôn mặt tự nhiên, không cười khi kích hoạt", mar: mouth.mar, mouthWidthRatio: mouth.mouthWidthRatio, emotion: dominant?.name || "non-neutral" };
-  return { ok: true, message: "", mar: mouth.mar, mouthWidthRatio: mouth.mouthWidthRatio, emotion: dominant?.name || "neutral" };
-};
-
-const detectEnrollmentBlink = (face, gestures, state, now) => {
-  const ear = eyeRatio(face);
-  const blinkGesture = (gestures || []).some(item => /blink (left|right) eye/i.test(typeof item === "string" ? item : item.gesture || ""));
-  if (!state.baselineEars) state.baselineEars = [];
-  if (!state.blinkState) state.blinkState = {};
-  if (Number.isFinite(ear) && ear > 0.12 && !blinkGesture && state.baselineEars.length < FACE_ENROLL_CONFIG.baselineEarFrames)
-    state.baselineEars.push(ear);
-  if (!state.baselineEAR && state.baselineEars.length >= FACE_ENROLL_CONFIG.baselineEarFrames)
-    state.baselineEAR = median(state.baselineEars);
-  const ratio = state.baselineEAR ? ear / state.baselineEAR : null;
-  const closeSignal = blinkGesture || (ratio !== null && ratio < FACE_ENROLL_CONFIG.blinkCloseRatio);
-  const openSignal = !blinkGesture && (ratio !== null
-    ? ratio >= FACE_ENROLL_CONFIG.blinkOpenRatio
-    : Number.isFinite(ear) && ear > 0.22);
-  if (state.blinkState.closedAt && !openSignal) {
-    if (now - state.blinkState.closedAt > FACE_ENROLL_CONFIG.blinkMaxMs) state.blinkState.closedAt = null;
-    return false;
+const computeFaceBrightness = (ctx, box, canvasWidth, canvasHeight) => {
+  const sx = Math.max(0, Math.floor(box[0]));
+  const sy = Math.max(0, Math.floor(box[1]));
+  const sw = Math.max(1, Math.min(canvasWidth - sx, Math.ceil(box[2])));
+  const sh = Math.max(1, Math.min(canvasHeight - sy, Math.ceil(box[3])));
+  const data = ctx.getImageData(sx, sy, sw, sh).data;
+  const totalPixels = sw * sh;
+  let sumLuma = 0;
+  let blownOut = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const luma = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+    sumLuma += luma;
+    if (luma >= 245) blownOut += 1;
   }
-  if (!state.blinkState.closedAt && (state.baselineEAR || blinkGesture) && closeSignal) {
-    state.blinkState.closedAt = now;
-    return false;
+  return {
+    avgLuma: totalPixels > 0 ? sumLuma / totalPixels : 0,
+    blownOutRatio: totalPixels > 0 ? blownOut / totalPixels : 0,
+  };
+};
+
+const evaluateEnrollFrameQuality = (result, offCtx) => {
+  const {
+    canvasWidth,
+    canvasHeight,
+    minFaceScore,
+    maxYawRad,
+    maxPitchRad,
+    maxRollRad,
+    roi,
+    faceHeightMinRatio,
+    faceHeightMaxRatio,
+    avgLumaMin,
+    avgLumaMax,
+    blownOutMaxRatio,
+    vectorDimension,
+  } = FACE_ENROLL_CONFIG;
+
+  const faces = (result?.face || []).filter((f) => Array.isArray(f?.box) && Number(f.score ?? f.faceScore ?? 0) >= 0.45);
+  if (faces.length === 0) {
+    return { ok: false, reason: "NO_FACE", message: "Đưa khuôn mặt vào khung trung tâm" };
   }
-  if (state.blinkState.closedAt && openSignal) {
-    const duration = now - state.blinkState.closedAt;
-    state.blinkState.closedAt = null;
-    return duration >= FACE_ENROLL_CONFIG.blinkMinMs && duration <= FACE_ENROLL_CONFIG.blinkMaxMs;
+  if (faces.length > 1) {
+    return { ok: false, reason: "MULTIPLE_FACES", message: "Chỉ 1 người trong khung hình khi đăng ký" };
   }
-  return false;
-};
 
-const evaluateEnrollmentFraming = (subject, width, height) => {
-  const box = subject?.faceBox;
-  if (!box) return { ok: false, message: "Đưa mặt vào giữa khung", faceHeightRatio: 0 };
-  const faceHeightRatio = box[3] / height;
-  const centerX = box[0] + box[2] / 2;
-  const centerY = box[1] + box[3] / 2;
-  const insideGuide = centerX > width * 0.3 && centerX < width * 0.7 && centerY > height * 0.16 && centerY < height * 0.78;
-  if (!insideGuide) return { ok: false, message: "Đưa mặt vào giữa khung", faceHeightRatio };
-  if (faceHeightRatio < FACE_ENROLL_CONFIG.faceHeightMin) return { ok: false, message: "Lại gần hơn một chút", faceHeightRatio };
-  if (faceHeightRatio > FACE_ENROLL_CONFIG.faceHeightMax) return { ok: false, message: "Lùi ra một chút", faceHeightRatio };
-  return { ok: true, message: "", faceHeightRatio };
-};
-
-const meanVector = (vectors) => vectors[0].map((_, index) =>
-  vectors.reduce((sum, vector) => sum + vector[index], 0) / vectors.length
-);
-
-const boxCenter = (box) => [box[0] + box[2] / 2, box[1] + box[3] / 2];
-
-const median = values => {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.floor(sorted.length / 2)];
-};
-const percentile = (values, fraction) => {
-  if (!values.length) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * fraction))];
-};
-
-const boxIoU = (a, b) => {
-  const intersectionWidth = Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]));
-  const intersectionHeight = Math.max(0, Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]));
-  const intersection = intersectionWidth * intersectionHeight;
-  const union = a[2] * a[3] + b[2] * b[3] - intersection;
-  return union > 0 ? intersection / union : 0;
-};
-
-const expandBox = (box, factor, width, height) => {
-  const [x, y, w, h] = box;
-  const left = Math.max(0, x - w * (factor - 1) / 2);
-  const top = Math.max(0, y - h * (factor - 1) / 2);
-  return [left, top, Math.min(width - left, w * factor), Math.min(height - top, h * factor)];
-};
-
-const cropMetrics = (context, size) => {
-  const pixels = context.getImageData(0, 0, size, size).data;
-  const gray = new Float32Array(size * size);
-  let brightness = 0;
-  for (let index = 0, pixel = 0; index < gray.length; index++, pixel += 4) {
-    gray[index] = 0.2126 * pixels[pixel] + 0.7152 * pixels[pixel + 1] + 0.0722 * pixels[pixel + 2];
-    brightness += gray[index];
+  const face = faces[0];
+  const faceScore = Number(face.score ?? face.faceScore ?? 0);
+  const box = face.box;
+  if (!Number.isFinite(faceScore) || faceScore < minFaceScore) {
+    return { ok: false, reason: "LOW_SCORE", face, faceScore, box, message: "Khuôn mặt chưa đủ rõ, nhìn thẳng vào camera" };
   }
-  let sum = 0;
-  let sumSquares = 0;
-  let count = 0;
-  for (let y = 1; y < size - 1; y++) {
-    for (let x = 1; x < size - 1; x++) {
-      const index = y * size + x;
-      const laplacian = 4 * gray[index] - gray[index - 1] - gray[index + 1] - gray[index - size] - gray[index + size];
-      sum += laplacian;
-      sumSquares += laplacian * laplacian;
-      count++;
-    }
+
+  const roiLeft = canvasWidth * roi.xMin;
+  const roiRight = canvasWidth * roi.xMax;
+  const roiTop = canvasHeight * roi.yMin;
+  const roiBottom = canvasHeight * roi.yMax;
+  const [bx, by, bw, bh] = box;
+  const heightRatio = bh / canvasHeight;
+
+  if (heightRatio < faceHeightMinRatio) {
+    return { ok: false, reason: "TOO_FAR", face, faceScore, box, message: "Lại gần camera hơn một chút" };
   }
-  const mean = sum / count;
-  return { brightness: brightness / gray.length, sharpness: Math.max(0, sumSquares / count - mean * mean) };
+  if (heightRatio > faceHeightMaxRatio) {
+    return { ok: false, reason: "TOO_CLOSE", face, faceScore, box, message: "Lùi ra xa camera một chút" };
+  }
+  if (bx < roiLeft || bx + bw > roiRight || by < roiTop || by + bh > roiBottom) {
+    return { ok: false, reason: "OUT_OF_ROI", face, faceScore, box, message: "Đưa khuôn mặt nằm gọn trong khung trung tâm" };
+  }
+
+  const angle = face.rotation?.angle;
+  const yaw = Number(angle?.yaw);
+  const pitch = Number(angle?.pitch);
+  const roll = Number(angle?.roll);
+  if (
+    !Number.isFinite(yaw) ||
+    !Number.isFinite(pitch) ||
+    !Number.isFinite(roll) ||
+    Math.abs(yaw) > maxYawRad ||
+    Math.abs(pitch) > maxPitchRad ||
+    Math.abs(roll) > maxRollRad
+  ) {
+    return {
+      ok: false,
+      reason: "BAD_POSE",
+      face,
+      faceScore,
+      box,
+      yaw,
+      pitch,
+      roll,
+      message: "Giữ đầu thẳng, không nghiêng hoặc xoay mặt",
+    };
+  }
+
+  const { avgLuma, blownOutRatio } = computeFaceBrightness(offCtx, box, canvasWidth, canvasHeight);
+  if (avgLuma < avgLumaMin) {
+    return {
+      ok: false,
+      reason: "TOO_DARK",
+      face,
+      faceScore,
+      box,
+      yaw,
+      pitch,
+      roll,
+      avgLuma,
+      message: "Thiếu sáng, vui lòng hướng mặt về nguồn sáng",
+    };
+  }
+  if (avgLuma > avgLumaMax || blownOutRatio > blownOutMaxRatio) {
+    return {
+      ok: false,
+      reason: "OVEREXPOSED",
+      face,
+      faceScore,
+      box,
+      yaw,
+      pitch,
+      roll,
+      avgLuma,
+      message: "Ánh sáng quá chói / ngược sáng, vui lòng điều chỉnh",
+    };
+  }
+
+  const rawEmbedding = face.embedding;
+  if (
+    !rawEmbedding ||
+    rawEmbedding.length !== vectorDimension ||
+    Array.from(rawEmbedding).some((v) => typeof v !== "number" || !Number.isFinite(v))
+  ) {
+    return {
+      ok: false,
+      reason: "NO_EMBEDDING",
+      face,
+      faceScore,
+      box,
+      yaw,
+      pitch,
+      roll,
+      avgLuma,
+      message: "Đang trích xuất đặc trưng khuôn mặt...",
+    };
+  }
+
+  return {
+    ok: true,
+    face,
+    faceScore,
+    box,
+    yaw,
+    pitch,
+    roll,
+    avgLuma,
+    embedding: Array.from(rawEmbedding),
+  };
 };
 
-const averageLuma = (context, width, height) => {
-  const pixels = context.getImageData(0, 0, width, height).data;
-  let sum = 0;
-  let count = 0;
-  for (let index = 0; index < pixels.length; index += 16) {
-    sum += 0.2126 * pixels[index] + 0.7152 * pixels[index + 1] + 0.0722 * pixels[index + 2];
-    count++;
-  }
-  return count ? sum / count : 0;
-};
-
-const buildFastEnrollCapture = (stats, samples) => ({
-  model: FACE_CAPTURE_MODEL,
-  face_only: true,
-  samples,
-  quality: {
-    min_score: stats.minScore,
-    brightness_min: stats.brightnessMin,
-    brightness_max: stats.brightnessMax,
-    min_face_width: stats.minFaceWidth,
-    max_abs_yaw: stats.maxAbsYaw,
-    max_abs_pitch: stats.maxAbsPitch,
-    max_abs_roll: stats.maxAbsRoll,
-  },
-  liveness: { blink_verified: false, blink_count: 0 },
-  subject: { locked: true, stable_frames: samples, max_speed: 0, rejected_moving_persons: 0 },
-});
-
-const drawEnrollGuide = (canvas, video, faceBox, valid, note) => {
-  if (!canvas || !video?.videoWidth || !video.clientWidth) return;
+const drawFaceEnrollOverlay = (canvas, video, evalResult, streakCount, totalCount) => {
+  if (!canvas || !video.clientWidth || !video.clientHeight) return;
   const width = video.clientWidth;
   const height = video.clientHeight;
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
   }
-  const context = canvas.getContext("2d");
-  const cfg = FACE_ENROLL_FAST_CONFIG;
-  context.clearRect(0, 0, width, height);
-  const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
-  const offsetX = (width - video.videoWidth * scale) / 2;
-  const offsetY = (height - video.videoHeight * scale) / 2;
-  const displayBox = (box) => {
-    const nx = box[0] / cfg.canvasWidth;
-    const ny = box[1] / cfg.canvasHeight;
-    const nw = box[2] / cfg.canvasWidth;
-    const nh = box[3] / cfg.canvasHeight;
-    return [offsetX + (1 - nx - nw) * video.videoWidth * scale, offsetY + ny * video.videoHeight * scale, nw * video.videoWidth * scale, nh * video.videoHeight * scale];
-  };
-  const roi = displayBox([cfg.canvasWidth * cfg.roi.x, cfg.canvasHeight * cfg.roi.y, cfg.canvasWidth * cfg.roi.w, cfg.canvasHeight * cfg.roi.h]);
-  context.lineWidth = 2;
-  context.setLineDash([8, 6]);
-  context.strokeStyle = valid ? "rgba(52, 211, 153, 0.95)" : "rgba(251, 191, 36, 0.9)";
-  context.strokeRect(roi[0], roi[1], roi[2], roi[3]);
-  if (faceBox) {
-    const face = displayBox(faceBox);
-    context.setLineDash([]);
-    context.strokeStyle = valid ? "rgba(52, 211, 153, 1)" : "rgba(248, 113, 113, 0.95)";
-    context.strokeRect(face[0], face[1], face[2], face[3]);
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, width, height);
+
+  const ringColor =
+    streakCount >= totalCount
+      ? "rgba(34, 197, 94, 1)"
+      : evalResult?.ok
+        ? "rgba(56, 189, 248, 0.95)"
+        : "rgba(251, 191, 36, 0.9)";
+
+  const cameraWrap = document.getElementById("faceEnrollCameraStep");
+  if (cameraWrap) cameraWrap.style.borderColor = ringColor;
+
+  const { canvasWidth, canvasHeight } = FACE_ENROLL_CONFIG;
+  const scale = Math.max(width / canvasWidth, height / canvasHeight);
+  const offsetX = (width - canvasWidth * scale) / 2;
+  const offsetY = (height - canvasHeight * scale) / 2;
+  const toDisplayBox = (box) => [
+    offsetX + (canvasWidth - box[0] - box[2]) * scale,
+    offsetY + box[1] * scale,
+    box[2] * scale,
+    box[3] * scale,
+  ];
+
+  ctx.save();
+  // Khung oval mảnh căn giữa gọn vừa khuôn mặt
+  ctx.lineWidth = 2;
+  ctx.setLineDash(evalResult?.ok ? [] : [6, 5]);
+  ctx.strokeStyle = ringColor;
+  ctx.beginPath();
+  ctx.ellipse(width / 2, height / 2, width * 0.42, height * 0.43, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (evalResult?.box) {
+    const [fx, fy, fw, fh] = toDisplayBox(evalResult.box);
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = evalResult.ok ? "rgba(52, 211, 153, 0.9)" : "rgba(248, 113, 113, 0.85)";
+    ctx.strokeRect(fx, fy, fw, fh);
   }
-  context.setLineDash([]);
-  if (note) {
-    context.font = "600 12px sans-serif";
-    const textWidth = context.measureText(note).width;
-    const left = Math.max(0, (width - textWidth - 20) / 2);
-    context.fillStyle = "rgba(0, 0, 0, 0.68)";
-    context.fillRect(left, height - 34, textWidth + 20, 26);
-    context.fillStyle = "rgba(255, 255, 255, 0.96)";
-    context.fillText(note, left + 10, height - 16);
-  }
+  ctx.restore();
 };
 
-const captureEnrollFrames = async (video, { onProgress = () => { }, onStage = () => { }, isActive = () => true } = {}) => {
-  await ensureEnrollHuman();
-  const cfg = FACE_ENROLL_FAST_CONFIG;
-  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  const canvas = document.createElement("canvas");
-  canvas.width = cfg.canvasWidth;
-  canvas.height = cfg.canvasHeight;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  const guide = document.getElementById("faceEnrollOverlay");
+const runFastFaceEnrollCapture = async (
+  video,
+  {
+    onProgress = () => { },
+    onStage = () => { },
+    isActive = () => true,
+    timeoutMs = FACE_ENROLL_CONFIG.timeoutMs,
+  } = {},
+) => {
+  await ensureEnrollFaceModels();
+  const host = video.parentElement;
   video.style.transform = "scaleX(-1)";
-  const state = {
-    samples: [],
-    lastAccepted: 0,
-    stats: { minScore: Infinity, brightnessMin: Infinity, brightnessMax: -Infinity, minFaceWidth: Infinity, maxAbsYaw: 0, maxAbsPitch: 0, maxAbsRoll: 0 },
+  const guide = host?.querySelector("#faceEnrollOverlay, canvas[data-face-guide]");
+
+  // Offscreen 320x240 canvas for high-FPS WebGL inference
+  const offscreen = document.createElement("canvas");
+  offscreen.width = FACE_ENROLL_CONFIG.canvasWidth;
+  offscreen.height = FACE_ENROLL_CONFIG.canvasHeight;
+  const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
+
+  const total = FACE_ENROLL_CONFIG.sampleCount;
+  let streakSamples = [];
+  let lastSampleAt = 0;
+  let stats = {
+    minScore: null,
+    avgLumaMin: null,
+    avgLumaMax: null,
+    maxYawRad: 0,
+    maxPitchRad: 0,
+    maxRollRad: 0,
   };
-  const reset = () => {
-    state.samples = [];
-    state.lastAccepted = 0;
-    onProgress(0, cfg.sampleCount);
+
+  const resetStreak = (message) => {
+    if (streakSamples.length > 0) {
+      streakSamples = [];
+      lastSampleAt = 0;
+      stats = {
+        minScore: null,
+        avgLumaMin: null,
+        avgLumaMax: null,
+        maxYawRad: 0,
+        maxPitchRad: 0,
+        maxRollRad: 0,
+      };
+      onProgress(0, total);
+    }
+    if (message) onStage(message);
   };
-  const deadline = performance.now() + cfg.timeoutMs;
-  onProgress(0, cfg.sampleCount);
+
+  onProgress(0, total);
+  const deadline = performance.now() + timeoutMs;
+
   try {
     while (performance.now() < deadline) {
+      await nextAnimationFrame();
       if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
-      context.drawImage(video, 0, 0, cfg.canvasWidth, cfg.canvasHeight);
-      const result = await enrollHuman.detect(canvas);
+      if (!video.videoWidth || !video.videoHeight) continue;
+
+      const cycleStart = performance.now();
+      offCtx.drawImage(video, 0, 0, offscreen.width, offscreen.height);
+      const result = await human.detect(offscreen);
       if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
-      const faces = result.face || [];
-      const face = faces.length === 1 ? faces[0] : null;
-      const box = face?.box;
-      const angle = face?.rotation?.angle;
-      const embedding = face?.embedding;
-      const luma = face ? averageLuma(context, cfg.canvasWidth, cfg.canvasHeight) : 0;
-      const faceHeight = (box?.[3] || 0) / cfg.canvasHeight;
-      const faceWidth = (box?.[2] || 0) / cfg.canvasWidth;
-      const { x: roiX, y: roiY, w: roiW, h: roiH } = cfg.roi;
-      const insideRoi = Boolean(box)
-        && box[0] / cfg.canvasWidth >= roiX
-        && box[1] / cfg.canvasHeight >= roiY
-        && (box[0] + box[2]) / cfg.canvasWidth <= roiX + roiW
-        && (box[1] + box[3]) / cfg.canvasHeight <= roiY + roiH;
-      let message = "";
-      if (faces.length > 1) message = "Chỉ để một khuôn mặt trong khung hình.";
-      else if (!face) message = "Đưa khuôn mặt vào khung hình.";
-      else if (Number(face.score) < cfg.scoreMin) message = "Đang nhận diện khuôn mặt...";
-      else if (!insideRoi) message = "Đưa khuôn mặt vào giữa khung.";
-      else if (faceHeight < cfg.faceHeightMin) message = "Lại gần camera hơn.";
-      else if (faceHeight > cfg.faceHeightMax) message = "Lùi ra xa camera một chút.";
-      else if (faceWidth < cfg.faceWidthMin) message = "Giữ khuôn mặt rõ hơn.";
-      else if (!angle) message = "Nhìn thẳng vào camera.";
-      else if (Math.abs(angle.yaw) > cfg.maxYawRad || Math.abs(angle.pitch) > cfg.maxPitchRad || Math.abs(angle.roll) > cfg.maxRollRad) message = "Nhìn thẳng vào camera.";
-      else if (luma < cfg.luminanceMin) message = "Thiếu sáng, hãy hướng mặt về nguồn sáng.";
-      else if (luma > cfg.luminanceMax) message = "Ánh sáng quá chói hoặc ngược sáng.";
-      else if (!Array.isArray(embedding) || embedding.length !== 1024) message = "Mô hình nhận diện chưa sẵn sàng, vui lòng đợi.";
-      const valid = !message;
-      drawEnrollGuide(guide, video, box, valid, message || `Đang lấy mẫu ${state.samples.length + 1}/${cfg.sampleCount}`);
-      if (!valid) {
-        reset();
-        onStage(message);
-        await wait(cfg.scanIntervalMs);
+
+      const evaluation = evaluateEnrollFrameQuality(result, offCtx);
+      if (DEBUG_FACE_SCAN) {
+        console.log("[FACE_ENROLL_FRAME]", JSON.stringify({
+          ms: Math.round(performance.now() - cycleStart),
+          ok: evaluation.ok,
+          reason: evaluation.reason || "OK",
+          score: evaluation.faceScore ? Number(evaluation.faceScore.toFixed(3)) : null,
+          luma: evaluation.avgLuma ? Number(evaluation.avgLuma.toFixed(1)) : null,
+          streak: streakSamples.length,
+        }));
+      }
+
+      if (!evaluation.ok) {
+        resetStreak(evaluation.message);
+        drawFaceEnrollOverlay(guide, video, evaluation, 0, total, evaluation.message);
         continue;
       }
+
       const now = performance.now();
-      if (now - state.lastAccepted < cfg.frameIntervalMs) {
-        onStage(`Giữ yên... ${state.samples.length}/${cfg.sampleCount}`);
-        await wait(20);
-        continue;
-      }
-      state.samples.push(Array.from(embedding));
-      state.lastAccepted = now;
-      state.stats.minScore = Math.min(state.stats.minScore, Number(face.score));
-      state.stats.brightnessMin = Math.min(state.stats.brightnessMin, luma);
-      state.stats.brightnessMax = Math.max(state.stats.brightnessMax, luma);
-      state.stats.minFaceWidth = Math.min(state.stats.minFaceWidth, box[2]);
-      state.stats.maxAbsYaw = Math.max(state.stats.maxAbsYaw, Math.abs(angle.yaw));
-      state.stats.maxAbsPitch = Math.max(state.stats.maxAbsPitch, Math.abs(angle.pitch));
-      state.stats.maxAbsRoll = Math.max(state.stats.maxAbsRoll, Math.abs(angle.roll));
-      if (state.samples.length >= 2) {
-        let minSim = 1;
-        for (let i = 0; i < state.samples.length; i++) {
-          for (let j = i + 1; j < state.samples.length; j++) minSim = Math.min(minSim, vectorSimilarity(state.samples[i], state.samples[j]));
-        }
-        if (minSim < cfg.intraMin) {
-          reset();
-          onStage("Mẫu chưa đồng nhất, giữ yên và quét lại.");
-          await wait(cfg.scanIntervalMs);
+      if (streakSamples.length === 0 || now - lastSampleAt >= FACE_ENROLL_CONFIG.sampleIntervalMs) {
+        if (
+          streakSamples.length > 0 &&
+          vectorSimilarity(evaluation.embedding, streakSamples[0]) < FACE_ENROLL_CONFIG.intraMin
+        ) {
+          resetStreak("Khuôn mặt chưa ổn định, vui lòng giữ yên nhìn thẳng");
+          drawFaceEnrollOverlay(guide, video, evaluation, 0, total, "Giữ yên nhìn thẳng vào camera");
           continue;
         }
-      }
-      onProgress(state.samples.length, cfg.sampleCount);
-      if (state.samples.length === cfg.sampleCount) {
-        let maxSim = -1;
-        for (let i = 0; i < state.samples.length; i++) {
-          for (let j = i + 1; j < state.samples.length; j++) maxSim = Math.max(maxSim, vectorSimilarity(state.samples[i], state.samples[j]));
+
+        streakSamples.push(evaluation.embedding);
+        lastSampleAt = now;
+        stats.minScore = stats.minScore === null ? evaluation.faceScore : Math.min(stats.minScore, evaluation.faceScore);
+        stats.avgLumaMin = stats.avgLumaMin === null ? evaluation.avgLuma : Math.min(stats.avgLumaMin, evaluation.avgLuma);
+        stats.avgLumaMax = stats.avgLumaMax === null ? evaluation.avgLuma : Math.max(stats.avgLumaMax, evaluation.avgLuma);
+        stats.maxYawRad = Math.max(stats.maxYawRad, Math.abs(evaluation.yaw));
+        stats.maxPitchRad = Math.max(stats.maxPitchRad, Math.abs(evaluation.pitch));
+        stats.maxRollRad = Math.max(stats.maxRollRad, Math.abs(evaluation.roll));
+
+        onProgress(streakSamples.length, total);
+        const msg =
+          streakSamples.length < total
+            ? `Giữ yên khuôn mặt (${streakSamples.length}/${total})...`
+            : `Đã thu đủ ${total}/${total} khung hình chuẩn!`;
+        onStage(msg);
+        drawFaceEnrollOverlay(guide, video, evaluation, streakSamples.length, total, msg);
+
+        if (streakSamples.length === total) {
+          let intraMin = 1;
+          for (let i = 0; i < streakSamples.length; i++) {
+            for (let j = i + 1; j < streakSamples.length; j++) {
+              intraMin = Math.min(intraMin, vectorSimilarity(streakSamples[i], streakSamples[j]));
+            }
+          }
+          if (intraMin < FACE_ENROLL_CONFIG.intraMin) {
+            resetStreak("Các khung hình chưa đồng nhất, vui lòng giữ yên nhìn thẳng");
+            continue;
+          }
+          return {
+            embeddings: streakSamples,
+            capture: {
+              model: FACE_CAPTURE_MODEL,
+              face_only: true,
+              samples: total,
+              canvas: { width: offscreen.width, height: offscreen.height },
+              quality: {
+                min_score: Number((stats.minScore ?? 0).toFixed(4)),
+                avg_luma_min: Number((stats.avgLumaMin ?? 0).toFixed(1)),
+                avg_luma_max: Number((stats.avgLumaMax ?? 0).toFixed(1)),
+                max_yaw_rad: Number(stats.maxYawRad.toFixed(4)),
+                max_pitch_rad: Number(stats.maxPitchRad.toFixed(4)),
+                max_roll_rad: Number(stats.maxRollRad.toFixed(4)),
+                intra_min: Number(intraMin.toFixed(6)),
+              },
+            },
+          };
         }
-        if (maxSim > cfg.staticSampleMax) {
-          reset();
-          onStage("Phát hiện ảnh tĩnh không hợp lệ. Vui lòng quét trực tiếp.");
-          await wait(cfg.scanIntervalMs);
-          continue;
-        }
-        return { embeddings: state.samples, capture: buildFastEnrollCapture(state.stats, state.samples.length) };
+      } else {
+        drawFaceEnrollOverlay(
+          guide,
+          video,
+          evaluation,
+          streakSamples.length,
+          total,
+          `Giữ yên khuôn mặt (${streakSamples.length}/${total})...`,
+        );
       }
-      onStage(`Đã lấy ${state.samples.length}/${cfg.sampleCount} khung đạt chuẩn. Giữ yên...`);
-      await wait(cfg.scanIntervalMs);
     }
-    throw new Error("Không lấy đủ 3 khung khuôn mặt. Đứng yên, nhìn thẳng, đủ sáng rồi quét lại.");
+    throw new Error("Hết thời gian quét. Vui lòng đứng thẳng, đủ ánh sáng trong khung rồi thử lại.");
   } finally {
     guide?.getContext("2d")?.clearRect(0, 0, guide.width, guide.height);
   }
 };
 
-const drawFaceGuides = (canvas, video, subject, note) => {
-  if (!canvas || !video.videoWidth || !video.clientWidth) return;
-  const width = video.clientWidth;
-  const height = video.clientHeight;
-  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-  const context = canvas.getContext("2d");
-  context.clearRect(0, 0, width, height);
-  const scale = Math.max(width / video.videoWidth, height / video.videoHeight);
-  const offsetX = (width - video.videoWidth * scale) / 2;
-  const offsetY = (height - video.videoHeight * scale) / 2;
-  const displayBox = (box) => [offsetX + (video.videoWidth - box[0] - box[2]) * scale, offsetY + box[1] * scale, box[2] * scale, box[3] * scale];
-  context.lineWidth = 2;
-  context.setLineDash([8, 6]);
-  context.strokeStyle = subject?.locked ? "rgba(251, 191, 36, 0.95)" : "rgba(148, 163, 184, 0.85)";
-  const guide = displayBox([video.videoWidth * 0.3, video.videoHeight * 0.16, video.videoWidth * 0.4, video.videoHeight * 0.62]);
-  context.strokeRect(guide[0], guide[1], guide[2], guide[3]);
-  if (subject) {
-    const person = displayBox(subject.personBox);
-    const face = displayBox(subject.faceBox);
-    context.strokeStyle = subject.locked ? "rgba(251, 191, 36, 0.95)" : "rgba(148, 163, 184, 0.8)";
-    context.strokeRect(person[0], person[1], person[2], person[3]);
-    context.setLineDash([]);
-    context.strokeStyle = subject.locked ? "rgba(52, 211, 153, 1)" : "rgba(148, 163, 184, 0.9)";
-    context.strokeRect(face[0], face[1], face[2], face[3]);
-    context.font = "600 12px sans-serif";
-    context.fillStyle = subject.locked ? "rgba(52, 211, 153, 1)" : "rgba(226, 232, 240, 0.95)";
-    context.fillText(subject.locked ? "KHUÔN MẶT (đã khóa)" : "ĐANG XÁC ĐỊNH KHUÔN MẶT", Math.max(4, person[0]), Math.max(14, person[1] - 6));
-  }
-  context.setLineDash([]);
-  if (note) {
-    context.font = "600 12px sans-serif";
-    const textWidth = context.measureText(note).width;
-    const left = Math.max(0, (width - textWidth - 20) / 2);
-    context.fillStyle = "rgba(0, 0, 0, 0.68)";
-    context.fillRect(left, height - 34, textWidth + 20, 26);
-    context.fillStyle = "rgba(255, 255, 255, 0.96)";
-    context.fillText(note, left + 10, height - 16);
-  }
-};
-
-const buildCandidates = (result, width, height) => {
-  const faces = (result.face || []).filter(face => face?.box && Number(face.score) >= 0.45 && face.box[2] >= 40);
-  return faces.map(face => ({
-    personBox: expandBox(face.box, 2.2, width, height),
-    faceBox: face.box,
-    score: Number(face.score) || 0,
-  })).sort((a, b) => b.score - a.score);
-};
-
-const updateTrackMetrics = (track, candidate, now, width, height) => {
-  track.missed = 0;
-  track.personBox = candidate.personBox;
-  track.faceBox = track.faceBox
-    ? track.faceBox.map((value, index) => value + (candidate.faceBox[index] - value) * 0.45)
-    : candidate.faceBox;
-  track.score = candidate.score;
-  const [rawCenterX, rawCenterY] = boxCenter(track.personBox);
-  const previous = track.history[track.history.length - 1];
-  const elapsed = previous ? Math.max(16, now - previous.t) : 100;
-  const centerX = previous ? previous.centerX + (rawCenterX - previous.centerX) * 0.3 : rawCenterX;
-  const centerY = previous ? previous.centerY + (rawCenterY - previous.centerY) * 0.3 : rawCenterY;
-  const smoothWidth = previous ? previous.width + (track.personBox[2] - previous.width) * 0.25 : track.personBox[2];
-  const speed = previous ? Math.hypot(centerX - previous.centerX, centerY - previous.centerY) / elapsed * 1000 / width * 100 : 0;
-  track.history.push({ t: now, centerX, centerY, width: smoothWidth, speed });
-  if (track.history.length > 16) track.history.shift();
-  const recent = track.history.filter(entry => entry.t >= now - 6000);
-  const maxSpeed = percentile(recent.map(entry => entry.speed), 0.85);
-  const widths = recent.map(entry => entry.width);
-  const medianWidth = median(widths);
-  const drift = medianWidth ? (percentile(widths, 0.9) - percentile(widths, 0.1)) / medianWidth : 1;
-  const faceWidth = track.faceBox[2];
-  const centered = centerX > width * 0.2 && centerX < width * 0.8;
-  const faceInside = track.faceBox[0] >= 6 && track.faceBox[1] >= 6 && track.faceBox[0] + faceWidth <= width - 6 && track.faceBox[1] + track.faceBox[3] <= height - 6;
-  const ready = recent.length >= 8 && maxSpeed <= 12 && drift <= 0.4 && faceWidth >= 100 && centered && faceInside;
-  track.speed = speed;
-  track.maxSpeedRecent = maxSpeed;
-  track.drift = drift;
-  track.stableFrames = ready ? recent.length : 0;
-  track.moving = speed > 36 || maxSpeed > 24 || drift > 0.55;
-  return track;
-};
-
-const trackSubject = (candidates, tracks, now, width, height) => {
-  const active = tracks.filter(track => track.missed < 12);
-  const used = new Set();
-  for (const track of active) {
-    let bestIndex = -1;
-    let bestOverlap = 0;
-    candidates.forEach((candidate, index) => {
-      if (used.has(index)) return;
-      const overlap = boxIoU(candidate.personBox, track.personBox);
-      if (overlap > bestOverlap) { bestOverlap = overlap; bestIndex = index; }
-    });
-    if (bestIndex >= 0 && bestOverlap >= 0.18) {
-      used.add(bestIndex);
-      updateTrackMetrics(track, candidates[bestIndex], now, width, height);
-    } else {
-      track.missed += 1;
-    }
-  }
-  candidates.forEach((candidate, index) => {
-    if (used.has(index)) return;
-    const track = {
-      personBox: candidate.personBox,
-      faceBox: candidate.faceBox,
-      score: candidate.score,
-      history: [],
-      stableFrames: 0,
-      missed: 0,
-      locked: false,
-      readyStreak: 0,
-      fastFrames: 0,
-      maxSpeed: 0,
-      moving: false,
-    };
-    updateTrackMetrics(track, candidate, now, width, height);
-    active.push(track);
-  });
-  const nextTracks = active.filter(track => track.missed < 12 || track.locked).slice(-6);
-  let subject = nextTracks.find(track => track.locked && track.missed < 12);
-  if (subject) {
-    subject.maxSpeed = Math.max(subject.maxSpeed || 0, subject.maxSpeedRecent || 0);
-    subject.fastFrames = (subject.speed || 0) > 30 ? subject.fastFrames + 1 : 0;
-    subject.otherPersons = 0;
-    if (subject.fastFrames >= 5 || subject.maxSpeedRecent > 40 || subject.missed >= 8) {
-      subject.locked = false;
-      subject.readyStreak = 0;
-      subject.history.length = 0;
-      subject.stableFrames = 0;
-      subject = null;
-    }
-  }
-  if (!subject) {
-    const eligible = nextTracks
-      .filter(track => track.missed === 0 && !track.moving && track.stableFrames >= 8)
-      .sort((a, b) => (b.readyStreak - a.readyStreak) || (b.stableFrames - a.stableFrames) || (b.score - a.score));
-    subject = eligible[0] || null;
-    if (subject) {
-      subject.readyStreak += 1;
-      if (subject.readyStreak >= 2) {
-        subject.locked = true;
-        subject.lockedStableFrames = subject.stableFrames;
-        subject.maxSpeed = 0;
-      }
-    }
-  }
-  const otherPersons = nextTracks.filter(track => track !== subject && track.missed === 0).length;
-  if (subject) subject.otherPersons = otherPersons;
-  const message = !subject
-    ? candidates.length ? "Đang phân biệt người đứng yên và người đi qua. Giữ yên để khóa khuôn mặt." : "Đưa khuôn mặt vào khung hình, đứng yên để hệ thống tự tách mặt và khóa đúng người."
-    : subject.locked
-      ? otherPersons > 0 ? "Đã khóa đúng người quét. Người đi qua lại đang bị bỏ qua." : "Đã khóa đúng người quét. Giữ nguyên tư thế và nhìn thẳng vào camera."
-      : otherPersons > 0 ? "Đang khóa người đứng yên. Người đi qua đang bị bỏ qua." : "Đứng yên đúng chỗ, nhìn thẳng vào camera để khóa người quét.";
-  return { tracks: nextTracks, subject, otherPersons, speed: subject?.speed || 0, message };
-};
-
-const cropFaceRegion = (video, faceBox, canvas) => {
-  const [centerX, centerY] = boxCenter(faceBox);
-  const side = Math.min(Math.max(faceBox[2], faceBox[3]) * 1.9, Math.min(video.videoWidth, video.videoHeight));
-  const x = Math.max(0, Math.min(centerX - side / 2, video.videoWidth - side));
-  const y = Math.max(0, Math.min(centerY - side / 2, video.videoHeight - side));
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  context.drawImage(video, x, y, side, side, 0, 0, canvas.width, canvas.height);
-  return context;
-};
-
-const buildCaptureMetadata = (state) => {
-  const stats = state.stats;
-  return {
-    model: FACE_CAPTURE_MODEL,
-    face_only: true,
-    samples: state.samples.length || 1,
-    quality: {
-      min_score: stats.minScore,
-      min_real: stats.minReal,
-      min_live: stats.minLive,
-      min_sharpness: stats.minSharpness,
-      brightness_min: stats.brightnessMin,
-      brightness_max: stats.brightnessMax,
-      min_face_width: stats.minFaceWidth,
-    },
-    liveness: {
-      blink_verified: state.blinks > 0,
-      blink_count: state.blinks,
-      min_real: stats.minReal,
-      min_live: stats.minLive,
-    },
-    subject: {
-      locked: true,
-      stable_frames: state.subject?.lockedStableFrames || state.subject?.stableFrames || 0,
-      max_speed: Math.round((state.subject?.maxSpeed || 0) * 100) / 100,
-      rejected_moving_persons: state.rejectedOthers,
-    },
-  };
-};
-
-const runFaceCapture = async (video, { onProgress = () => { }, onStage = () => { }, isActive = () => true, probeOnly = false, timeoutMs = 25000, enrollmentMode = false, initialBaseline = null }) => {
-  if (enrollmentMode) await ensureEnrollFaceModels();
-  else await ensureFaceModels();
-  const host = video.parentElement;
-  video.style.transform = "scaleX(-1)";
-  let guide = host?.querySelector("canvas[data-face-guide], #faceEnrollOverlay");
-  if (!guide && host) {
-    guide = document.createElement("canvas");
-    guide.dataset.faceGuide = "1";
-    guide.className = "absolute inset-0 w-full h-full pointer-events-none z-20";
-    host.appendChild(guide);
-  }
-  const faceCanvas = document.createElement("canvas");
-  faceCanvas.width = 320;
-  faceCanvas.height = 320;
-  const state = {
-    subject: null,
-    tracks: [],
-    samples: [],
-    blinks: 0,
-    rejectedOthers: 0,
-    lastCapture: 0,
-    blinkState: {},
-    baselineEars: initialBaseline?.baselineEars ? [...initialBaseline.baselineEars] : [],
-    baselineEAR: initialBaseline?.baselineEAR || null,
-    lastIntraScore: 0,
-    stats: { minScore: null, minReal: null, minLive: null, minSharpness: null, brightnessMin: null, brightnessMax: null, minFaceWidth: null },
-  };
-  const updateMin = (key, value) => {
-    state.stats[key] = state.stats[key] === null ? value : Math.min(state.stats[key], value);
-  };
-  const deadline = performance.now() + timeoutMs;
-  try {
-    while (performance.now() < deadline) {
-      const cycleStarted = performance.now();
-      if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
-      const tracking = await human.detect(video, TRACK_CONFIG);
-      if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
-      const width = video.videoWidth || 640;
-      const height = video.videoHeight || 480;
-      const candidates = buildCandidates(tracking, width, height);
-      const tracked = trackSubject(candidates, state.tracks, performance.now(), width, height);
-      state.tracks = tracked.tracks;
-      state.subject = tracked.subject;
-      if (tracked.otherPersons > 0) state.rejectedOthers += 1;
-      drawFaceGuides(guide, video, state.subject, tracked.message);
-      const idleMs = enrollmentMode ? FACE_ENROLL_CONFIG.scanIntervalMs : 60;
-      if (enrollmentMode && candidates.length !== 1) {
-        onStage(candidates.length > 1 ? "Chỉ được có 1 khuôn mặt trong khung hình khi đăng ký." : tracked.message);
-        await new Promise(resolve => setTimeout(resolve, idleMs));
-        continue;
-      }
-      if (!state.subject?.locked) {
-        onStage(tracked.message);
-        await new Promise(resolve => setTimeout(resolve, idleMs));
-        continue;
-      }
-      const context = cropFaceRegion(video, state.subject.faceBox, faceCanvas);
-      const recognition = await human.detect(faceCanvas, enrollmentMode ? ENROLL_RECOGNIZE_CONFIG : RECOGNIZE_CONFIG);
-      if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
-      const face = recognition.face?.length === 1 ? recognition.face[0] : null;
-      const metrics = cropMetrics(context, faceCanvas.width);
-      const angle = face?.rotation?.angle;
-      const facing = enrollmentMode
-        ? Boolean(angle
-          && Math.abs(angle.yaw) <= FACE_ENROLL_CONFIG.maxYawRad
-          && Math.abs(angle.pitch) <= FACE_ENROLL_CONFIG.maxPitchRad
-          && Math.abs(angle.roll) <= FACE_ENROLL_CONFIG.maxRollRad)
-        : Boolean(angle && Math.abs(angle.yaw) <= 0.22 && Math.abs(angle.pitch) <= 0.22 && Math.abs(angle.roll) <= 0.22);
-      const box = face?.box;
-      const boxValid = box && box[0] >= 10 && box[1] >= 10 && box[0] + box[2] <= 310 && box[1] + box[3] <= 310 && box[2] >= 130;
-      const framing = enrollmentMode ? evaluateEnrollmentFraming(state.subject, width, height) : { ok: true, message: "", faceHeightRatio: 0 };
-      const neutral = enrollmentMode ? evaluateNeutralFace(face) : { ok: true, message: "", mar: 0, mouthWidthRatio: 0, emotion: null };
-      const currentEar = enrollmentMode ? eyeRatio(face) : null;
-      if (!enrollmentMode && face && Number(face.score) >= 0.7 && detectEyeBlink(face, recognition.gesture, state.blinkState)) state.blinks += 1;
-      const embeddingLength = face?.embedding?.length || 0;
-      const embeddingValid = enrollmentMode ? embeddingLength === 1024 : embeddingLength >= 512;
-      const blurMinimum = enrollmentMode ? FACE_ENROLL_CONFIG.blurScoreMin : 30;
-      const brightnessMinimum = enrollmentMode ? FACE_ENROLL_CONFIG.luminanceMin : 50;
-      const brightnessMaximum = enrollmentMode ? FACE_ENROLL_CONFIG.luminanceMax : 220;
-      const realMin = enrollmentMode ? FACE_ENROLL_CONFIG.realMin : 0.7;
-      const liveMin = enrollmentMode ? FACE_ENROLL_CONFIG.liveMin : 0.7;
-      const scoreMin = enrollmentMode ? FACE_ENROLL_CONFIG.scoreMin : 0.85;
-      const quality = face && facing && framing.ok && neutral.ok && Number(face.real) >= realMin && Number(face.live) >= liveMin && eyeRatio(face) > 0.18 && boxValid && Number(face.score) >= scoreMin && embeddingValid && metrics.brightness >= brightnessMinimum && metrics.brightness <= brightnessMaximum && metrics.sharpness >= blurMinimum;
-      if (DEBUG_FACE_SCAN) {
-        console.log("[FACE_SCAN]", JSON.stringify({
-          detectMs: Math.round(performance.now() - cycleStarted),
-          faceHeightRatio: Number(framing.faceHeightRatio.toFixed(3)),
-          yaw: angle ? Number(angle.yaw.toFixed(3)) : null,
-          pitch: angle ? Number(angle.pitch.toFixed(3)) : null,
-          roll: angle ? Number(angle.roll.toFixed(3)) : null,
-          luminance: Number(metrics.brightness.toFixed(1)),
-          blurScore: Number(metrics.sharpness.toFixed(1)),
-          emotion: neutral.emotion,
-          mar: Number(neutral.mar.toFixed(3)),
-          mouthWidthRatio: Number(neutral.mouthWidthRatio.toFixed(3)),
-          ear: Number.isFinite(currentEar) ? Number(currentEar.toFixed(3)) : null,
-          baselineEAR: state.baselineEAR ? Number(state.baselineEAR.toFixed(3)) : null,
-          earRatio: state.baselineEAR && Number.isFinite(currentEar) ? Number((currentEar / state.baselineEAR).toFixed(3)) : null,
-          intraScore: Number(state.lastIntraScore.toFixed(4)),
-          quality: Boolean(quality),
-        }));
-      }
-      if (!quality) {
-        onStage(!face ? "Đang lấy lại nét khuôn mặt đã khóa." : !framing.ok ? framing.message : !neutral.ok ? neutral.message : !facing ? "Nhìn thẳng vào camera" : metrics.sharpness < blurMinimum ? "Giữ yên khuôn mặt" : metrics.brightness < brightnessMinimum ? "Thiếu sáng, hãy hướng mặt về nguồn sáng" : metrics.brightness > brightnessMaximum ? "Ánh sáng quá chói hoặc ngược sáng" : !embeddingValid ? "Mô hình nhận diện chưa sẵn sàng, vui lòng đợi rồi quét lại." : "Đang chờ khung hình khuôn mặt đạt chất lượng.");
-        await new Promise(resolve => setTimeout(resolve, idleMs));
-        continue;
-      }
-      updateMin("minScore", Number(face.score));
-      updateMin("minReal", Number(face.real));
-      updateMin("minLive", Number(face.live));
-      updateMin("minSharpness", metrics.sharpness);
-      updateMin("brightnessMin", metrics.brightness);
-      state.stats.brightnessMax = Math.max(state.stats.brightnessMax ?? metrics.brightness, metrics.brightness);
-      updateMin("minFaceWidth", box[2]);
-      const values = Array.from(face.embedding);
-      if (probeOnly) return { embedding: values, capture: buildCaptureMetadata(state), blinkBaseline: { baselineEars: state.baselineEars, baselineEAR: state.baselineEAR } };
-      if (!enrollmentMode && !state.blinks) {
-        onStage("Đã khóa đúng người quét. HÃY CHỚP MẮT 1 LẦN ĐỂ BẮT ĐẦU QUÉT");
-        await new Promise(resolve => setTimeout(resolve, idleMs));
-        continue;
-      }
-      const sampleIntervalMs = enrollmentMode ? FACE_ENROLL_CONFIG.sampleIntervalMs : 120;
-      const betweenSamplesMs = enrollmentMode ? FACE_ENROLL_CONFIG.scanIntervalMs : 35;
-      if (performance.now() - state.lastCapture < sampleIntervalMs) {
-        await new Promise(resolve => setTimeout(resolve, betweenSamplesMs));
-        continue;
-      }
-      const sampleLimit = enrollmentMode ? FACE_ENROLL_CONFIG.intraScoreMin : 0.82;
-      if (state.samples.length && vectorSimilarity(values, state.samples[0]) < sampleLimit) {
-        onStage("Khung hình chưa khớp ổn định với các mẫu trước, đang thử lại.");
-        await new Promise(resolve => setTimeout(resolve, idleMs));
-        continue;
-      }
-      state.samples.push(values);
-      state.lastCapture = performance.now();
-      onProgress(state.samples.length, FACE_SAMPLE_COUNT);
-      onStage(`Đang lấy mẫu khuôn mặt: ${state.samples.length}/${FACE_SAMPLE_COUNT}. Người đi qua lại đã được bỏ qua.`);
-      if (state.samples.length === FACE_SAMPLE_COUNT) {
-        if (enrollmentMode) {
-          let minSim = 1;
-          let maxSim = -1;
-          for (let i = 0; i < state.samples.length; i++) {
-            for (let j = i + 1; j < state.samples.length; j++) {
-              const score = vectorSimilarity(state.samples[i], state.samples[j]);
-              minSim = Math.min(minSim, score);
-              maxSim = Math.max(maxSim, score);
-            }
-          }
-          state.lastIntraScore = minSim;
-          if (maxSim > FACE_ENROLL_CONFIG.staticSampleMax) {
-            state.samples = [];
-            state.lastCapture = 0;
-            onStage("Phát hiện ảnh tĩnh không hợp lệ. Vui lòng quét khuôn mặt thật trực tiếp.");
-            await new Promise(resolve => setTimeout(resolve, idleMs));
-            continue;
-          }
-          if (minSim < FACE_ENROLL_CONFIG.intraScoreMin) {
-            state.samples = [];
-            state.lastCapture = 0;
-            onStage("Giữ yên khuôn mặt và thử lại");
-            await new Promise(resolve => setTimeout(resolve, idleMs));
-            continue;
-          }
-        }
-        return { embeddings: state.samples, blink_verified: !enrollmentMode, capture: buildCaptureMetadata(state) };
-      }
-      await new Promise(resolve => setTimeout(resolve, betweenSamplesMs));
-    }
-    throw new Error(probeOnly
-      ? "Không khóa được đúng người quét. Đứng yên trước camera rồi thử lại."
-      : "Không lấy đủ mẫu khuôn mặt. Đứng yên, nhìn thẳng, đủ sáng rồi quét lại.");
-  } finally {
-    guide?.getContext("2d").clearRect(0, 0, guide.width, guide.height);
-  }
-};
-
 export const captureFaceSamples = async (video, onProgress = () => { }, isActive = () => true, onStage = () => { }, options = {}) =>
-  runFaceCapture(video, { onProgress, onStage, isActive, probeOnly: false, timeoutMs: 25000, ...options });
-
-const captureFaceProbe = async (video, isActive = () => true, onStage = () => { }) =>
-  runFaceCapture(video, { onStage, isActive, probeOnly: true, timeoutMs: 25000, enrollmentMode: true });
+  runFastFaceEnrollCapture(video, { onProgress, onStage, isActive, ...options });
 
 
 const isVirtualCameraLabel = (label = "") => {
@@ -1476,7 +1102,9 @@ const showFaceEnrollConflict = (error, retryLabel = "Quét lại khuôn mặt") 
 };
 
 let faceEnrollSession = 0;
-const activeSession = session => session === faceEnrollSession && Boolean(document.getElementById("modal-faceid-enroll")?.isConnected);
+const activeSession = (session) =>
+  session === faceEnrollSession && Boolean(document.getElementById("modal-faceid-enroll")?.isConnected);
+
 const runFaceEnrollScan = async () => {
   const saveBtn = document.getElementById("faceEnrollSave");
   const startBtn = document.getElementById("faceEnrollStart");
@@ -1488,6 +1116,8 @@ const runFaceEnrollScan = async () => {
   if (startBtn) startBtn.disabled = true;
   faceEnrollDescriptor = null;
   document.getElementById("faceEnrollConflict")?.remove();
+  document.getElementById("faceEnrollProgressWrap")?.classList.remove("hidden");
+  setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
 
   const password = document.getElementById("faceEnrollPassword")?.value;
   if (!password) {
@@ -1500,32 +1130,58 @@ const runFaceEnrollScan = async () => {
   const session = ++faceEnrollSession;
   const hint = "Nhìn thẳng, giữ yên, đủ sáng. Hệ thống tự lưu khi đủ 3 khung đạt chuẩn.";
   try {
-    if (!faceEnrollStream?.active) throw new Error("Camera chưa sẵn sàng. Vui lòng cho phép camera rồi mở lại cửa sổ.");
-    setFaceEnrollProgress(0, FACE_ENROLL_FAST_CONFIG.sampleCount, true);
-    setFaceEnrollStatus("Đang quét FaceID 0/3", hint);
-    const captured = await captureEnrollFrames(video, {
+    if (!faceEnrollStream?.active) {
+      throw new Error("Camera chưa sẵn sàng. Vui lòng cho phép camera rồi thử lại.");
+    }
+    setFaceEnrollStatus(
+      "Đang quét khuôn mặt (0/3)...",
+      "Đưa khuôn mặt vào khung trung tâm, nhìn thẳng và đủ ánh sáng.",
+    );
+    faceEnrollDescriptor = await runFastFaceEnrollCapture(video, {
       onProgress: (count, total) => {
-        setFaceEnrollProgress(count, total, true);
-        setFaceEnrollStatus(`Đã lấy ${count}/${total} khung đạt chuẩn`, hint);
+        if (!activeSession(session)) return;
+        setFaceEnrollProgress(count, total);
+        if (count > 0) {
+          setFaceEnrollStatus(
+            `Đang thu mẫu khuôn mặt: ${count}/${total}`,
+            count < total
+              ? "Giữ yên đầu thẳng trong khung trung tâm..."
+              : "Đã thu đủ 3/3 mẫu chuẩn, đang gửi xác thực lên máy chủ...",
+          );
+        }
       },
-      onStage: (text) => setFaceEnrollStatus(text, hint),
-      isActive: () => session === faceEnrollSession && Boolean(faceEnrollStream?.active) && Boolean(document.getElementById("modal-faceid-enroll")?.isConnected),
+      onStage: (hint) => {
+        if (!activeSession(session)) return;
+        const hintEl = document.getElementById("faceEnrollHint");
+        if (hintEl && hint) hintEl.textContent = hint;
+      },
+      isActive: () => activeSession(session) && Boolean(faceEnrollStream?.active),
     });
     if (!activeSession(session)) return;
-    faceEnrollDescriptor = captured;
-    setFaceEnrollStatus("Đã đủ 3/3 khung. Đang xác thực và lưu FaceID...", "Không đóng cửa sổ trong khi hệ thống kiểm tra trùng khuôn mặt.");
-    await saveFaceDescriptor(captured);
+    setFaceEnrollProgress(FACE_ENROLL_SAMPLE_COUNT, FACE_ENROLL_SAMPLE_COUNT);
+    setFaceEnrollStatus(
+      "Đã lấy đủ 3/3 mẫu • Đang kích hoạt FaceID...",
+      "Hệ thống đang kiểm tra độ nhất quán và chống trùng lặp khuôn mặt.",
+    );
+    await saveFaceDescriptor(session);
   } catch (error) {
     if (session !== faceEnrollSession) return;
-    if (showFaceEnrollConflict(error, "Thử khuôn mặt khác")) {
-      if (startBtn) startBtn.querySelector("span:last-child").textContent = "Thử khuôn mặt khác";
+    setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
+    if (showFaceEnrollConflict(error, "Quét lại khuôn mặt")) {
+      if (startBtn) startBtn.querySelector("span:last-child").textContent = "Quét lại";
       return;
     }
-    setFaceEnrollStatus(error.message, "Không lưu mẫu khi camera hoặc nhận diện chưa đạt yêu cầu.");
-  } finally { if (startBtn && session === faceEnrollSession) startBtn.disabled = false; }
+    setFaceEnrollStatus(
+      error.response?.data?.message || error.message || "Chưa thể hoàn tất đăng ký FaceID",
+      "Nhấn Quét lại để thử lại trong điều kiện đủ sáng và nhìn thẳng camera.",
+    );
+    if (startBtn) startBtn.querySelector("span:last-child").textContent = "Quét lại";
+  } finally {
+    if (startBtn && session === faceEnrollSession) startBtn.disabled = false;
+  }
 };
 
-const enableFaceEnrollCamera = async () => {
+const enableFaceEnrollCamera = async ({ autoScan = true } = {}) => {
   const video = document.getElementById("faceEnrollVideo");
   const fallback = document.getElementById("faceEnrollFallback");
   const cameraError = document.getElementById("faceEnrollCameraError");
@@ -1534,7 +1190,9 @@ const enableFaceEnrollCamera = async () => {
   stopFaceEnrollStream();
   fallback?.classList.add("hidden");
   video?.classList.remove("hidden");
-  setFaceEnrollStatus("Đang mở camera...", "Cho phép trình duyệt sử dụng webcam nếu được hỏi.");
+  document.getElementById("faceEnrollProgressWrap")?.classList.remove("hidden");
+  setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
+  setFaceEnrollStatus("Đang mở camera và khởi động AI...", "Cho phép trình duyệt sử dụng webcam nếu được hỏi.");
   if (startBtn) startBtn.disabled = true;
   const deviceAllowed = await requireDevicePermission("face_enroll", async () => { });
   if (!deviceAllowed) {
@@ -1546,28 +1204,37 @@ const enableFaceEnrollCamera = async () => {
     if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
       throw new Error("Camera cần trang HTTPS hoặc localhost và trình duyệt hỗ trợ webcam.");
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false });
+    const [stream] = await Promise.all([
+      navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+        audio: false,
+      }),
+      ensureEnrollFaceModels(),
+    ]);
     if (session !== faceEnrollSession || !document.getElementById("modal-faceid-enroll")?.isConnected) {
-      stream.getTracks().forEach(track => track.stop());
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
     const track = stream.getVideoTracks()[0];
     const label = track?.label || "";
-    const settings = track?.getSettings?.() || {};
     if (isVirtualCameraLabel(label)) {
-      stream.getTracks().forEach(t => t.stop());
+      stream.getTracks().forEach((t) => t.stop());
       throw new Error("Phát hiện camera ảo. Vui lòng dùng webcam vật lý để đăng ký FaceID.");
     }
     faceEnrollStream = stream;
     if (!video) throw new Error("Không tìm thấy vùng hiển thị camera.");
     video.srcObject = stream;
     await video.play();
-    if (!settings.width || !settings.height) {
-      // best-effort metadata; continue after play
-    }
     if (session !== faceEnrollSession) return;
-    setFaceEnrollStatus("Camera sẵn sàng", "Nhấn Bắt đầu quét để thu nhận mẫu khuôn mặt.");
-    if (startBtn) { startBtn.disabled = false; startBtn.querySelector("span:last-child").textContent = "Bắt đầu quét"; }
+    if (startBtn) {
+      startBtn.disabled = false;
+      startBtn.querySelector("span:last-child").textContent = "Quét lại";
+    }
+    if (autoScan) {
+      void runFaceEnrollScan();
+    } else {
+      setFaceEnrollStatus("Camera sẵn sàng (0/3)", "Nhấn Bắt đầu quét để thu nhận 3 mẫu khuôn mặt.");
+    }
   } catch (error) {
     if (session !== faceEnrollSession) return;
     stopFaceEnrollStream();
@@ -1583,7 +1250,10 @@ const enableFaceEnrollCamera = async () => {
     fallback?.classList.remove("hidden");
     video?.classList.add("hidden");
     setFaceEnrollStatus("Không thể bật camera", message);
-    if (startBtn) { startBtn.disabled = false; startBtn.querySelector("span:last-child").textContent = "Thử bật camera lại"; }
+    if (startBtn) {
+      startBtn.disabled = false;
+      startBtn.querySelector("span:last-child").textContent = "Thử bật camera lại";
+    }
   }
 };
 
@@ -1603,7 +1273,8 @@ export const openFaceEnrollModal = async () => {
   modal.classList.remove("hidden");
   modal.classList.add("flex");
   faceEnrollDescriptor = null;
-  setFaceEnrollProgress(0, FACE_ENROLL_FAST_CONFIG.sampleCount, false);
+  setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
+  document.getElementById("faceEnrollProgressWrap")?.classList.add("hidden");
   const saveBtn = document.getElementById("faceEnrollSave");
   if (saveBtn) {
     saveBtn.disabled = true;
@@ -1611,7 +1282,10 @@ export const openFaceEnrollModal = async () => {
     saveBtn.classList.remove("flex");
   }
   const startBtn = document.getElementById("faceEnrollStart");
-  if (startBtn) { startBtn.disabled = false; startBtn.querySelector("span:last-child").textContent = "Xác nhận mật khẩu"; }
+  if (startBtn) {
+    startBtn.disabled = false;
+    startBtn.querySelector("span:last-child").textContent = "Xác nhận mật khẩu & Bật camera";
+  }
   document.getElementById("faceEnrollConflict")?.remove();
 
   document.getElementById("faceEnrollPasswordStep")?.classList.remove("hidden");
@@ -1623,15 +1297,15 @@ export const openFaceEnrollModal = async () => {
   const fallback = document.getElementById("faceEnrollFallback");
   fallback?.classList.add("hidden");
   video?.classList.remove("hidden");
-  setFaceEnrollStatus("Xác nhận mật khẩu để tiếp tục", "Camera sẽ chỉ được bật sau khi mật khẩu được xác nhận.");
+  setFaceEnrollStatus("Xác nhận mật khẩu để tiếp tục", "Camera sẽ mở và tự động quét 3 khung hình đạt chuẩn (~1.5-2 giây) sau khi xác nhận mật khẩu.");
 
   stopFaceEnrollStream();
   document.getElementById("faceEnrollPassword").value = "";
   ++faceEnrollSession;
 };
 
-const saveFaceDescriptor = async (descriptor = faceEnrollDescriptor) => {
-  if (!descriptor) {
+const saveFaceDescriptor = async (expectedSession = faceEnrollSession) => {
+  if (!faceEnrollDescriptor) {
     showToast("Chưa có mẫu khuôn mặt, vui lòng quét lại.");
     return false;
   }
@@ -1646,6 +1320,7 @@ const saveFaceDescriptor = async (descriptor = faceEnrollDescriptor) => {
       ...descriptor,
       current_password: document.getElementById("faceEnrollPassword")?.value,
     });
+    if (expectedSession !== faceEnrollSession) return;
     const updated = updateCurrentUser({
       has_face_descriptor: true,
       face_status: response.data?.data?.face_status || "ACTIVE",
@@ -1653,7 +1328,7 @@ const saveFaceDescriptor = async (descriptor = faceEnrollDescriptor) => {
     });
     closeFaceEnrollModal();
     window.dispatchEvent(new CustomEvent("hrm:face-updated", { detail: updated }));
-    showToast("Cập nhật mẫu khuôn mặt FaceID thành công.");
+    showToast("Kích hoạt FaceID thành công.");
     const btn = document.getElementById("btnFaceEnrollHeader");
     if (btn) {
       btn.classList.add("hidden");
@@ -1661,12 +1336,17 @@ const saveFaceDescriptor = async (descriptor = faceEnrollDescriptor) => {
     }
     document.getElementById("hrmFaceMissingToast")?.remove();
     if (updated) setupHeaderUser(updated);
-    window.dispatchEvent(new CustomEvent("hrm:face-updated", { detail: updated }));
-    return true;
   } catch (error) {
-    if (!showFaceEnrollConflict(error)) {
-      setFaceEnrollStatus(error.response?.data?.message || "Không thể lưu mẫu khuôn mặt", "Vui lòng thử quét lại.");
-      showToast(error.response?.data?.message || "Không thể lưu mẫu khuôn mặt, vui lòng thử lại.");
+    if (expectedSession !== faceEnrollSession) return;
+    if (!showFaceEnrollConflict(error, "Quét lại khuôn mặt")) {
+      const msg = error.response?.data?.message || "Không thể lưu mẫu khuôn mặt, vui lòng thử lại.";
+      setFaceEnrollStatus(msg, "Bấm Quét lại để thử lại.");
+      showToast(msg);
+    }
+    const startBtn = document.getElementById("faceEnrollStart");
+    if (startBtn) {
+      startBtn.disabled = false;
+      startBtn.querySelector("span:last-child").textContent = "Quét lại";
     }
     return false;
   } finally {
@@ -1686,7 +1366,11 @@ export const bindFaceEnrollModal = () => {
   document.getElementById("faceEnrollCancel")?.addEventListener("click", closeFaceEnrollModal);
   document.getElementById("faceEnrollStart")?.addEventListener("click", async () => {
     const password = document.getElementById("faceEnrollPassword").value;
-    if (!password) { setFaceEnrollStatus("Cần nhập mật khẩu", "Nhập mật khẩu tài khoản để xác nhận FaceID."); document.getElementById("faceEnrollPassword").focus(); return; }
+    if (!password) {
+      setFaceEnrollStatus("Cần nhập mật khẩu", "Nhập mật khẩu tài khoản để xác nhận FaceID.");
+      document.getElementById("faceEnrollPassword").focus();
+      return;
+    }
     const cameraStep = document.getElementById("faceEnrollCameraStep");
     if (cameraStep.classList.contains("hidden")) {
       const startBtn = document.getElementById("faceEnrollStart");
@@ -1696,22 +1380,27 @@ export const bindFaceEnrollModal = () => {
         await api.post("/attendance/verify-face-password", { current_password: password });
         if (session !== faceEnrollSession) return;
         document.getElementById("faceEnrollPasswordStep").classList.add("hidden");
-        cameraStep.classList.remove("hidden"); cameraStep.classList.add("flex");
-        startBtn.disabled = false;
-        startBtn.querySelector("span:last-child").textContent = "Bật camera";
-        setFaceEnrollStatus("Đã xác nhận mật khẩu", "Bấm Bật camera để cho phép webcam và tiếp tục đăng ký.");
+        cameraStep.classList.remove("hidden");
+        cameraStep.classList.add("flex");
+        await enableFaceEnrollCamera({ autoScan: true });
       } catch (error) {
         if (session !== faceEnrollSession) return;
         startBtn.disabled = false;
-        setFaceEnrollStatus(error.response?.data?.message || "Không xác nhận được mật khẩu", "Kiểm tra mật khẩu tài khoản rồi thử lại.");
+        setFaceEnrollStatus(
+          error.response?.data?.message || "Không xác nhận được mật khẩu",
+          "Kiểm tra mật khẩu tài khoản rồi thử lại.",
+        );
       }
       return;
     }
-    if (!faceEnrollStream?.active) { enableFaceEnrollCamera(); return; }
-    runFaceEnrollScan();
+    if (!faceEnrollStream?.active) {
+      await enableFaceEnrollCamera({ autoScan: true });
+      return;
+    }
+    void runFaceEnrollScan();
   });
   document.getElementById("faceEnrollSave")?.addEventListener("click", () => saveFaceDescriptor());
-  document.getElementById("faceEnrollPassword")?.addEventListener("keydown", event => {
+  document.getElementById("faceEnrollPassword")?.addEventListener("keydown", (event) => {
     if (event.key === "Enter") document.getElementById("faceEnrollStart")?.click();
   });
   modal.addEventListener("click", (e) => {

@@ -29,6 +29,7 @@ import routerEvaluation from "./src/routes/evaluation.router.js";
 import { startLateExplanationSlaJobs } from "./src/jobs/lateExplanationSla.job.js";
 import connectMysql from "./src/config/database.js";
 import { ensureAttendancePayrollMonthSchema } from "./src/utils/monthLock.js";
+import { cleanupUnverifiedSeedAttendance } from "./src/services/diem-danh-nhat-ky-quet-the-phan-ca/diemDanhNhatKyQuetThePhanCa.service.js";
 import { ensureRbacSchema } from "./src/services/permissions/permissions.service.js";
 import { ensureContractWorkflowSchema } from "./src/services/contracts/contracts.service.js";
 import { closeAllNotificationStreams } from "./src/services/notifications/notification.service.js";
@@ -106,6 +107,14 @@ const startServer = async () => {
     await ensureAttendancePayrollMonthSchema();
   } catch (error) {
     console.warn("Cảnh báo ensureAttendancePayrollMonthSchema:", error?.message || error);
+  }
+  try {
+    const cleanupResult = await cleanupUnverifiedSeedAttendance();
+    if (cleanupResult?.cleaned) {
+      console.log(`Đã dọn ${cleanupResult.cleaned} bản ghi chấm công seed giả cho ngày hôm nay/tương lai.`);
+    }
+  } catch (error) {
+    console.warn("Cảnh báo cleanupUnverifiedSeedAttendance:", error?.message || error);
   }
   await ensureRbacSchema();
   try {

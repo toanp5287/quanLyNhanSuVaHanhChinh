@@ -21,6 +21,13 @@ const LEVELS = {
   LEVEL_3_DISCIPLINARY: "LEVEL_3_DISCIPLINARY",
 };
 
+const currentVietnamMonth = () =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+  }).format(new Date());
+
 const DEFAULT_LATE_RULES = {
   grace_late_minutes: 5,
   grace_late_monthly_quota: 3,
@@ -586,11 +593,20 @@ export const handleLateCheckinHook = async (connection, attendanceRecord, policy
   if (existing.length) return { explanation_id: existing[0].id };
 
   const routing = await resolveLateApprover(attendanceRecord.employee_id, null, connection);
-  const [shiftRows] = await connection.query(
-    "SELECT start_time FROM work_shifts WHERE id = ? LIMIT 1",
-    [attendanceRecord.shift_id || null],
-  );
-  const scheduledStart = shiftRows[0]?.start_time || "08:00:00";
+  let scheduledStart = attendanceRecord.start_time || null;
+  if (!scheduledStart && attendanceRecord.shift_id) {
+    const [shiftRows] = await connection.query(
+      "SELECT start_time FROM work_shifts WHERE id = ? LIMIT 1",
+      [attendanceRecord.shift_id],
+    );
+    scheduledStart = shiftRows[0]?.start_time || null;
+  }
+  if (!scheduledStart) {
+    const [defaultShiftRows] = await connection.query(
+      "SELECT start_time FROM work_shifts WHERE is_default = 1 AND is_active = 1 ORDER BY id ASC LIMIT 1",
+    );
+    scheduledStart = defaultShiftRows[0]?.start_time || "08:00:00";
+  }
   const actualArrival = checkinTimePart || scheduledStart;
   const [result] = await connection.query(
     `INSERT INTO attendance_late_explanations
@@ -696,7 +712,7 @@ export const getMyLateExplanations = async (user, filters = {}) => {
   await ensureLateExplanationSchema();
   const employeeId = user?.employee_id;
   if (!employeeId) throw serviceError("Tài khoản chưa liên kết hồ sơ nhân viên", 403, "NO_EMPLOYEE_PROFILE");
-  const month = filters.month || new Date().toISOString().slice(0, 7);
+  const month = filters.month || currentVietnamMonth();
   const [rows] = await db.query(
     `SELECT e.*, a.check_in, a.check_out, w.code AS shift_code, w.name AS shift_name,
             emp.full_name
@@ -979,7 +995,7 @@ export const getPendingApprovalExplanations = async (user, filters = {}) => {
   await ensureLateExplanationSchema();
   const employeeId = user?.employee_id;
   if (!employeeId) throw serviceError("Tài khoản chưa liên kết hồ sơ nhân viên", 403, "NO_EMPLOYEE_PROFILE");
-  const month = filters.month || new Date().toISOString().slice(0, 7);
+  const month = filters.month || currentVietnamMonth();
   const [rows] = await db.query(
     `SELECT e.*, emp.full_name, emp.employee_code, dep.department_name,
             CASE WHEN e.delegated_approver_id = ? THEN 1 ELSE 0 END AS is_delegated,
@@ -1011,7 +1027,7 @@ export const getPendingApprovalExplanations = async (user, filters = {}) => {
 
 export const getHrLateQueue = async (filters = {}) => {
   await ensureLateExplanationSchema();
-  const month = filters.month || new Date().toISOString().slice(0, 7);
+  const month = filters.month || currentVietnamMonth();
   const where = ["e.cycle_month = ?"];
   const params = [month];
   if (filters.queue === "PENDING_HR") {
@@ -1130,7 +1146,7 @@ export const hrVerifyLateExplanation = async (id, payload, user) => {
 
 export const getMonthlyLateStats = async (filters = {}) => {
   await ensureLateExplanationSchema();
-  const month = filters.month || new Date().toISOString().slice(0, 7);
+  const month = filters.month || currentVietnamMonth();
   const [rows] = await db.query(
     `SELECT e.employee_id, emp.full_name, emp.employee_code, dep.department_name,
             COUNT(*) AS late_count,

@@ -78,6 +78,7 @@ const DEFAULT_RULES = {
   grace_early_minutes: 0,
   late_penalty_rules: DEFAULT_LATE_PENALTY_RULES,
   late_penalty: { enabled: false, tiers: DEFAULT_LATE_PENALTY_TIERS },
+  clamp_early_in: true,
   clamp_late_out: true,
   missing_checkout_action: "ZERO_WAIT_EXPLAIN",
   explain_deadline_days: 3,
@@ -920,7 +921,7 @@ export const buildPolicySnapshot = async (shift, policy = null) => {
   return {
     shift: {
       code: shift?.shift_code || shift?.code || null,
-      name: shift?.name || null,
+      name: shift?.shift_name || shift?.name || null,
       start_time: shift?.start_time || null,
       end_time: shift?.end_time || null,
       is_overnight: Number(shift?.is_overnight) ? 1 : 0,
