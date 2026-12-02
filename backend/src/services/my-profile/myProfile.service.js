@@ -377,6 +377,14 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
           [employeeId],
         );
         const duplicate = evaluateEnrollmentDuplicate(prepared.centroid, prepared.samples, others, FACE_ENROLLMENT_CONFIG);
+        console.log("[FACE_CHECK]", JSON.stringify({
+          currentUserId: employeeId,
+          bestMatchScore: Number(duplicate.bestMatchScore.toFixed(6)),
+          matchedEmployeeId: duplicate.matchedEmployeeId,
+          thresholdUsed: duplicate.thresholdUsed,
+          status: duplicate.status,
+          context: "FACE_ENROLL",
+        }));
         console.log("[FACE_ENROLL]", JSON.stringify({
           currentUserId: employeeId,
           bestMatchScore: Number(duplicate.bestMatchScore.toFixed(6)),

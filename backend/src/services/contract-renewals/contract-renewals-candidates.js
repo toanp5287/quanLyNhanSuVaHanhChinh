@@ -70,7 +70,11 @@ const CANDIDATE_SELECT = `
     e.id AS employee_id,
     e.employee_code,
     e.full_name,
+    DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
     e.work_status AS employee_work_status,
+    e.manager_id,
+    mgr.employee_code AS manager_code,
+    mgr.full_name AS manager_name,
     e.department_id,
     d.department_code,
     d.name AS department_name,
@@ -80,6 +84,7 @@ const CANDIDATE_SELECT = `
     DATEDIFF(c.end_date, __AS_OF_EXPR__) AS days_until_end
   FROM contracts c
   INNER JOIN employees e ON e.id = c.employee_id
+  LEFT JOIN employees mgr ON mgr.id = e.manager_id
   LEFT JOIN departments d ON d.id = e.department_id
   LEFT JOIN positions p ON p.id = e.position_id
 `;
@@ -218,7 +223,13 @@ export const getContractRenewalCandidates = async (user, filters) => {
         id: row.employee_id,
         employee_code: row.employee_code,
         full_name: row.full_name,
+        hire_date: row.hire_date,
         work_status: row.employee_work_status,
+        manager: {
+          id: row.manager_id || null,
+          employee_code: row.manager_code || null,
+          full_name: row.manager_name || null,
+        },
         department: row.department_id
           ? {
               id: row.department_id,

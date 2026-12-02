@@ -8,6 +8,7 @@ export const ensureViewMounted = () => {
 
   const doc = new DOMParser().parseFromString(myProfileHtml, "text/html");
   const workspace = doc.querySelector("main > div");
+  const contractViewerModal = doc.querySelector("#modal-my-contract-view");
   const modal = doc.querySelector("#modal-self-update");
 
   if (!workspace) return false;
@@ -19,6 +20,9 @@ export const ensureViewMounted = () => {
 
   main.innerHTML = "";
   main.appendChild(document.importNode(workspace, true));
+  if (contractViewerModal) {
+    main.appendChild(document.importNode(contractViewerModal, true));
+  }
 
   if (modal) {
     document.getElementById("modal-self-update")?.remove();

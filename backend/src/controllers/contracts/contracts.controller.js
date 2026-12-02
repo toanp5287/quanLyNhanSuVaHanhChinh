@@ -25,14 +25,19 @@ import {
   getMyOfficialContractEditorConfig,
   getMyOfficialContractFile,
   getMyOfficialContracts,
+  getMyContractApprovalHistory,
+  getMyContractSignPreviewPdf,
   getSuggestedContractCode,
   canApproveContracts,
   canManageContracts,
   canSignContracts,
+  requestContractEmployeeRevision,
   requestContractSigningRevision,
   reviewContractApproval,
   saveContractFile,
+  sendContractToEmployee,
   signContract,
+  signContractAsEmployee,
   buildDocxBufferFromText,
   parseUploadedDocxBuffer,
   renderContractTemplatePreviewDocx,
@@ -44,6 +49,7 @@ import {
   saveOnlyOfficeTemplateCallbackFile,
   submitContractApproval,
   terminateContract,
+  updateContractDraft,
   validateContractFilters,
   validateContractPayload,
   validateDraftContractPayload,
@@ -264,7 +270,7 @@ export const downloadContractOfficialFileHandler = async (req, res) => {
   }
 
   try {
-    const result = await getContractOfficialFile(req.user, contractId);
+    const result = await getContractOfficialFile(req.user, contractId, req.query?.party);
 
     if (result.notFound || result.forbidden) {
       return res.status(404).json({
@@ -291,6 +297,84 @@ export const downloadContractOfficialFileHandler = async (req, res) => {
   }
 };
 
+const sendSignPreviewResponse = (res, result) => {
+  if (result.missingEmployee) {
+    return res.status(403).json({
+      success: false,
+      message: "Không xác định được nhân viên từ phiên đăng nhập",
+    });
+  }
+
+  if (result.notFound) {
+    return res.status(404).json({
+      success: false,
+      message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+    });
+  }
+
+  if (result.forbidden) {
+    return res.status(403).json({
+      success: false,
+      message: result.reason || "Bạn không có quyền xem trước hợp đồng này",
+    });
+  }
+
+  if (result.invalidState) {
+    return res.status(409).json({
+      success: false,
+      message: "Hợp đồng không ở trạng thái chờ ký hoặc đã được xử lý",
+      approval: result.approval || null,
+    });
+  }
+
+  if (result.alreadySigned) {
+    return res.status(409).json({
+      success: false,
+      message: "Hợp đồng đã được ký ở bước này",
+    });
+  }
+
+  if (result.missingFile) {
+    return res.status(404).json({
+      success: false,
+      message: "Không tìm thấy file hợp đồng để xem trước",
+    });
+  }
+
+  if (result.unsupported) {
+    return res.status(422).json({
+      success: false,
+      message: "Không thể tạo PDF xem trước từ định dạng file hiện tại",
+    });
+  }
+
+  if (result.unsupportedPdfPageFormat) {
+    return res.status(422).json({
+      success: false,
+      code: "UNSUPPORTED_PDF_PAGE_FORMAT",
+      message: "Tài liệu không đúng định dạng A4 trang đứng. Vui lòng điều chỉnh lại PDF trước khi ký.",
+      details: result.details || null,
+    });
+  }
+
+  if (result.invalidPdf) {
+    return res.status(422).json({
+      success: false,
+      code: "INVALID_PDF",
+      message: "File PDF không hợp lệ hoặc không đọc được. Vui lòng kiểm tra lại tài liệu.",
+    });
+  }
+
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("X-Sign-Preview-Hash", result.sourceHash || "");
+  res.setHeader("X-Sign-Preview-Token", result.previewToken || "");
+  if (result.previewPath) res.setHeader("X-Sign-Preview-Path", encodeURIComponent(result.previewPath));
+  res.setHeader("Content-Disposition", `inline; filename="${safeFileName(result.fileName || "hop-dong-preview.pdf")}"`);
+  return res.status(200).send(result.buffer);
+};
+
 export const getContractSignPreviewHandler = async (req, res) => {
   const contractId = parseContractId(req.params.id);
 
@@ -303,77 +387,31 @@ export const getContractSignPreviewHandler = async (req, res) => {
 
   try {
     const result = await getContractSignPreviewPdf(req.user, contractId);
-
-    if (result.notFound) {
-      return res.status(404).json({
-        success: false,
-        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
-      });
-    }
-
-    if (result.forbidden) {
-      return res.status(403).json({
-        success: false,
-        message: result.reason || "Bạn không có quyền xem trước hợp đồng này",
-      });
-    }
-
-    if (result.invalidState) {
-      return res.status(409).json({
-        success: false,
-        message: "Hợp đồng không ở trạng thái chờ ký hoặc đã được xử lý",
-        approval: result.approval || null,
-      });
-    }
-
-    if (result.alreadySigned) {
-      return res.status(409).json({
-        success: false,
-        message: "Hợp đồng đã được ký chính thức",
-      });
-    }
-
-    if (result.missingFile) {
-      return res.status(404).json({
-        success: false,
-        message: "Không tìm thấy file hợp đồng đã được Giám đốc phê duyệt",
-      });
-    }
-
-    if (result.unsupported) {
-      return res.status(422).json({
-        success: false,
-        message: "Không thể tạo PDF xem trước từ định dạng file hiện tại",
-      });
-    }
-
-    if (result.unsupportedPdfPageFormat) {
-      return res.status(422).json({
-        success: false,
-        code: "UNSUPPORTED_PDF_PAGE_FORMAT",
-        message: "Tài liệu không đúng định dạng A4 trang đứng. Vui lòng điều chỉnh lại PDF trước khi ký.",
-        details: result.details || null,
-      });
-    }
-
-    if (result.invalidPdf) {
-      return res.status(422).json({
-        success: false,
-        code: "INVALID_PDF",
-        message: "File PDF không hợp lệ hoặc không đọc được. Vui lòng kiểm tra lại tài liệu.",
-      });
-    }
-
-    res.setHeader("Cache-Control", "no-store");
-    res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("X-Sign-Preview-Hash", result.sourceHash || "");
-    res.setHeader("X-Sign-Preview-Token", result.previewToken || "");
-    if (result.previewPath) res.setHeader("X-Sign-Preview-Path", encodeURIComponent(result.previewPath));
-    res.setHeader("Content-Disposition", `inline; filename="${safeFileName(result.fileName || "hop-dong-preview.pdf")}"`);
-    return res.status(200).send(result.buffer);
+    return sendSignPreviewResponse(res, result);
   } catch (error) {
     console.error("Lỗi tạo PDF xem trước ký hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi tạo PDF xem trước",
+    });
+  }
+};
+
+export const getMyContractSignPreviewHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await getMyContractSignPreviewPdf(req.user, contractId);
+    return sendSignPreviewResponse(res, result);
+  } catch (error) {
+    console.error("Lỗi tạo PDF xem trước ký hợp đồng nhân viên:", error);
     return res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi tạo PDF xem trước",
@@ -403,6 +441,46 @@ export const listMyOfficialContracts = async (_req, res) => {
     return res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi lấy hợp đồng của bạn",
+    });
+  }
+};
+
+export const getMyContractHistoryHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await getMyContractApprovalHistory(req.user, contractId);
+
+    if (result.missingEmployee) {
+      return res.status(403).json({
+        success: false,
+        message: "Không xác định được nhân viên từ phiên đăng nhập",
+      });
+    }
+
+    if (result.notFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    console.error("Lỗi lấy lịch sử duyệt hợp đồng của nhân viên:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi lấy lịch sử duyệt hợp đồng",
     });
   }
 };
@@ -593,6 +671,142 @@ export const listContractSignaturesHandler = async (req, res) => {
   }
 };
 
+const sendContractSignResult = (res, result, { isEmployee = false } = {}) => {
+  if (result.missingEmployee) {
+    return res.status(403).json({
+      success: false,
+      message: "Không xác định được nhân viên từ phiên đăng nhập",
+    });
+  }
+
+  if (result.notFound) {
+    return res.status(404).json({
+      success: false,
+      message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+    });
+  }
+
+  if (result.forbidden || result.missingReviewer || result.missingSigner) {
+    return res.status(403).json({
+      success: false,
+      message:
+        result.reason ||
+        (result.missingSigner
+          ? "Không xác định được người ký từ phiên đăng nhập"
+          : isEmployee
+            ? "Bạn không có quyền ký hợp đồng này"
+            : "Chỉ Giám đốc được ký hợp đồng"),
+    });
+  }
+
+  if (result.invalidState) {
+    return res.status(409).json({
+      success: false,
+      message: "Hợp đồng không ở trạng thái chờ ký hoặc đã được xử lý",
+      approval: result.approval || null,
+    });
+  }
+
+  if (result.alreadySigned) {
+    return res.status(409).json({
+      success: false,
+      message: isEmployee
+        ? "Bạn đã ký phiên bản hợp đồng này"
+        : "Hợp đồng đã được ký chính thức",
+    });
+  }
+
+  if (result.missingFile) {
+    return res.status(404).json({
+      success: false,
+      message: isEmployee
+        ? "Không tìm thấy file hợp đồng để ký"
+        : "Không tìm thấy file hợp đồng đã được Giám đốc phê duyệt",
+    });
+  }
+
+  if (result.confirmationRequired) {
+    return res.status(422).json({
+      success: false,
+      message: "Vui lòng xác nhận trước khi ký hợp đồng",
+    });
+  }
+
+  if (result.signatureRequired || result.invalidSignature) {
+    return res.status(422).json({
+      success: false,
+      message: result.signatureRequired
+        ? "Vui lòng ký vào khung chữ ký trước khi xác nhận"
+        : "Chữ ký không hợp lệ. Vui lòng ký lại.",
+    });
+  }
+
+  if (result.invalidSignaturePlacement) {
+    return res.status(422).json({
+      success: false,
+      message: "Vị trí chữ ký trên PDF không hợp lệ",
+    });
+  }
+
+  if (result.previewRequired || result.invalidPreview) {
+    return res.status(422).json({
+      success: false,
+      message: "Bản xem trước PDF đã hết hạn hoặc không hợp lệ. Vui lòng tải lại bản xem trước trước khi ký.",
+    });
+  }
+
+  if (result.unsupportedPdfPageFormat) {
+    return res.status(422).json({
+      success: false,
+      code: "UNSUPPORTED_PDF_PAGE_FORMAT",
+      message: "Tài liệu không đúng định dạng A4 trang đứng. Vui lòng điều chỉnh lại PDF trước khi ký.",
+      details: result.details || null,
+    });
+  }
+
+  if (result.invalidPdf) {
+    return res.status(422).json({
+      success: false,
+      code: "INVALID_PDF",
+      message: "File PDF không hợp lệ hoặc không đọc được. Vui lòng kiểm tra lại tài liệu.",
+    });
+  }
+
+  if (result.officialPdfRequired) {
+    return res.status(501).json({
+      success: false,
+      message: "Chưa thể tạo PDF chính thức đã chèn chữ ký.",
+    });
+  }
+
+  if (result.unsupportedOfficialSource) {
+    return res.status(422).json({
+      success: false,
+      message: "Không thể tạo PDF từ định dạng file hiện tại",
+    });
+  }
+
+  return res.status(200).json({
+    success: true,
+    message: isEmployee
+      ? "Bạn đã ký xác nhận hợp đồng thành công và gửi thông báo cho HR."
+      : "Đã ký chính thức hợp đồng. Đây là xác nhận nội bộ, không phải chữ ký số.",
+    signature_id: result.signature_id,
+    signed_at: result.signed_at,
+    signer_id: result.signer_id,
+    signer_name: result.signer_name,
+    signer_role: result.signer_role,
+    signer_party: result.signer_party || (isEmployee ? "EMPLOYEE" : "COMPANY"),
+    signature_method: result.signature_method,
+    submission_id: result.submission_id || null,
+    version_id: result.version_id,
+    version_no: result.version_no,
+    official_file_name: result.official_file_name,
+    approval: result.approval,
+    permissions: result.permissions || null,
+  });
+};
+
 export const signContractHandler = async (req, res) => {
   const contractId = parseContractId(req.params.id);
 
@@ -605,6 +819,61 @@ export const signContractHandler = async (req, res) => {
 
   try {
     const result = await signContract(req.user, contractId, req.body || {});
+    return sendContractSignResult(res, result, { isEmployee: false });
+  } catch (error) {
+    console.error("Lỗi ký hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi ký hợp đồng",
+    });
+  }
+};
+
+export const signMyContractHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await signContractAsEmployee(req.user, contractId, req.body || {});
+    return sendContractSignResult(res, result, { isEmployee: true });
+  } catch (error) {
+    console.error("Lỗi nhân viên ký hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi ký hợp đồng",
+    });
+  }
+};
+
+export const requestMyContractRevisionHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await requestContractEmployeeRevision(
+      req.user,
+      contractId,
+      req.body || {},
+    );
+
+    if (result.missingEmployee) {
+      return res.status(403).json({
+        success: false,
+        message: "Không xác định được nhân viên từ phiên đăng nhập",
+      });
+    }
 
     if (result.notFound) {
       return res.status(404).json({
@@ -613,122 +882,39 @@ export const signContractHandler = async (req, res) => {
       });
     }
 
-    if (result.forbidden || result.missingReviewer || result.missingSigner) {
+    if (result.forbidden) {
       return res.status(403).json({
         success: false,
-        message:
-          result.reason ||
-          (result.missingSigner
-            ? "Không xác định được người ký từ phiên đăng nhập"
-            : "Chỉ Giám đốc được ký hợp đồng"),
+        message: result.reason || "Bạn không có quyền gửi yêu cầu chỉnh sửa hợp đồng này",
       });
     }
 
     if (result.invalidState) {
       return res.status(409).json({
         success: false,
-        message: "Hợp đồng không ở trạng thái chờ ký hoặc đã được xử lý",
-        approval: result.approval || null,
+        message: "Hợp đồng không ở trạng thái chờ nhân viên ký",
       });
     }
 
-    if (result.alreadySigned) {
-      return res.status(409).json({
-        success: false,
-        message: "Hợp đồng đã được ký chính thức",
-      });
-    }
-
-    if (result.missingFile) {
-      return res.status(404).json({
-        success: false,
-        message: "Không tìm thấy file hợp đồng đã được Giám đốc phê duyệt",
-      });
-    }
-
-    if (result.confirmationRequired) {
+    if (result.validationErrors?.length) {
       return res.status(422).json({
         success: false,
-        message: "Vui lòng xác nhận trước khi ký hợp đồng",
-      });
-    }
-
-    if (result.signatureRequired || result.invalidSignature) {
-      return res.status(422).json({
-        success: false,
-        message: result.signatureRequired
-          ? "Vui lòng ký vào khung chữ ký trước khi xác nhận"
-          : "Chữ ký không hợp lệ. Vui lòng ký lại.",
-      });
-    }
-
-    if (result.invalidSignaturePlacement) {
-      return res.status(422).json({
-        success: false,
-        message: "Vị trí chữ ký trên PDF không hợp lệ",
-      });
-    }
-
-    if (result.previewRequired || result.invalidPreview) {
-      return res.status(422).json({
-        success: false,
-        message: "Bản xem trước PDF đã hết hạn hoặc không hợp lệ. Vui lòng tải lại bản xem trước trước khi ký.",
-      });
-    }
-
-    if (result.unsupportedPdfPageFormat) {
-      return res.status(422).json({
-        success: false,
-        code: "UNSUPPORTED_PDF_PAGE_FORMAT",
-        message: "Tài liệu không đúng định dạng A4 trang đứng. Vui lòng điều chỉnh lại PDF trước khi ký.",
-        details: result.details || null,
-      });
-    }
-
-    if (result.invalidPdf) {
-      return res.status(422).json({
-        success: false,
-        code: "INVALID_PDF",
-        message: "File PDF không hợp lệ hoặc không đọc được. Vui lòng kiểm tra lại tài liệu.",
-      });
-    }
-
-    if (result.officialPdfRequired) {
-      return res.status(501).json({
-        success: false,
-        message: "Chưa thể tạo PDF chính thức đã chèn chữ ký. Cần hoàn thiện bước chèn chữ ký PDF trước khi chuyển SIGNED.",
-      });
-    }
-
-    if (result.unsupportedOfficialSource) {
-      return res.status(422).json({
-        success: false,
-        message: "Không thể tạo PDF chính thức từ định dạng file hiện tại",
+        message: result.validationErrors[0],
+        errors: result.validationErrors,
       });
     }
 
     return res.status(200).json({
       success: true,
-      message:
-        "Đã ký chính thức hợp đồng. Đây là xác nhận nội bộ, không phải chữ ký số.",
-      signature_id: result.signature_id,
-      signed_at: result.signed_at,
-      signer_id: result.signer_id,
-      signer_name: result.signer_name,
-      signer_role: result.signer_role,
-      signature_method: result.signature_method,
-      submission_id: result.submission_id,
-      version_id: result.version_id,
-      version_no: result.version_no,
-      official_file_name: result.official_file_name,
+      message: "Đã gửi yêu cầu bổ sung/chỉnh sửa hợp đồng cho HR",
       approval: result.approval,
-      permissions: result.permissions,
+      note: result.note,
     });
   } catch (error) {
-    console.error("Lỗi ký hợp đồng:", error);
+    console.error("Lỗi gửi yêu cầu bổ sung hợp đồng:", error);
     return res.status(500).json({
       success: false,
-      message: "Có lỗi xảy ra khi ký hợp đồng",
+      message: "Có lỗi xảy ra khi gửi yêu cầu bổ sung hợp đồng",
     });
   }
 };
@@ -818,7 +1004,9 @@ export const uploadContractFileHandler = async (req, res) => {
   }
 
   try {
-    const result = await saveContractFile(req.user, contractId, req.file);
+    const result = await saveContractFile(req.user, contractId, req.file, {
+      fromEditor: String(req.body?.edit_source || "").toLowerCase() === "editor",
+    });
 
     if (result.notFound) {
       return fail(
@@ -853,6 +1041,68 @@ export const uploadContractFileHandler = async (req, res) => {
   } catch (error) {
     console.error("Lỗi lưu file hợp đồng:", error);
     return fail(500, "Có lỗi xảy ra khi lưu file hợp đồng");
+  }
+};
+
+export const sendContractToEmployeeHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await sendContractToEmployee(
+      req.user,
+      contractId,
+      req.body?.note,
+    );
+
+    if (result.notFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    if (result.forbidden) {
+      return res.status(403).json({
+        success: false,
+        message: result.reason || "Trạng thái hợp đồng hiện tại không cho phép gửi nhân viên ký",
+      });
+    }
+
+    if (result.validationErrors?.length) {
+      return res.status(422).json({
+        success: false,
+        message: "Hợp đồng chưa đủ điều kiện gửi nhân viên ký",
+        errors: result.validationErrors,
+      });
+    }
+
+    if (result.missingCreator) {
+      return res.status(403).json({
+        success: false,
+        message: "Tài khoản chưa liên kết hồ sơ nhân sự để gửi hợp đồng",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Đã gửi hợp đồng cho nhân viên xem xét và ký xác nhận",
+      contractId: result.contractId,
+      sentAt: result.sentAt,
+      approval: result.approval,
+    });
+  } catch (error) {
+    console.error("Lỗi gửi hợp đồng cho nhân viên ký:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi gửi hợp đồng cho nhân viên ký",
+    });
   }
 };
 
@@ -1707,6 +1957,54 @@ export const terminateContractHandler = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi thanh lý hợp đồng lao động",
+    });
+  }
+};
+
+export const updateContractHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await updateContractDraft(req.user, contractId, req.body || {});
+
+    if (result.notFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    if (result.forbidden) {
+      return res.status(403).json({
+        success: false,
+        message: result.reason || "Trạng thái hợp đồng hiện tại không cho phép chỉnh sửa",
+      });
+    }
+
+    if (result.validationError) {
+      return res.status(400).json({
+        success: false,
+        message: result.validationError,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Đã cập nhật thông tin hợp đồng",
+      ...result.detail,
+    });
+  } catch (error) {
+    console.error("Lỗi cập nhật hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi cập nhật hợp đồng",
     });
   }
 };

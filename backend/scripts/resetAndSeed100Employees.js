@@ -562,9 +562,9 @@ const run = async () => {
        standard_hours, workday_value, is_default, is_active, checkin_start, checkin_end, checkout_start, checkout_end,
        grace_period_minutes, is_overnight, has_break, require_break_punch, standard_work_hours, working_days, policy_id)
     VALUES
-      (1, 'CA_HC',        'Ca Hành chính chuẩn', 080000, 173000, 120000, 133000, 5, 30, 8.00, 1.00, 1, 1, 070000, 100000, 163000, 200000, 5, 0, 1, 0, 8.00, '[1,2,3,4,5]', 1),
-      (2, 'CA_LINH_HOAT', 'Ca Linh hoạt / Ca gãy',090000, 183000, 123000, 140000, 5, 30, 8.00, 1.00, 0, 1, 080000, 110000, 173000, 210000, 5, 0, 1, 0, 8.00, '[1,2,3,4,5]', 1),
-      (3, 'CA_DEM',       'Ca Đêm vận hành NOC', 220000, 060000, NULL,   NULL,   5, 30, 8.00, 1.00, 0, 1, 210000, 230000, 050000, 080000, 5, 1, 0, 0, 8.00, '[1,2,3,4,5]', 1)
+      (1, 'CA_HC',        'Ca Hành chính chuẩn', 080000, 173000, 120000, 133000, 5, 30, 8.00, 1.00, 1, 1, NULL, NULL, NULL, NULL, 5, 0, 1, 0, 8.00, '[1,2,3,4,5]', 1),
+      (2, 'CA_LINH_HOAT', 'Ca Linh hoạt / Ca gãy',090000, 183000, 123000, 140000, 5, 30, 8.00, 1.00, 0, 1, NULL, NULL, NULL, NULL, 5, 0, 1, 0, 8.00, '[1,2,3,4,5]', 1),
+      (3, 'CA_DEM',       'Ca Đêm vận hành NOC', 220000, 060000, NULL,   NULL,   5, 30, 8.00, 1.00, 0, 1, NULL, NULL, NULL, NULL, 5, 1, 0, 0, 8.00, '[1,2,3,4,5]', 1)
   `);
 
   const workingEmps = employees.filter((e) => !e.isResigned);
@@ -636,9 +636,10 @@ const run = async () => {
       }
     }
 
-    // Tháng hiện tại (đến hôm nay)
+    // Tháng hiện tại (đến hết ngày hôm qua, không seed dữ liệu chấm công hôm nay)
     for (let idx = 0; idx < currWorkdays.length; idx++) {
       const wd = currWorkdays[idx];
+      if (wd >= currentDay) continue;
       let status = idx === currWorkdays.length - 1 && e.id % 5 === 0 ? "IN_PROGRESS" : "COMPLETED";
       let lateMin = 0, cIn = baseIn, cOut = status === "IN_PROGRESS" ? null : baseOut, pen = 0;
       if (idx === 0 && [5, 6, 7, 24, 32, 56].includes(e.id)) {

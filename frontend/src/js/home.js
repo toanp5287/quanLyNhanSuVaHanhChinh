@@ -1119,8 +1119,16 @@ const runFaceEnrollScan = async () => {
   document.getElementById("faceEnrollProgressWrap")?.classList.remove("hidden");
   setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
 
+  const password = document.getElementById("faceEnrollPassword")?.value;
+  if (!password) {
+    setFaceEnrollStatus("Cần nhập mật khẩu", "Nhập mật khẩu tài khoản để xác nhận FaceID.");
+    if (startBtn) startBtn.disabled = false;
+    return;
+  }
+
   const video = document.getElementById("faceEnrollVideo");
   const session = ++faceEnrollSession;
+  const hint = "Nhìn thẳng, giữ yên, đủ sáng. Hệ thống tự lưu khi đủ 3 khung đạt chuẩn.";
   try {
     if (!faceEnrollStream?.active) {
       throw new Error("Camera chưa sẵn sàng. Vui lòng cho phép camera rồi thử lại.");
@@ -1260,7 +1268,7 @@ export const openFaceEnrollModal = async () => {
   }
   const deviceAllowed = await requireDevicePermission("face_enroll", async () => { });
   if (!deviceAllowed) return;
-  void ensureEnrollFaceModels().catch(() => undefined);
+  void ensureEnrollHuman().catch(() => undefined);
 
   modal.classList.remove("hidden");
   modal.classList.add("flex");
@@ -1299,7 +1307,7 @@ export const openFaceEnrollModal = async () => {
 const saveFaceDescriptor = async (expectedSession = faceEnrollSession) => {
   if (!faceEnrollDescriptor) {
     showToast("Chưa có mẫu khuôn mặt, vui lòng quét lại.");
-    return;
+    return false;
   }
   const saveBtn = document.getElementById("faceEnrollSave");
   const original = saveBtn?.innerHTML;
@@ -1309,7 +1317,7 @@ const saveFaceDescriptor = async (expectedSession = faceEnrollSession) => {
       saveBtn.innerHTML = "<span>Đang lưu...</span>";
     }
     const response = await api.post("/attendance/register-face", {
-      ...faceEnrollDescriptor,
+      ...descriptor,
       current_password: document.getElementById("faceEnrollPassword")?.value,
     });
     if (expectedSession !== faceEnrollSession) return;
@@ -1340,6 +1348,7 @@ const saveFaceDescriptor = async (expectedSession = faceEnrollSession) => {
       startBtn.disabled = false;
       startBtn.querySelector("span:last-child").textContent = "Quét lại";
     }
+    return false;
   } finally {
     if (saveBtn) {
       saveBtn.disabled = false;

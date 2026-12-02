@@ -23,6 +23,7 @@ export {
   listContractRenewalEvaluations,
   parseEvaluationFilters,
 } from "./contract-renewals-evaluations-read.js";
+export { createContractRenewalEvaluationRequest } from "./contract-renewals-evaluation-request.js";
 export {
   getContractRenewalProposal,
   getContractRenewalProposalHistory,
@@ -66,3 +67,7 @@ export {
   getRenewalContractSource,
   getRenewalSourceSnapshot,
 } from "./contract-renewals-source.js";
+export {
+  getContractRenewalHistoryDetail,
+  listContractRenewalHistory,
+} from "./contract-renewals-history.js";

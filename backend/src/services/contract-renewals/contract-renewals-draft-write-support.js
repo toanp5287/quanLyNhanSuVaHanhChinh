@@ -21,9 +21,14 @@ export const assertDraftHrActor = (user) => {
 };
 
 export const assertDraftEditable = (row) => {
-  if (!["IN_PROGRESS", "VERSION_SAVED", "RETURNED_FOR_REVIEW"].includes(
-    normalizeText(row.draft_status),
-  )) {
+  if (normalizeText(row.completion_status) === "COMPLETED") {
+    throw fail("Hồ sơ tái ký này đã hoàn tất.", 409);
+  }
+  const status = normalizeText(row.draft_status);
+  if (
+    status &&
+    !["ASSIGNED", "IN_PROGRESS", "VERSION_SAVED", "RETURNED_FOR_REVIEW"].includes(status)
+  ) {
     throw fail("Hồ sơ không ở trạng thái cho phép soạn thảo.", 409);
   }
   if (normalizeText(row.employee_review_status) === "AGREED") {

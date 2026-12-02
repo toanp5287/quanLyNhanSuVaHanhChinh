@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import {
   DEFAULT_EXPIRING_WITHIN_DAYS,
   fail,
+  isHrRenewalRole,
   normalizeText,
   parsePositiveInt,
   runInTransaction,
@@ -50,6 +51,9 @@ const makeContractCode = async (connection, caseId, startDate) => {
 };
 
 export const startRenewalFromContract = async (user, body = {}) => {
+  if (!isHrRenewalRole(user)) {
+    throw fail("Chỉ HR được tạo hồ sơ tái ký.", 403);
+  }
   const contractId = parsePositiveInt(body.contract_id);
   if (!contractId) throw fail("Hợp đồng không hợp lệ");
   await assertStartRenewalSchema();
@@ -74,7 +78,7 @@ export const startRenewalFromContract = async (user, body = {}) => {
               DATE_FORMAT(c.end_date, '%Y-%m-%d') AS end_date,
               c.signed_salary, c.insurance_salary, c.note AS old_note,
               e.id AS employee_id, e.employee_code, e.full_name,
-              e.department_id, e.position_id, e.meal_fuel_allowance,
+              e.department_id, e.position_id, e.manager_id, e.meal_fuel_allowance,
               COALESCE(d.department_name, d.name) AS department_name,
               COALESCE(p.position_name, p.name, p.title) AS position_title,
               p.position_allowance,
@@ -162,6 +166,11 @@ export const startRenewalFromContract = async (user, body = {}) => {
           }
         : null,
     };
+    const managerSnapshotId =
+      oldContract.manager_id &&
+      Number(oldContract.manager_id) !== Number(oldContract.employee_id)
+        ? Number(oldContract.manager_id)
+        : null;
     const [caseResult] = await connection.query(
       `INSERT INTO contract_renewals
         (case_code, old_contract_id, employee_id, department_id_snapshot,
@@ -172,12 +181,13 @@ export const startRenewalFromContract = async (user, body = {}) => {
          proposed_job_details_json, proposed_work_location_json,
          proposed_working_time_json, proposed_insurance_json,
          proposed_changes_json, proposal_note)
-       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         caseCode,
         contractId,
         Number(oldContract.employee_id),
         oldContract.department_id || null,
+        managerSnapshotId,
         actor.actorUserId,
         oldContract.end_date || null,
         actor.actorUserId,

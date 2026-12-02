@@ -120,9 +120,10 @@ const fillForm = (detail) => {
   const panel = document.getElementById("crProposalFormPanel");
   if (!panel) return;
   const proposal = detail.proposal || {};
+  const defaults = detail.auto_fill || {};
   panel.querySelectorAll("[data-prop-field]").forEach((el) => {
     const field = el.getAttribute("data-prop-field");
-    let value = proposal[field];
+    let value = proposal[field] ?? defaults[field];
     if (field === "proposed_allowances_json" || field === "proposed_changes_json") {
       value = jsonLines(value);
     }
@@ -214,6 +215,9 @@ const saveOrSubmit = async (mode, button) => {
     }
     await openForm(detail.case_id);
     await loadProposals();
+    window.dispatchEvent(
+      new CustomEvent("hrm:renewal-updated", { detail: { caseId: detail.case_id } }),
+    );
   } catch (error) {
     setMessage(error.response?.data?.message || "Không thể lưu đề xuất.", true);
     if (button) button.disabled = false;

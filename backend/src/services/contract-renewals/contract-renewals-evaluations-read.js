@@ -3,6 +3,8 @@ import {
   HR_EVALUATION_ACTION_CODE,
   MANAGER_EVALUATION_ACTION_CODE,
   EVALUATION_RESULTS,
+  EVALUATION_STAGE_CODE,
+  isContinueEvaluationResult,
   isSchemaMissingError,
   parsePositiveInt,
 } from "./contract-renewals-common.js";
@@ -27,6 +29,11 @@ const EVALUATION_SUMMARY_FIELDS = `
   e.employee_code,
   e.full_name AS employee_name,
   e.manager_id AS current_manager_id,
+  cr.manager_employee_id_snapshot,
+  mgr.employee_code AS manager_code,
+  mgr.full_name AS manager_name,
+  mu.id AS manager_user_id,
+  mu.username AS manager_username,
   d.name AS department_name,
   c.id AS contract_id,
   c.contract_code,
@@ -38,7 +45,25 @@ const fromClause = () => `
   INNER JOIN employees e ON e.id = cr.employee_id
   INNER JOIN contracts c ON c.id = cr.old_contract_id
   LEFT JOIN departments d ON d.id = e.department_id
+  LEFT JOIN employees mgr ON mgr.id = COALESCE(cr.manager_employee_id_snapshot, e.manager_id)
+  LEFT JOIN users mu ON mu.employee_id = mgr.id AND mu.is_active = 1
 `;
+
+const managerAssignmentFilter = (user) => ({
+  clause: `EXISTS (
+    SELECT 1 FROM contract_renewal_assignments a
+    WHERE a.renewal_case_id = cr.id
+      AND a.stage_code = ?
+      AND a.assignee_user_id = ?
+      AND ((cr.current_stage = ? AND a.is_current = 1 AND a.assignment_status IN ('ASSIGNED','IN_PROGRESS'))
+           OR a.assignment_status = 'COMPLETED')
+  )`,
+  params: [
+    EVALUATION_STAGE_CODE,
+    parsePositiveInt(user?.user_id) || 0,
+    EVALUATION_STAGE_CODE,
+  ],
+});
 
 const buildConditions = (user, role, filters) => {
   const scope = buildEvaluationScope(user, role);
@@ -48,6 +73,11 @@ const buildConditions = (user, role, filters) => {
     scope.clause,
   ];
   const params = [...scope.params];
+  if (role === "MANAGER") {
+    const assignment = managerAssignmentFilter(user);
+    conditions.push(assignment.clause);
+    params.push(...assignment.params);
+  }
 
   if (filters.keyword) {
     const like = `%${filters.keyword}%`;
@@ -122,26 +152,34 @@ const buildEvaluationView = (row, logs = []) => {
         evaluated_at: hrLog.created_at,
       }
     : null;
-  const manager = managerLog || row.manager_evaluated_at
-    ? {
-        result: row.manager_recommendation
-          ? String(row.manager_recommendation)
-          : managerLog?.payload?.result || null,
-        note: row.manager_reason || managerLog?.payload?.note || managerLog?.comment || null,
-        items: managerLog?.payload?.items || {},
-        evaluator_name: managerLog?.evaluator_name || null,
-        evaluated_at: row.manager_evaluated_at || managerLog?.created_at || null,
-      }
-    : null;
+  const manager =
+    managerLog || row.manager_evaluated_at
+      ? {
+          result: row.manager_recommendation
+            ? String(row.manager_recommendation)
+            : managerLog?.payload?.result || null,
+          note:
+            managerLog?.payload?.note ||
+            row.manager_reason ||
+            managerLog?.comment ||
+            null,
+          items: managerLog?.payload?.items || {},
+          evaluator_name: managerLog?.evaluator_name || null,
+          evaluated_at: row.manager_evaluated_at || managerLog?.created_at || null,
+        }
+      : null;
+  const managerValid =
+    Boolean(manager?.result) && EVALUATION_RESULTS.includes(manager.result);
+  const hrValid = Boolean(hr?.result) && EVALUATION_RESULTS.includes(hr.result);
   const completed =
-    Boolean(hr?.result) &&
-    Boolean(manager?.result) &&
-    EVALUATION_RESULTS.includes(hr.result) &&
-    EVALUATION_RESULTS.includes(manager.result);
+    managerValid &&
+    (!hr || hrValid) &&
+    manager.result !== "Yêu cầu bổ sung" &&
+    hr?.result !== "Yêu cầu bổ sung";
   const readyForProposal =
-    completed &&
-    hr.result === "Đề xuất tiếp tục sử dụng" &&
-    manager.result === "Đề xuất tiếp tục sử dụng";
+    managerValid &&
+    isContinueEvaluationResult(manager.result) &&
+    (!hr || isContinueEvaluationResult(hr.result));
 
   return {
     ...row,
@@ -212,21 +250,38 @@ export const listContractRenewalEvaluations = async (user, role, filters) => {
 };
 
 export const getContractRenewalEvaluationDetail = async (user, caseId) => {
-  const role = resolveEvaluationRole(user);
   const caseIdValue = parsePositiveInt(caseId, null);
   if (!caseIdValue) throw Object.assign(new Error("Mã hồ sơ không hợp lệ."), { status: 400 });
-  const scope = buildEvaluationScope(user, role);
+
+  const accessClauses = [];
+  const accessParams = [];
+  if (canUseEvaluationRole(user, "HR")) {
+    const hrScope = buildEvaluationScope(user, "HR");
+    accessClauses.push(`(${hrScope.clause})`);
+    accessParams.push(...hrScope.params);
+  }
+  if (canUseEvaluationRole(user, "MANAGER")) {
+    const mgrScope = buildEvaluationScope(user, "MANAGER");
+    const mgrAssignment = managerAssignmentFilter(user);
+    accessClauses.push(`(${mgrScope.clause} AND ${mgrAssignment.clause})`);
+    accessParams.push(...mgrScope.params, ...mgrAssignment.params);
+  }
+  if (!accessClauses.length) {
+    throw Object.assign(new Error("Bạn không có quyền truy cập đánh giá tái ký."), {
+      status: 403,
+    });
+  }
 
   try {
     const [rows] = await db.query(
       `SELECT ${EVALUATION_SUMMARY_FIELDS}
        ${fromClause()}
-       WHERE cr.id = ?
-          AND cr.is_open = 1
-          AND cr.employee_responded_at IS NOT NULL
-          AND ${scope.clause}
-       LIMIT 1`,
-      [caseIdValue, ...scope.params],
+        WHERE cr.id = ?
+           AND cr.is_open = 1
+           AND cr.employee_responded_at IS NOT NULL
+           AND (${accessClauses.join(" OR ")})
+        LIMIT 1`,
+      [caseIdValue, ...accessParams],
     );
     if (!rows.length) {
       throw Object.assign(new Error("Không tìm thấy hồ sơ đánh giá trong phạm vi của bạn."), {
@@ -247,11 +302,8 @@ export const getContractRenewalEvaluationDetail = async (user, caseId) => {
         evaluated_at: log.created_at,
         result: log.payload.result || null,
         note: log.payload.note || log.comment || null,
+        items: log.payload.items || {},
       })),
-      limitations: [
-        "Không cập nhật status/current_stage/result_code của hồ sơ ở bước đánh giá.",
-        "Chỉ liệt kê hồ sơ nhân viên đã phản hồi đồng ý tái ký.",
-      ],
     };
   } catch (error) {
     if (isSchemaMissingError(error)) {

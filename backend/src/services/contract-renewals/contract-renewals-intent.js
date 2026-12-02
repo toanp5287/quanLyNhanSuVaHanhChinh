@@ -3,6 +3,7 @@ import {
   INTENT_REQUEST_NOTIFICATION_TYPE,
   buildScopeClause,
   fail,
+  isHrRenewalRole,
   isSchemaMissingError,
   normalizeText,
   runInTransaction,
@@ -13,8 +14,12 @@ import {
 } from "../notifications/notification.service.js";
 import { validateIntentRequestInput } from "./contract-renewals-validation.js";
 import { assertProfileReviewedForIntent } from "./contract-renewals-profile-review.js";
+import { buildIntentTemplate } from "./contract-renewal-intent-template.js";
 
 export const sendContractRenewalIntentRequest = async (user, body = {}) => {
+  if (!isHrRenewalRole(user)) {
+    throw fail("Chỉ HR được gửi thông báo xác nhận tái ký.", 403);
+  }
   const input = validateIntentRequestInput(body);
   const scope = buildScopeClause(user);
   const sentAt = new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -31,22 +36,36 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
            cr.is_open,
            cr.employee_id AS case_employee_id,
            cr.response_due_at AS current_response_due_at,
-           c.id AS contract_id,
-           c.contract_code,
-           c.employee_id AS contract_employee_id,
-           e.id AS employee_id,
-           e.employee_code,
-           e.full_name,
-           (
-             SELECT MIN(u.id)
-             FROM users u
-             WHERE u.employee_id = e.id AND u.is_active = 1
-           ) AS recipient_user_id
-         FROM contract_renewals cr
-         INNER JOIN contracts c ON c.id = cr.old_contract_id
-         INNER JOIN employees e ON e.id = c.employee_id
-         WHERE cr.id = ? AND cr.old_contract_id = ? AND ${scope.clause}
-         FOR UPDATE`,
+            c.id AS contract_id,
+            c.contract_code,
+            c.contract_type,
+            DATE_FORMAT(c.start_date, '%Y-%m-%d') AS start_date,
+            DATE_FORMAT(c.end_date, '%Y-%m-%d') AS end_date,
+            c.status AS contract_status,
+            c.employee_id AS contract_employee_id,
+            e.id AS employee_id,
+            e.employee_code,
+            e.full_name,
+            DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
+            e.work_status,
+            COALESCE(d.department_name, d.name) AS department_name,
+            COALESCE(p.position_name, p.name, p.title) AS position_name,
+            mgr.employee_code AS manager_code,
+            mgr.full_name AS manager_name,
+            cr.employee_responded_at,
+            (
+              SELECT MIN(u.id)
+              FROM users u
+              WHERE u.employee_id = e.id AND u.is_active = 1
+            ) AS recipient_user_id
+          FROM contract_renewals cr
+          INNER JOIN contracts c ON c.id = cr.old_contract_id
+          INNER JOIN employees e ON e.id = c.employee_id
+          LEFT JOIN departments d ON d.id = COALESCE(cr.department_id_snapshot, e.department_id)
+          LEFT JOIN positions p ON p.id = e.position_id
+          LEFT JOIN employees mgr ON mgr.id = COALESCE(cr.manager_employee_id_snapshot, e.manager_id)
+          WHERE cr.id = ? AND cr.old_contract_id = ? AND ${scope.clause}
+          FOR UPDATE`,
         [input.caseId, input.contractId, ...scope.params],
       );
     } catch (error) {
@@ -73,6 +92,9 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
     }
     if (!caseRow.recipient_user_id) {
       throw fail("Nhân viên nhận yêu cầu chưa có tài khoản hoạt động", 422);
+    }
+    if (caseRow.employee_responded_at) {
+      throw fail("Nhân viên đã phản hồi yêu cầu tái ký của hồ sơ này", 409);
     }
     await assertProfileReviewedForIntent(connection, input.caseId);
 
@@ -138,6 +160,12 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
       ],
     );
 
+    const template = buildIntentTemplate(
+      caseRow,
+      input.requestContent,
+      input.responseDueAt,
+    );
+
     let notificationRow = null;
     let notificationReason = null;
     try {
@@ -146,15 +174,18 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
         recipient_employee_id: Number(caseRow.employee_id),
         audience_scope: "INDIVIDUAL",
         type: INTENT_REQUEST_NOTIFICATION_TYPE,
-        title: `Yêu cầu xác nhận tái ký: ${caseRow.case_code || caseRow.case_id}`,
-        message: `${caseRow.contract_code || "Hợp đồng"} · ${input.requestContent}`.slice(0, 500),
+        title: template.title,
+        message: template.message,
         priority: "MEDIUM",
         display_mode: "TOAST",
+        require_action: 1,
         action_label: "Xem yêu cầu",
         dedupe_key: `CONTRACT_RENEWAL_STEP_3_INTENT_REQUEST:${caseRow.case_id}:${insertResult.insertId}`,
         event_key: `CONTRACT_RENEWAL_STEP_3_INTENT_REQUEST:${insertResult.insertId}`,
+        target_type: "CONTRACT_RENEWAL",
         target_id: Number(caseRow.case_id),
         payload: {
+          ...template.payload,
           renewal_case_id: Number(caseRow.case_id),
           case_code: caseRow.case_code || null,
           contract_id: Number(caseRow.contract_id),

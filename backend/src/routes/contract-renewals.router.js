@@ -6,16 +6,20 @@ import {
 } from "../controllers/contract-renewals/contract-renewals-case-detail.controller.js";
 import {
   createRenewalCase,
+  getRenewalHistoryDetail,
   listContractRenewalCandidates,
   listEmployeeRenewalRequests,
+  listRenewalHistory,
   sendIntentRequest,
   startRenewal,
   submitEmployeeResponse,
 } from "../controllers/contract-renewals/contract-renewals.controller.js";
 import {
+  closeEvaluationNoRenewal,
   getEvaluationDetail,
   listHrEvaluations,
   listManagerEvaluations,
+  requestEvaluation,
   submitHrEvaluation,
   submitManagerEvaluation,
 } from "../controllers/contract-renewals/contract-renewals-evaluations.controller.js";
@@ -32,9 +36,12 @@ import {
 import {
   assignContractSigners,
   assignDraft,
+  completeSigning,
+  downloadDraftFile,
   employeeDraftReview,
   getDraft,
   getDraftHistory,
+  getEmployeeDraft,
   markReadyToSign,
   recordSignature,
   respondAssignment,
@@ -60,15 +67,32 @@ const proposalViewPermissions = [
 routerContractRenewals.get(
   "/candidates",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
   listContractRenewalCandidates,
+);
+
+routerContractRenewals.get(
+  "/history",
+  verifyToken,
+
+  listRenewalHistory,
+);
+
+routerContractRenewals.get(
+  "/history/:caseId",
+  verifyToken,
+
+  getRenewalHistoryDetail,
 );
 
 routerContractRenewals.get("/contract-source", verifyToken, getContractSource);
 
 routerContractRenewals.get("/case-detail", verifyToken, getCaseDetail);
 
-routerContractRenewals.get("/me/requests", verifyToken, listEmployeeRenewalRequests);
+routerContractRenewals.get(
+  "/me/requests",
+  verifyToken,
+  listEmployeeRenewalRequests,
+);
 
 routerContractRenewals.post(
   "/me/requests/:caseId/response",
@@ -79,77 +103,43 @@ routerContractRenewals.post(
 routerContractRenewals.post(
   "/start-renewal",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
+
   startRenewal,
 );
 
-routerContractRenewals.post(
-  "/cases",
-  verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  createRenewalCase,
-);
+routerContractRenewals.post("/cases", verifyToken, createRenewalCase);
 
 routerContractRenewals.post(
   "/cases/:caseId/profile-review",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
   reviewCaseProfile,
 );
 
-routerContractRenewals.post(
-  "/intent-requests",
-  verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  sendIntentRequest,
-);
+routerContractRenewals.post("/intent-requests", verifyToken, sendIntentRequest);
 
-routerContractRenewals.get(
-  "/proposals",
-  verifyToken,
-  requireAnyPermission(proposalViewPermissions),
-  listProposals,
-);
+routerContractRenewals.get("/proposals", verifyToken, listProposals);
 
-routerContractRenewals.get(
-  "/proposals/:caseId",
-  verifyToken,
-  requireAnyPermission(proposalViewPermissions),
-  getProposal,
-);
+routerContractRenewals.get("/proposals/:caseId", verifyToken, getProposal);
 
 routerContractRenewals.get(
   "/proposals/:caseId/history",
   verifyToken,
-  requireAnyPermission(proposalViewPermissions),
   getProposalHistory,
 );
 
-routerContractRenewals.post(
-  "/proposals/:caseId/draft",
-  verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  saveDraft,
-);
+routerContractRenewals.post("/proposals/:caseId/draft", verifyToken, saveDraft);
 
-routerContractRenewals.put(
-  "/proposals/:caseId/draft",
-  verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  saveDraft,
-);
+routerContractRenewals.put("/proposals/:caseId/draft", verifyToken, saveDraft);
 
 routerContractRenewals.post(
   "/proposals/:caseId/submit",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
   submitProposal,
 );
 
 routerContractRenewals.post(
   "/proposals/:caseId/resubmit",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
   resubmitProposal,
 );
 
@@ -163,100 +153,97 @@ routerContractRenewals.post(
 routerContractRenewals.post(
   "/proposals/:caseId/approval",
   verifyToken,
-  requireAnyPermission([
-    "contract_renewal.approve",
-    "contract_renewal.reject",
-  ]),
   reviewApproval,
 );
 
-routerContractRenewals.get(
-  "/evaluations/hr",
-  verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  listHrEvaluations,
-);
+routerContractRenewals.get("/evaluations/hr", verifyToken, listHrEvaluations);
 
 routerContractRenewals.get(
   "/evaluations/manager",
   verifyToken,
-  requirePermission("contract_renewal.evaluate"),
   listManagerEvaluations,
 );
 
 routerContractRenewals.get(
   "/evaluations/:caseId",
   verifyToken,
-  requireAnyPermission([
-    "HR.CONTRACT_MANAGE",
-    "contract_renewal.evaluate",
-  ]),
   getEvaluationDetail,
+);
+
+routerContractRenewals.post(
+  "/evaluations/:caseId/request",
+  verifyToken,
+  requestEvaluation,
 );
 
 routerContractRenewals.post(
   "/evaluations/:caseId/hr",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
   submitHrEvaluation,
 );
 
 routerContractRenewals.post(
   "/evaluations/:caseId/manager",
   verifyToken,
-  requirePermission("contract_renewal.evaluate"),
   submitManagerEvaluation,
+);
+
+routerContractRenewals.post(
+  "/evaluations/:caseId/close-no-renewal",
+  verifyToken,
+  closeEvaluationNoRenewal,
 );
 
 routerContractRenewals.get(
   "/drafts/:caseId",
   verifyToken,
-  requireAnyPermission([...proposalViewPermissions, "ESS.SELF_PROFILE", "ESS.PROFILE_VIEW"]),
+  requireAnyPermission([
+    ...proposalViewPermissions,
+    "ESS.SELF_PROFILE",
+    "ESS.PROFILE_VIEW",
+  ]),
   getDraft,
 );
 
 routerContractRenewals.get(
   "/drafts/:caseId/history",
   verifyToken,
-  requireAnyPermission(proposalViewPermissions),
   getDraftHistory,
 );
 
-routerContractRenewals.post(
-  "/drafts/:caseId/assign",
-  verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
-  assignDraft,
-);
+routerContractRenewals.post("/drafts/:caseId/assign", verifyToken, assignDraft);
 
 routerContractRenewals.post(
   "/drafts/:caseId/assignment-response",
   verifyToken,
-  requireAnyPermission([
-    "HR.CONTRACT_MANAGE",
-    "contract_renewal.review_salary",
-  ]),
   respondAssignment,
+);
+
+const optionalSignedFileUpload = (req, res, next) => {
+  if (req.is("multipart/form-data")) {
+    return uploadDraftContractFile(req, res, next);
+  }
+  return next();
+};
+
+routerContractRenewals.get("/me/drafts/:caseId", verifyToken, getEmployeeDraft);
+
+routerContractRenewals.get(
+  "/drafts/:caseId/files/:fileId/download",
+  verifyToken,
+  downloadDraftFile,
 );
 
 routerContractRenewals.post(
   "/drafts/:caseId/version",
   verifyToken,
-  requireAnyPermission([
-    "HR.CONTRACT_MANAGE",
-    "contract_renewal.review_salary",
-  ]),
-  uploadDraftContractFile,
+  optionalSignedFileUpload,
   saveDraftVersion,
 );
 
 routerContractRenewals.post(
   "/drafts/:caseId/submit-review",
   verifyToken,
-  requireAnyPermission([
-    "HR.CONTRACT_MANAGE",
-    "contract_renewal.review_salary",
-  ]),
   submitDraftReview,
 );
 
@@ -269,7 +256,6 @@ routerContractRenewals.post(
 routerContractRenewals.post(
   "/drafts/:caseId/assign-signers",
   verifyToken,
-  requirePermission("HR.CONTRACT_MANAGE"),
   assignContractSigners,
 );
 
@@ -283,6 +269,13 @@ routerContractRenewals.post(
   "/drafts/:caseId/signature",
   verifyToken,
   recordSignature,
+);
+
+routerContractRenewals.post(
+  "/drafts/:caseId/complete-signing",
+  verifyToken,
+  optionalSignedFileUpload,
+  completeSigning,
 );
 
 export default routerContractRenewals;

@@ -22,6 +22,8 @@ import {
   getContractFileByTokenHandler,
   getContractSignPreviewHandler,
   getMyOfficialContractEditorConfigHandler,
+  getMyContractSignPreviewHandler,
+  getMyContractHistoryHandler,
   listContractTemplatesHandler,
   listContractSignaturesHandler,
   listContractVersionsHandler,
@@ -31,9 +33,13 @@ import {
   previewContractTemplateHandler,
   rejectContractApprovalHandler,
   requestContractSigningRevisionHandler,
+  requestMyContractRevisionHandler,
+  sendContractToEmployeeHandler,
   signContractHandler,
+  signMyContractHandler,
   submitContractApprovalHandler,
   terminateContractHandler,
+  updateContractHandler,
   downloadMyOfficialContractFileHandler,
   viewMyOfficialContractFileHandler,
   buildDocxFromTextHandler,
@@ -312,6 +318,12 @@ routerContracts.post(
 routerContracts.get("/mine", verifyToken, listMyOfficialContracts);
 
 routerContracts.get(
+  "/mine/:id/history",
+  verifyToken,
+  getMyContractHistoryHandler,
+);
+
+routerContracts.get(
   "/mine/:id/official-file",
   verifyToken,
   viewMyOfficialContractFileHandler,
@@ -321,6 +333,24 @@ routerContracts.get(
   "/mine/:id/official-file/download",
   verifyToken,
   downloadMyOfficialContractFileHandler,
+);
+
+routerContracts.get(
+  "/mine/:id/sign-preview",
+  verifyToken,
+  getMyContractSignPreviewHandler,
+);
+
+routerContracts.post(
+  "/mine/:id/sign",
+  verifyToken,
+  signMyContractHandler,
+);
+
+routerContracts.post(
+  "/mine/:id/request-revision",
+  verifyToken,
+  requestMyContractRevisionHandler,
 );
 
 routerContracts.get(
@@ -393,6 +423,13 @@ routerContracts.post(
 );
 
 routerContracts.post(
+  "/:id/send-to-employee",
+  verifyToken,
+  requireContractManager,
+  sendContractToEmployeeHandler,
+);
+
+routerContracts.post(
   "/:id/submit-approval",
   verifyToken,
   requireContractManager,
@@ -425,6 +462,13 @@ routerContracts.put(
   verifyToken,
   requireContractManager,
   terminateContractHandler,
+);
+
+routerContracts.put(
+  "/:id",
+  verifyToken,
+  requireContractManager,
+  updateContractHandler,
 );
 
 export default routerContracts;

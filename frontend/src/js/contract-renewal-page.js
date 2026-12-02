@@ -2,15 +2,14 @@ import pageHtml from "../pages/contract-renewal-page.html?raw";
 import api from "../services/api.js";
 import { getCurrentUser, hasPermission } from "../services/auth.service.js";
 import { setupShell } from "./home.js";
+import { confirmAction } from "./contract-renewals/confirm.js";
 import { openIntentForm } from "./contract-renewals/intent.js";
+import { openEvaluationRequest } from "./contract-renewals/evaluation-request.js";
 import { openProposalForm } from "./contract-renewals/proposals.js";
 import { setWorkflowVisibility } from "./contract-renewals/source.js";
 import { bindCandidateEvents } from "./contract-renewals/candidates.js";
-import { initCaseDetailSection } from "./contract-renewals/case-detail.js";
-import {
-  initHrEvaluationSection,
-  initManagerEvaluationSection,
-} from "./contract-renewals/evaluations.js";
+import { initCaseDetailSection, openCaseDetail } from "./contract-renewals/case-detail.js";
+import { initHrEvaluationSection, initManagerEvaluationSection } from "./contract-renewals/evaluations.js";
 import { initHrProposalSection } from "./contract-renewals/proposals.js";
 import { initProposalReviewSections } from "./contract-renewals/proposal-review.js";
 import { initContractDraftSection } from "./contract-renewals/contract-draft.js";
@@ -19,19 +18,12 @@ import {
   goBackToRenewalList,
 } from "./contract-renewals/navigation.js";
 import { esc, fmtDate } from "./contract-renewals/format.js";
-import {
-  renderEmployeeArea,
-  renderHistoryArea,
-  renderNewContractArea,
-  renderOldContractArea,
-  renderWorkflowArea,
-  renderWorkflowPanels,
-  stepNumber,
-} from "./contract-renewal-page-templates.js";
-import "./contract-renewals-ui.js";
+import { buildEvaluationItem, buildItem, first } from "./contract-renewals/page-detail-mapper.js";
+import { renderActionArea, renderEmployeeArea, renderHistoryArea, renderNewContractArea, renderOldContractArea, renderWorkflowArea, renderWorkflowPanels, stepNumber } from "./contract-renewal-page-templates.js";
+import { canManageContractRenewals } from "./contract-renewals-ui.js";
 
-const first = (value) => (Array.isArray(value?.items) ? value.items[0] : null) || {};
 let currentUser = null;
+let activeContractId = null, activePageOptions = {};
 
 const ensureViewMounted = () => {
   const main = document.getElementById("crModalMount") || document.querySelector("main");
@@ -97,11 +89,28 @@ const toggle = (id, visible) => {
   document.getElementById(id)?.classList.toggle("hidden", !visible);
 };
 
+const isManagerContinue = (val) => {
+  const s = String(val || "").trim();
+  return s === "Tiếp tục tái ký" || s === "Đề xuất tiếp tục sử dụng";
+};
+
 const applyVisibility = (data) => {
-  const canManage = Boolean(
-    currentUser && hasPermission("HR.CONTRACT_MANAGE", currentUser),
-  );
+  const canManage = canManageContractRenewals(currentUser);
   const current = first(data.groups?.processing_history?.current_case);
+  const employee = first(data.groups?.employee_profile);
+  const directManagerId = Number(
+    current.manager_employee_id_snapshot || employee.manager_id || 0,
+  );
+  const currentEmployeeId = Number(currentUser?.employee_id || 0);
+  const targetEmployeeId = Number(
+    data.employee_id || employee.employee_id || employee.id || 0,
+  );
+  const isDirectManager = Boolean(
+    currentEmployeeId > 0 &&
+      directManagerId > 0 &&
+      currentEmployeeId === directManagerId &&
+      currentEmployeeId !== targetEmployeeId,
+  );
   const step = stepNumber(current.current_stage);
   const hasCase = Boolean(current.case_id);
   const employeeResponded = Boolean(
@@ -136,6 +145,10 @@ const applyVisibility = (data) => {
       step <= 4
     );
   }
+  const evaluationButton = document.getElementById("crpOpenEvaluationRequest");
+  if (evaluationButton) {
+    evaluationButton.hidden = !(canManage && data.can_request_evaluation);
+  }
   const proposalButton = document.getElementById("crpOpenProposal");
   if (proposalButton) {
     proposalButton.hidden = !(
@@ -159,6 +172,7 @@ const renderContent = (data, contractId) => {
       <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm bg-surface-container-high text-on-surface-variant">${esc(current.case_status || "Chưa bắt đầu")}</span>
       <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-label-sm text-label-sm bg-surface-container-high text-on-surface-variant">${esc(fmtDate(contract.end_date))}</span>`;
   }
+  document.getElementById("crpActionArea").innerHTML = renderActionArea(data);
   document.getElementById("crpEmployeeArea").innerHTML = renderEmployeeArea(data);
   document.getElementById("crpOldContractArea").innerHTML = renderOldContractArea(
     data,
@@ -173,11 +187,12 @@ const renderContent = (data, contractId) => {
     renderWorkflowPanels();
 
   initCaseDetailSection();
+  void openCaseDetail(buildItem(data, contractId));
   initHrEvaluationSection();
   initManagerEvaluationSection();
   initHrProposalSection();
   initProposalReviewSections();
-  initContractDraftSection();
+  initContractDraftSection(current.case_id);
   bindCandidateEvents();
   applyVisibility(data);
 };
@@ -207,60 +222,139 @@ const viewOldFile = async (contractId) => {
 
 const startRenewal = async (contractId, button = null, options = {}) => {
   if (button?.disabled) return;
-  if (button) button.disabled = true;
+  const originalLabel = button?.textContent || "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Đang tạo hồ sơ...";
+  }
+  const intentDraft = {
+    content: document.getElementById("crIntentContent")?.value || "",
+    dueAt: document.getElementById("crIntentDueAt")?.value || "",
+  };
   hideNotice();
   try {
     const response = await api.post("/contract-renewals/start-renewal", {
       contract_id: contractId,
     });
     const created = response.data?.data || {};
-    await loadPage(contractId, options);
+    await loadPage(contractId, options, { silent: true, intentDraft });
     showNotice(
-      `Đã tạo hồ sơ ${created.case_code || ""} và bản dự thảo ${created.draft_contract?.contract_code || ""} từ hợp đồng đã chọn. Hợp đồng gốc không bị ghi đè.`,
+      `Đã tạo hồ sơ ${created.case_code || ""} thành công. Bạn có thể bấm “Gửi yêu cầu cho nhân viên” ngay.`,
     );
+    document.getElementById("crIntentSubmit")?.focus();
   } catch (error) {
     const payload = error.response?.data || {};
     if (payload.existing_case) {
-      await loadPage(contractId, options);
+      await loadPage(contractId, options, { silent: true, intentDraft });
       showNotice(
-        `Hợp đồng này đã có hồ sơ tái ký ${payload.existing_case.case_code || ""}. Không tạo trùng.`,
+        `Hợp đồng này đã có hồ sơ tái ký ${payload.existing_case.case_code || ""}. Bạn có thể gửi yêu cầu ngay.`,
       );
       return;
     }
     const migration = payload.required_migration
       ? ` Triển khai migrate: ${payload.required_migration}.`
       : "";
+    const missing = payload.missing_schema?.length ? ` Thiếu schema: ${payload.missing_schema.slice(0, 5).join(", ")}.` : "";
     showNotice(
-      `${payload.message || "Không thể bắt đầu tái ký."}${migration}`,
+      `${payload.message || "Không thể bắt đầu tái ký."}${migration}${missing}`,
       true,
     );
   } finally {
-    if (button?.isConnected) button.disabled = false;
+    if (button?.isConnected) {
+      button.disabled = false;
+      if (originalLabel) button.textContent = originalLabel;
+    }
   }
 };
 
-const bindPageButtons = (contractId, data, options) => {
-  const item = buildItem(data, contractId);
+const bindPageButtons = (contractId, data, options, intentDraft = null) => {
   bindOnce("crpBack", goBackToRenewalList);
   document.getElementById("crpStartRenewal")?.addEventListener("click", (event) => {
+    event.stopPropagation();
     startRenewal(contractId, event.currentTarget, options);
   });
+  document.querySelectorAll('[data-action="start-renewal"]').forEach((btn) =>
+    btn.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      startRenewal(contractId, event.currentTarget, options);
+    }),
+  );
   document.getElementById("crpRefresh")?.addEventListener("click", () => {
     loadPage(contractId, options);
   });
   document.getElementById("crpViewOldFile")?.addEventListener("click", () => {
     viewOldFile(contractId);
   });
-  document.getElementById("crpOpenIntent")?.addEventListener("click", () => {
-    openIntentForm(item);
+  openIntentForm(buildItem(data, contractId), intentDraft);
+  document.getElementById("crpOpenEvaluationRequest")?.addEventListener("click", () => {
+    openEvaluationRequest(buildEvaluationItem(data), () =>
+      loadPage(contractId, options),
+    );
   });
   document.getElementById("crpOpenProposal")?.addEventListener("click", () => {
-    if (data.case_id) openProposalForm(data.case_id);
+    if (data.case_id) {
+      openProposalForm(data.case_id);
+      document.getElementById("crProposalFormPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
+  document.getElementById("crpGoDraftSection")?.addEventListener("click", () => {
+    const draftSection = document.getElementById("crDraftSection");
+    if (draftSection) {
+      draftSection.classList.remove("hidden");
+      draftSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
+  document.getElementById("crpProceedProposal")?.addEventListener("click", () => {
+    if (data.case_id) {
+      document.getElementById("crProposalPanel")?.classList.remove("hidden");
+      openProposalForm(data.case_id);
+      document.getElementById("crProposalFormPanel")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  });
+  document.getElementById("crpCloseNoRenewalBtn")?.addEventListener("click", async (event) => {
+    const btn = event.currentTarget;
+    if (!data.case_id || btn.disabled) return;
+    const reason = document.getElementById("crpCloseNoRenewalReason")?.value?.trim() || "";
+    const noticeMessage = document.getElementById("crpCloseNoRenewalNotice")?.value?.trim() || "";
+    const msgEl = document.getElementById("crpCloseNoRenewalMessage");
+    if (!reason) {
+      if (msgEl) {
+        msgEl.textContent = "Vui lòng nhập lý do xác nhận không tiếp tục tái ký.";
+        msgEl.className = "font-label-sm text-label-sm text-error";
+      }
+      return;
+    }
+    const ok = await confirmAction(
+      `Tiếp nhận không tái ký, đóng hồ sơ ${data.case_code || data.case_id} và gửi thông báo kết thúc hợp đồng theo thời hạn cho nhân viên? Hợp đồng cũ và toàn bộ lịch sử vẫn được giữ nguyên.`,
+      "Xác nhận & gửi thông báo cho nhân viên",
+    );
+    if (!ok) return;
+    btn.disabled = true;
+    try {
+      await api.post(
+        `/contract-renewals/evaluations/${encodeURIComponent(data.case_id)}/close-no-renewal`,
+        { reason, notice_message: noticeMessage },
+      );
+      await loadPage(contractId, options);
+      showNotice(
+        "Đã tiếp nhận không tái ký, đóng hồ sơ và gửi thông báo kết thúc hợp đồng theo thời hạn (chủ động bàn giao công việc) cho nhân viên.",
+      );
+    } catch (error) {
+      if (msgEl) {
+        msgEl.textContent = error.response?.data?.message || "Không thể đóng hồ sơ.";
+        msgEl.className = "font-label-sm text-label-sm text-error";
+      }
+      btn.disabled = false;
+    }
   });
 };
 
-const loadPage = async (contractId, options = {}) => {
-  setLoading(true);
+const loadPage = async (contractId, options = {}, loadOpts = {}) => {
+  const silent = Boolean(loadOpts?.silent);
+  const scrollContainer = document.getElementById("crModalMount");
+  const prevScrollTop = scrollContainer ? scrollContainer.scrollTop : window.scrollY;
+  if (!silent) setLoading(true);
   try {
     const params = { contract_id: contractId };
     if (options.caseId) params.case_id = options.caseId;
@@ -273,8 +367,12 @@ const loadPage = async (contractId, options = {}) => {
       throw new Error("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
     }
     renderContent(data, contractId);
-    bindPageButtons(contractId, data, options);
+    bindPageButtons(contractId, data, options, loadOpts?.intentDraft || null);
     setLoading(false);
+    if (silent) {
+      if (scrollContainer) scrollContainer.scrollTop = prevScrollTop;
+      else window.scrollTo(0, prevScrollTop);
+    }
     return data;
   } catch (error) {
     setLoading(false);
@@ -288,12 +386,30 @@ const loadPage = async (contractId, options = {}) => {
   }
 };
 
+window.addEventListener("hrm:renewal-intent-sent", async (event) => {
+  if (!activeContractId) return;
+  await loadPage(activeContractId, activePageOptions, { silent: true });
+  showNotice(event.detail?.message || "Đã gửi yêu cầu xác nhận tái ký.");
+});
+
+window.addEventListener("hrm:renewal-response", async () => {
+  if (!activeContractId) return;
+  await loadPage(activeContractId, activePageOptions, { silent: true });
+});
+
+window.addEventListener("hrm:renewal-updated", async () => {
+  if (!activeContractId) return;
+  await loadPage(activeContractId, activePageOptions, { silent: true });
+});
+
 export const initContractRenewalPage = async (
   user = getCurrentUser(),
   contractId = null,
   options = {},
 ) => {
   currentUser = user;
+  activeContractId = contractId;
+  activePageOptions = options;
   if (!ensureViewMounted()) return;
   hideNotice();
   if (!Number.isInteger(contractId) || contractId <= 0) {

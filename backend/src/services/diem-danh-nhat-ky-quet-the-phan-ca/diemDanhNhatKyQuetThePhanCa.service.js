@@ -363,13 +363,16 @@ const assertCaptureMetadata = (capture, total, options = {}) => {
   const quality = capture.quality || {};
   const liveness = capture.liveness || {};
   const subject = capture.subject || {};
+  const enrollment = options.profile === "ENROLL";
   assertMin(quality.min_score, CAPTURE_MIN.score, "Độ tin cậy khuôn mặt");
-  assertMin(quality.min_real, CAPTURE_MIN.real, "Khả năng chống ảnh giả");
-  assertMin(quality.min_live, CAPTURE_MIN.live, "Xác thực sống");
-  assertMin(quality.min_sharpness, CAPTURE_MIN.sharpness, "Độ nét khuôn mặt");
-  assertMin(quality.min_face_width, CAPTURE_MIN.faceWidth, "Kích thước khuôn mặt");
-  assertMin(quality.brightness_min, CAPTURE_MIN.brightnessMin, "Độ sáng tối thiểu");
-  if (!Number.isFinite(Number(quality.brightness_max)) || Number(quality.brightness_max) > CAPTURE_MIN.brightnessMax)
+  if (!enrollment) {
+    assertMin(quality.min_real, CAPTURE_MIN.real, "Khả năng chống ảnh giả");
+    assertMin(quality.min_live, CAPTURE_MIN.live, "Xác thực sống");
+    assertMin(quality.min_sharpness, CAPTURE_MIN.sharpness, "Độ nét khuôn mặt");
+    assertMin(quality.min_face_width, CAPTURE_MIN.faceWidth, "Kích thước khuôn mặt");
+  }
+  assertMin(quality.brightness_min, enrollment ? 75 : CAPTURE_MIN.brightnessMin, "Độ sáng tối thiểu");
+  if (!Number.isFinite(Number(quality.brightness_max)) || Number(quality.brightness_max) > (enrollment ? 230 : CAPTURE_MIN.brightnessMax))
     throw attendanceError("Ánh sáng quá chói. Vui lòng quét lại.", 400);
   if (
     options.liveness_enabled !== false &&
@@ -605,8 +608,9 @@ export const validateBiometricCapture = (
       "Vui lòng CHỚP MẮT trước khi quét khuôn mặt chấm công!",
       400,
     );
-  if (!Array.isArray(embeddings) || embeddings.length !== 5)
-    throw attendanceError("Cần đúng 5 mẫu khuôn mặt để xác thực", 400);
+  const expectedSamples = Math.max(1, Number(options.expected_samples) || 5);
+  if (!Array.isArray(embeddings) || embeddings.length !== expectedSamples)
+    throw attendanceError(`Cần đúng ${expectedSamples} mẫu khuôn mặt để xác thực`, 400);
   if (embeddings.some((vector) => !Array.isArray(vector) || vector.length < 64))
     throw attendanceError("Mẫu sinh trắc học không hợp lệ", 400);
   if (capture) assertCaptureMetadata(capture, embeddings.length, options);
@@ -2110,14 +2114,24 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
     return { error: "NO_CHECK_IN_FOUND" };
   }
   const config = await getKioskConfig(connection);
-  if (
-    existing.check_out &&
-    config.checkout_repeat_policy === "LOCK_FIRST"
-  )
-    return {
-      error: "ALREADY_CHECKED_OUT",
-      log: legacyLog(existing, "FACE_ID"),
-    };
+  if (existing.check_out) {
+    if (config.checkout_repeat_policy === "LOCK_FIRST")
+      return {
+        error: "ALREADY_CHECKED_OUT",
+        log: legacyLog(existing, "FACE_ID"),
+      };
+    const storedOutMinutes = toMinutes(existing.check_out);
+    const scanMinutes = toMinutes(now.now_time);
+    if (
+      storedOutMinutes !== null &&
+      scanMinutes !== null &&
+      scanMinutes <= storedOutMinutes
+    )
+      return {
+        error: "ALREADY_CHECKED_OUT",
+        log: legacyLog(existing, "FACE_ID"),
+      };
+  }
 
   const shift =
     (await getShiftById(existing.shift_id, connection)) ||
