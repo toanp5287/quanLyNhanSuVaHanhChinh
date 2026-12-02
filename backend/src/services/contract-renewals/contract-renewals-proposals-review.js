@@ -14,6 +14,7 @@ import {
   createNotification,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
+import { discardRenewalDraftContract } from "./contract-renewals-new-contract.js";
 import { assertStageActor } from "./contract-renewals-proposals-access.js";
 import {
   assertExpectedUpdate,
@@ -195,6 +196,14 @@ const recordDecision = async (user, body, options) => {
         `UPDATE contract_renewals SET ${sets.join(", ")} WHERE id = ?`,
         values,
       );
+
+      if (isApprovalStage && input.decision === "REJECT") {
+        await discardRenewalDraftContract(
+          connection,
+          input.caseId,
+          actor.actorUserId,
+        );
+      }
 
       const realtimeNotificationRows = [];
       let nextApprover = null;

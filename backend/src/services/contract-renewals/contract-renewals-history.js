@@ -295,20 +295,23 @@ export const listContractRenewalHistory = async (user, query = {}) => {
           insurance_salary: row.old_insurance_salary ?? null,
           status: row.old_contract_status || null,
         },
-        new_contract: row.new_contract_id
-          ? {
-              id: Number(row.new_contract_id),
-              contract_code: row.new_contract_code || null,
-              contract_type: row.new_contract_type || null,
-              start_date: row.new_start_date || null,
-              end_date: row.new_end_date || null,
-              effective_date: row.new_effective_date || null,
-              signed_salary: row.new_signed_salary ?? null,
-              insurance_salary: row.new_insurance_salary ?? null,
-              status: row.new_contract_status || null,
-              signed_at: row.new_signed_at || row.signed_at || null,
-            }
-          : null,
+        new_contract:
+          outcomeInfo.outcome_type !== "DECLINED" &&
+          row.new_contract_id &&
+          String(row.new_contract_status || "").toUpperCase() !== "CANCELLED"
+            ? {
+                id: Number(row.new_contract_id),
+                contract_code: row.new_contract_code || null,
+                contract_type: row.new_contract_type || null,
+                start_date: row.new_start_date || null,
+                end_date: row.new_end_date || null,
+                effective_date: row.new_effective_date || null,
+                signed_salary: row.new_signed_salary ?? null,
+                insurance_salary: row.new_insurance_salary ?? null,
+                status: row.new_contract_status || null,
+                signed_at: row.new_signed_at || row.signed_at || null,
+              }
+            : null,
         employee_intent: row.employee_intent || null,
         employee_intent_note: row.employee_intent_note || null,
         employee_responded_at: row.employee_responded_at || null,
@@ -636,23 +639,26 @@ export const getContractRenewalHistoryDetail = async (user, rawCaseId) => {
         note: row.old_contract_note || null,
         files: oldFiles,
       },
-      new_contract: row.new_contract_id
-        ? {
-            id: Number(row.new_contract_id),
-            contract_code: row.new_contract_code || null,
-            contract_type: row.new_contract_type || null,
-            start_date: row.new_start_date || null,
-            end_date: row.new_end_date || null,
-            effective_date: row.new_effective_date || null,
-            signed_salary: row.new_signed_salary ?? null,
-            insurance_salary: row.new_insurance_salary ?? null,
-            status: row.new_contract_status || null,
-            approval_status: row.new_approval_status || null,
-            signed_at: row.new_signed_at || row.signed_at || null,
-            note: row.new_contract_note || null,
-            files: newFiles,
-          }
-        : null,
+      new_contract:
+        outcomeInfo.outcome_type !== "DECLINED" &&
+        row.new_contract_id &&
+        String(row.new_contract_status || "").toUpperCase() !== "CANCELLED"
+          ? {
+              id: Number(row.new_contract_id),
+              contract_code: row.new_contract_code || null,
+              contract_type: row.new_contract_type || null,
+              start_date: row.new_start_date || null,
+              end_date: row.new_end_date || null,
+              effective_date: row.new_effective_date || null,
+              signed_salary: row.new_signed_salary ?? null,
+              insurance_salary: row.new_insurance_salary ?? null,
+              status: row.new_contract_status || null,
+              approval_status: row.new_approval_status || null,
+              signed_at: row.new_signed_at || row.signed_at || null,
+              note: row.new_contract_note || null,
+              files: newFiles,
+            }
+          : null,
       signatures: (signatureRows[0] || []).map((s) => ({
         signature_id: Number(s.signature_id),
         contract_id: Number(s.contract_id),

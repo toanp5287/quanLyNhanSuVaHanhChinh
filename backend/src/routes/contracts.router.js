@@ -16,6 +16,7 @@ import {
   downloadContractOfficialFileHandler,
   downloadContractTemplateHandler,
   downloadContractVersionHandler,
+  exportGeneratedContractHandler,
   getContractTemplateEditorConfigHandler,
   getContractDetailHandler,
   getContractEditorConfigHandler,
@@ -399,6 +400,8 @@ routerContracts.get(
 );
 
 routerContracts.get("/:id/file", verifyToken, downloadContractFileHandler);
+
+routerContracts.get("/:id/export", verifyToken, exportGeneratedContractHandler);
 
 routerContracts.post(
   "/:id/sign",

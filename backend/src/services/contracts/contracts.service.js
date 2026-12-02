@@ -4011,6 +4011,7 @@ export const getMyOfficialContracts = async (user) => {
     ) csem ON csem.contract_id = c.id
     LEFT JOIN contract_signatures cse ON cse.id = csem.emp_sig_id
     WHERE c.employee_id = ?
+      AND COALESCE(c.status, '') NOT IN ('DRAFT', 'CANCELLED')
       AND (
         c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
         OR c.approval_status IN (
@@ -4028,10 +4029,13 @@ export const getMyOfficialContracts = async (user) => {
           AND c.revision_request IS NOT NULL
           AND TRIM(c.revision_request) <> ''
         )
+        OR c.approval_status = 'SIGNED'
+        OR c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'SIGNED', 'TERMINATED')
+        OR c.superseded_at IS NOT NULL
       )
     ORDER BY
-      CASE WHEN c.approval_status = 'PENDING_EMPLOYEE_SIGN' THEN 0 ELSE 1 END ASC,
-      COALESCE(c.employee_sent_at, cs.signed_at, c.signed_at, c.start_date) DESC,
+      is_superseded ASC,
+      COALESCE(c.signed_at, c.start_date, c.created_at) DESC,
       c.id DESC`,
     [employeeId],
   );

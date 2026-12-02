@@ -39,7 +39,7 @@ const renderMyContractViewer = () => {
     ? `Hợp đồng ${contract.contract_code}`
     : "Xem hợp đồng";
   subtitle.textContent = contract
-    ? `${contract.contract_type || "—"} • ${contract.official?.file_name || "—"} • Ký ngày ${formatDate(contract.official?.signed_at)}`
+    ? `${contract.contract_type || "—"} • ${contract.official?.file_name || "Bản hợp đồng chi tiết"} • ${contract.official?.signed_at || contract.signed_at ? `Ký ngày ${formatDate(contract.official?.signed_at || contract.signed_at)}` : `Hiệu lực ${formatDate(contract.effective_date || contract.start_date)}`}`
     : "—";
   if (downloadButton) downloadButton.disabled = !contract;
 
@@ -53,8 +53,8 @@ const renderMyContractViewer = () => {
     return;
   }
 
-  if (viewer.type === "pdf") {
-    body.innerHTML = `<iframe class="w-full h-full min-h-[420px] border-0" title="Xem hợp đồng chính thức" src="${escapeHtml(viewer.objectUrl || "")}"></iframe>`;
+  if (viewer.type === "pdf" || viewer.type === "html") {
+    body.innerHTML = `<iframe class="w-full h-[68vh] min-h-[460px] border-0 rounded" title="Xem hợp đồng" src="${escapeHtml(viewer.objectUrl || "")}"></iframe>`;
     return;
   }
 
@@ -158,6 +158,37 @@ const hideMyContractModal = () => {
   modal.classList.remove("flex");
 };
 
+const loadGeneratedPreviewIntoViewer = async (contract, viewer) => {
+  let response;
+  let type = "pdf";
+  try {
+    response = await api.get(`/contracts/${contract.id}/export`, {
+      params: { format: "pdf", disposition: "inline", _: Date.now() },
+      responseType: "blob",
+    });
+  } catch (pdfError) {
+    if (pdfError?.response?.status === 503) {
+      response = await api.get(`/contracts/${contract.id}/export`, {
+        params: { format: "html", disposition: "inline", _: Date.now() },
+        responseType: "blob",
+      });
+      type = "html";
+    } else {
+      throw pdfError;
+    }
+  }
+  if (state.contractViewer !== viewer) return;
+  const contentType =
+    response.headers?.["content-type"] ||
+    (type === "html" ? "text/html; charset=utf-8" : "application/pdf");
+  viewer.type = type;
+  viewer.objectUrl = window.URL.createObjectURL(
+    new Blob([response.data], { type: contentType }),
+  );
+  viewer.loading = false;
+  renderMyContractViewer();
+};
+
 export const openMyContractViewer = async (contractId) => {
   const contract = state.myContracts.find(
     (item) => Number(item.id) === Number(contractId),
@@ -179,6 +210,7 @@ export const openMyContractViewer = async (contractId) => {
   };
   const viewer = state.contractViewer;
   const official = contract.official || {};
+  const hasOfficialFile = Boolean(official.file_name);
   const isPdf =
     /\.pdf$/i.test(official.file_name || "") ||
     official.mime_type === "application/pdf";
@@ -187,35 +219,49 @@ export const openMyContractViewer = async (contractId) => {
   renderMyContractViewer();
 
   try {
-    if (isPdf) {
-      const response = await api.get(
-        `/contracts/mine/${contract.id}/official-file`,
-        { responseType: "blob", params: { _: Date.now() } },
-      );
-      if (state.contractViewer !== viewer) return;
-
-      viewer.type = "pdf";
-      viewer.objectUrl = window.URL.createObjectURL(
-        new Blob([response.data], {
-          type: response.headers?.["content-type"] || "application/pdf",
-        }),
-      );
-      viewer.loading = false;
-      renderMyContractViewer();
+    if (!hasOfficialFile) {
+      await loadGeneratedPreviewIntoViewer(contract, viewer);
       return;
     }
 
-    const response = await api.get(
-      `/contracts/mine/${contract.id}/editor-config`,
-    );
-    if (state.contractViewer !== viewer) return;
+    if (isPdf) {
+      try {
+        const response = await api.get(
+          `/contracts/mine/${contract.id}/official-file`,
+          { responseType: "blob", params: { _: Date.now() } },
+        );
+        if (state.contractViewer !== viewer) return;
 
-    const payload = response.data || {};
-    viewer.type = "docx";
-    viewer.scriptUrl = payload.editorScriptUrl || "";
-    viewer.loading = false;
-    renderMyContractViewer();
-    await initMyContractOnlyOffice(payload.config);
+        viewer.type = "pdf";
+        viewer.objectUrl = window.URL.createObjectURL(
+          new Blob([response.data], {
+            type: response.headers?.["content-type"] || "application/pdf",
+          }),
+        );
+        viewer.loading = false;
+        renderMyContractViewer();
+        return;
+      } catch {
+        await loadGeneratedPreviewIntoViewer(contract, viewer);
+        return;
+      }
+    }
+
+    try {
+      const response = await api.get(
+        `/contracts/mine/${contract.id}/editor-config`,
+      );
+      if (state.contractViewer !== viewer) return;
+
+      const payload = response.data || {};
+      viewer.type = "docx";
+      viewer.scriptUrl = payload.editorScriptUrl || "";
+      viewer.loading = false;
+      renderMyContractViewer();
+      await initMyContractOnlyOffice(payload.config);
+    } catch {
+      await loadGeneratedPreviewIntoViewer(contract, viewer);
+    }
   } catch (error) {
     if (state.contractViewer !== viewer) return;
     viewer.loading = false;
@@ -232,29 +278,95 @@ export const closeMyContractViewer = () => {
   hideMyContractModal();
 };
 
-export const downloadMyContractFile = async (contractId) => {
+const extractFileName = (headers, fallback) => {
+  const disposition = String(headers?.["content-disposition"] || "");
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      // fallback below
+    }
+  }
+  const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+  return plainMatch?.[1]?.trim() || fallback;
+};
+
+export const downloadMyContractFile = async (
+  contractId,
+  format = "",
+  button = null,
+) => {
   const contract =
-    state.contractViewer.contract ||
-    state.myContracts.find((item) => Number(item.id) === Number(contractId));
+    state.myContracts.find((item) => Number(item.id) === Number(contractId)) ||
+    state.contractViewer.contract;
   if (!contract) return;
 
+  const normalizedFormat = String(format || "").trim().toLowerCase();
+  const useOfficial =
+    !normalizedFormat && Boolean(contract.official?.file_name);
+  const originalHtml = button ? button.innerHTML : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Đang tải...";
+  }
+
   try {
-    const response = await api.get(
-      `/contracts/mine/${contract.id}/official-file/download`,
-      { responseType: "blob", params: { _: Date.now() } },
-    );
+    let response;
+    let fallbackName;
+
+    if (useOfficial) {
+      try {
+        response = await api.get(
+          `/contracts/mine/${contract.id}/official-file/download`,
+          { responseType: "blob", params: { _: Date.now() } },
+        );
+        fallbackName =
+          contract.official?.file_name ||
+          `Hop-dong-${contract.contract_code || contract.id}.pdf`;
+      } catch {
+        response = await api.get(`/contracts/${contract.id}/export`, {
+          responseType: "blob",
+          params: { format: "pdf", _: Date.now() },
+        });
+        fallbackName = `Hop-dong-${contract.contract_code || contract.id}.pdf`;
+      }
+    } else {
+      const targetFormat = ["docx", "pdf"].includes(normalizedFormat)
+        ? normalizedFormat
+        : "pdf";
+      response = await api.get(`/contracts/${contract.id}/export`, {
+        responseType: "blob",
+        params: { format: targetFormat, _: Date.now() },
+      });
+      fallbackName = `Hop-dong-${contract.contract_code || contract.id}.${targetFormat}`;
+    }
+
+    const fileName = extractFileName(response.headers, fallbackName);
     const url = window.URL.createObjectURL(new Blob([response.data]));
     const link = document.createElement("a");
     link.href = url;
-    link.download = contract.official?.file_name || "hop-dong.pdf";
+    link.download = fileName;
     document.body.appendChild(link);
     link.click();
     link.remove();
-    window.URL.revokeObjectURL(url);
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1500);
   } catch (error) {
-    showToast(
-      error.response?.data?.message || "Không thể tải file hợp đồng",
-      "error",
-    );
+    let message =
+      error.response?.data?.message || "Không thể tải file hợp đồng";
+    if (error.response?.data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await error.response.data.text());
+        if (parsed?.message) message = parsed.message;
+      } catch {
+        // ignore parse error
+      }
+    }
+    showToast(message, "error");
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = originalHtml;
+    }
   }
 };

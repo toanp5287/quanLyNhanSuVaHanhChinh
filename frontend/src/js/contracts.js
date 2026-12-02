@@ -13,6 +13,7 @@ import {
   resetContractRenewalSectionState,
 } from "./contract-renewals-ui.js";
 import { openRenewalListModal } from "./contract-renewal-modal.js";
+import { openContractPreviewModal } from "./contract-preview-modal.js";
 import { canManageContractRenewals } from "./contract-renewals/permissions.js";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfjsWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
@@ -3266,6 +3267,12 @@ const renderDetailFileTab = () => {
         <div class="rounded-lg border border-surface-variant p-space-lg text-center">
           <span class="material-symbols-outlined text-[34px] text-outline">description</span>
           <p class="mt-2 font-body-sm text-body-sm text-on-surface-variant">Hợp đồng này chưa có file DOCX/PDF đính kèm.</p>
+          <p class="mt-1 font-body-sm text-body-sm text-on-surface-variant">Bạn có thể tự động soạn hợp đồng chi tiết từ thông tin nhân viên &amp; hợp đồng để xuất ra ngoài:</p>
+          <div class="mt-3 flex flex-wrap items-center justify-center gap-2">
+            <button class="h-9 px-space-md rounded bg-primary text-on-primary hover:opacity-90 font-label-md text-label-md inline-flex items-center gap-1.5 disabled:opacity-50" type="button" data-detail-file-action="preview-generated"><span class="material-symbols-outlined text-[18px]">visibility</span>Xem file</button>
+            <button class="h-9 px-space-md rounded border border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 font-label-md text-label-md inline-flex items-center gap-1.5 disabled:opacity-50" type="button" data-detail-file-action="export-docx"><span class="material-symbols-outlined text-[18px]">description</span>Xuất hợp đồng Word (.docx)</button>
+            <button class="h-9 px-space-md rounded border border-surface-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label-md text-label-md inline-flex items-center gap-1.5 disabled:opacity-50" type="button" data-detail-file-action="export-pdf"><span class="material-symbols-outlined text-[18px]">picture_as_pdf</span>Xuất hợp đồng PDF</button>
+          </div>
         </div>
         ${approvalNotice}
         ${uploadControl}
@@ -3298,7 +3305,9 @@ const renderDetailFileTab = () => {
       <button class="w-8 h-8 rounded hover:bg-surface-container text-on-surface flex items-center justify-center" title="Trang sau" type="button" data-viewer-action="nextPage"><span class="material-symbols-outlined text-[18px]">chevron_right</span></button>
       <div class="flex-1"></div>
       ${canEditFile ? `<button class="h-8 px-space-sm rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1" type="button" data-viewer-action="edit"><span class="material-symbols-outlined text-[16px]">edit</span>Chỉnh sửa</button>` : ""}
-      <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" type="button" data-detail-file-action="${official ? "download-official" : "download"}"><span class="material-symbols-outlined text-[16px]">download</span>${official ? "Tải bản đã ký" : "Tải file"}</button>
+      <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" type="button" data-detail-file-action="download"><span class="material-symbols-outlined text-[16px]">download</span>Tải file</button>
+      <button class="h-8 px-space-sm rounded border border-primary/30 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1 disabled:opacity-50" type="button" data-detail-file-action="export-docx"><span class="material-symbols-outlined text-[16px]">description</span>Xuất HĐ (.docx)</button>
+      <button class="h-8 px-space-sm rounded border border-surface-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container-low font-label-sm text-label-sm inline-flex items-center gap-1 disabled:opacity-50" type="button" data-detail-file-action="export-pdf"><span class="material-symbols-outlined text-[16px]">picture_as_pdf</span>Xuất HĐ (.pdf)</button>
     </div>`;
 
   return `
@@ -4241,6 +4250,67 @@ const downloadBlobFile = (blob, fileName, objectUrl = null) => {
   link.click();
   link.remove();
   if (!objectUrl) window.URL.revokeObjectURL(url);
+};
+
+const exportGeneratedDetailContract = async (format, button) => {
+  if (!state.detailContract?.id) return;
+  const normalizedFormat = String(format || "docx").toLowerCase();
+  const originalHtml = button ? button.innerHTML : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Đang soạn file...";
+  }
+  try {
+    const response = await api.get(
+      `/contracts/${state.detailContract.id}/export`,
+      {
+        params: { format: normalizedFormat },
+        responseType: "blob",
+      },
+    );
+    const disposition = String(response.headers?.["content-disposition"] || "");
+    const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+    const plainMatch = disposition.match(/filename="?([^";]+)"?/i);
+    let fileName = `Hop-dong-${state.detailContract.contract_code || state.detailContract.id}.${normalizedFormat}`;
+    if (utf8Match?.[1]) {
+      try {
+        fileName = decodeURIComponent(utf8Match[1].trim());
+      } catch {
+        // keep fallback
+      }
+    } else if (plainMatch?.[1]) {
+      fileName = plainMatch[1].trim();
+    }
+    downloadBlobFile(new Blob([response.data]), fileName);
+    showToast(`Đã xuất file hợp đồng (${normalizedFormat.toUpperCase()})`);
+  } catch (error) {
+    let message =
+      error.response?.data?.message ||
+      "Không thể soạn và xuất file hợp đồng chi tiết.";
+    if (error.response?.data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await error.response.data.text());
+        if (parsed?.message) message = parsed.message;
+      } catch {
+        // ignore parse error
+      }
+    }
+    showToast(message);
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.innerHTML = originalHtml;
+    }
+  }
+};
+
+const previewGeneratedDetailContract = async () => {
+  if (!state.detailContract?.id) return;
+  await openContractPreviewModal({
+    contractId: state.detailContract.id,
+    contractCode: state.detailContract.contract_code || "",
+    subtitle: `${state.detailContract.employee_name || ""} ${state.detailContract.employee_code ? `(${state.detailContract.employee_code})` : ""}`.trim(),
+  });
 };
 
 const showDetailFileError = (error) => {
@@ -6675,6 +6745,12 @@ const bindEvents = (user) => {
         viewContractDetailFile();
       } else if (fileAction.dataset.detailFileAction === "download") {
         downloadContractDetailFile();
+      } else if (fileAction.dataset.detailFileAction === "preview-generated") {
+        previewGeneratedDetailContract(fileAction);
+      } else if (fileAction.dataset.detailFileAction === "export-docx") {
+        exportGeneratedDetailContract("docx", fileAction);
+      } else if (fileAction.dataset.detailFileAction === "export-pdf") {
+        exportGeneratedDetailContract("pdf", fileAction);
       }
     });
 

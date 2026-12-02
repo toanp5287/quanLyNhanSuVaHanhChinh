@@ -54,6 +54,7 @@ import {
   validateContractPayload,
   validateDraftContractPayload,
 } from "../../services/contracts/contracts.service.js";
+import { generateContractExportFile } from "../../services/contracts/contract-export.service.js";
 
 const removeUploadedFile = (file) => {
   if (file?.path) {
@@ -1961,9 +1962,8 @@ export const terminateContractHandler = async (req, res) => {
   }
 };
 
-export const updateContractHandler = async (req, res) => {
+export const exportGeneratedContractHandler = async (req, res) => {
   const contractId = parseContractId(req.params.id);
-
   if (!contractId) {
     return res.status(400).json({
       success: false,
@@ -1971,40 +1971,49 @@ export const updateContractHandler = async (req, res) => {
     });
   }
 
-  try {
-    const result = await updateContractDraft(req.user, contractId, req.body || {});
+  const format = String(req.query.format || "docx").trim().toLowerCase();
+  if (!["docx", "pdf", "html"].includes(format)) {
+    return res.status(400).json({
+      success: false,
+      message: "Định dạng xuất hợp đồng chỉ hỗ trợ docx, pdf hoặc html",
+    });
+  }
 
+  const disposition =
+    String(req.query.disposition || "").trim().toLowerCase() === "inline" ||
+    format === "html"
+      ? "inline"
+      : "attachment";
+
+  try {
+    const result = await generateContractExportFile(req.user, contractId, format);
     if (result.notFound) {
       return res.status(404).json({
         success: false,
         message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
       });
     }
-
     if (result.forbidden) {
       return res.status(403).json({
         success: false,
-        message: result.reason || "Trạng thái hợp đồng hiện tại không cho phép chỉnh sửa",
+        message: "Bạn không có quyền xuất tệp hợp đồng này",
       });
     }
 
-    if (result.validationError) {
-      return res.status(400).json({
-        success: false,
-        message: result.validationError,
-      });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: "Đã cập nhật thông tin hợp đồng",
-      ...result.detail,
-    });
+    const fileName = safeFileName(result.fileName);
+    res.setHeader("Content-Type", result.mimeType);
+    res.setHeader(
+      "Content-Disposition",
+      `${disposition}; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+    );
+    res.setHeader("Content-Length", String(result.buffer.length));
+    return res.status(200).send(result.buffer);
   } catch (error) {
-    console.error("Lỗi cập nhật hợp đồng:", error);
-    return res.status(500).json({
+    console.error("Lỗi xuất file hợp đồng chi tiết:", error);
+    const status = Number(error?.status) || 500;
+    return res.status(status).json({
       success: false,
-      message: "Có lỗi xảy ra khi cập nhật hợp đồng",
+      message: error?.message || "Có lỗi xảy ra khi soạn và xuất file hợp đồng",
     });
   }
 };

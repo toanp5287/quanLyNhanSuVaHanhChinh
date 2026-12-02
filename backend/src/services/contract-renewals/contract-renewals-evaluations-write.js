@@ -29,6 +29,7 @@ import {
   createNotification,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
+import { discardRenewalDraftContract } from "./contract-renewals-new-contract.js";
 
 const CASE_FIELDS = `
   cr.id AS case_id,
@@ -229,6 +230,9 @@ const submitEvaluation = async (user, payload, role) => {
         actorUserId,
         hr,
       });
+      if (isStopEvaluationResult(input.result)) {
+        await discardRenewalDraftContract(connection, input.caseId, actorUserId);
+      }
     }
 
     let logId;
@@ -356,14 +360,7 @@ export const closeCaseWithoutRenewal = async (user, payload = {}) => {
       );
     }
 
-    if (row.new_contract_id) {
-      await connection.query(
-        `UPDATE contracts
-            SET status = 'CANCELLED', approval_status = 'REJECTED'
-          WHERE id = ? AND status = 'DRAFT' AND approval_status = 'DRAFT'`,
-        [row.new_contract_id],
-      );
-    }
+    await discardRenewalDraftContract(connection, caseId, actorUserId);
 
     await connection.query(
       `UPDATE contract_renewal_assignments

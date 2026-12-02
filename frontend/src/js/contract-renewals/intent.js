@@ -321,7 +321,7 @@ export const createRenewalCase = async (item, button) => {
     if (updated?.renewal_case?.id) {
       await renewalUiActions.openSourcePanel?.(updated, "view");
       setIntentMessage(
-        `Đã tạo bản dự thảo ${createdCase.draft_contract?.contract_code || ""} từ hợp đồng ${contract.contract_code || ""}. Hợp đồng gốc giữ nguyên; có thể gửi yêu cầu xác nhận.`,
+        `Đã tạo hồ sơ tái ký ${createdCase.case_code || ""} từ hợp đồng ${contract.contract_code || ""}. Hợp đồng gốc giữ nguyên; có thể gửi yêu cầu xác nhận.`,
       );
     } else {
       setText("crIntentCaseCode", createdCase.case_code || "Đã bắt đầu");

@@ -15,6 +15,7 @@ import {
   insertRenewalResponseNotification,
   resolveRenewalResponseHr,
 } from "./contract-renewals-employee-notification.js";
+import { discardRenewalDraftContract } from "./contract-renewals-new-contract.js";
 
 export const submitEmployeeRenewalResponse = async (user, body = {}) => {
   const caseId = parsePositiveInt(body.case_id);
@@ -125,6 +126,10 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
         caseId,
       ],
     );
+
+    if (employeeIntent === "Không đồng ý") {
+      await discardRenewalDraftContract(connection, caseId, actorUserId);
+    }
 
     const [updatedRows] = await connection.query(
       `SELECT
