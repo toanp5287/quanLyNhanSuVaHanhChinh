@@ -3,6 +3,7 @@ import {
   createEmployeeRequest,
   createResignationRequest,
   createTemporaryLeaveRequest,
+  downloadEmployeeRequestFile,
   getEmployeeRequestDetail,
   getEmployeeRequestHistory,
   listEmployeeRequests,
@@ -10,6 +11,7 @@ import {
   receiveEmployeeRequest,
   requestEmployeeUpdate,
   resubmitEmployeeRequest,
+  saveEmployeeRequestFiles,
 } from "../../services/employee-requests/employeeRequests.service.js";
 
 const handle = (operation, message, status = 201) => async (req, res) => {
@@ -52,6 +54,34 @@ export const getRequestDetail = handle(
   "Chi tiết đơn từ",
   200,
 );
+
+export const postRequestFiles = handle(
+  (req) => saveEmployeeRequestFiles(req.user, req.params.id, req.files),
+  "Đã tải file đính kèm",
+);
+
+export const downloadRequestFile = async (req, res) => {
+  try {
+    const file = await downloadEmployeeRequestFile(
+      req.user,
+      req.params.id,
+      req.params.fileId,
+    );
+    const fileName = encodeURIComponent(
+      String(file.file_name || "file").replace(/[\r\n"]/g, "_"),
+    );
+    const disposition = req.query.disposition === "download" ? "attachment" : "inline";
+    res.setHeader("Content-Type", file.mime_type || "application/octet-stream");
+    res.setHeader("Content-Disposition", `${disposition}; filename*=UTF-8''${fileName}`);
+    return res.send(file.file_data);
+  } catch (error) {
+    if (!error.status) console.error("Tải file đính kèm đơn từ", error);
+    return res.status(error.status || 500).json({
+      success: false,
+      message: error.status ? error.message : "Không thể tải file đính kèm",
+    });
+  }
+};
 
 export const approveRequest = handle(
   (req) => processEmployeeRequest(req.user, req.params.id, "approve", req.body),

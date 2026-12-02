@@ -40,13 +40,12 @@ const showNotice = (message, isError = false) => {
   const notice = document.getElementById("crpNotice");
   if (!notice) return;
   notice.textContent = message || "";
-  notice.className = `flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${
-    message
-      ? isError
-        ? "border-red-200 bg-red-50 text-red-700"
-        : "border-emerald-200 bg-emerald-50 text-emerald-700"
-      : "hidden"
-  }`;
+  notice.className = `flex items-start gap-space-sm rounded-lg border px-space-md py-space-sm font-body-sm text-body-sm ${message
+    ? isError
+      ? "border-red-200 bg-red-50 text-red-700"
+      : "border-emerald-200 bg-emerald-50 text-emerald-700"
+    : "hidden"
+    }`;
 };
 
 const hideNotice = () => showNotice("");
@@ -62,6 +61,28 @@ const bindOnce = (id, handler) => {
   if (!element || element.dataset.renewalPageBound === "1") return;
   element.dataset.renewalPageBound = "1";
   element.addEventListener("click", handler);
+};
+
+const buildItem = (data, contractId) => {
+  const contract = first(data.groups?.current_contract);
+  const employee = first(data.groups?.employee_profile);
+  const current = first(data.groups?.processing_history?.current_case);
+  return {
+    contract: { id: contractId, contract_code: contract.contract_code },
+    employee: {
+      id: data.employee_id,
+      employee_code: employee.employee_code,
+      full_name: employee.full_name,
+    },
+    renewal_case: current.case_id
+      ? {
+        id: current.case_id,
+        case_code: current.case_code,
+        employee_intent: current.employee_intent,
+        response_due_at: current.response_due_at || null,
+      }
+      : null,
+  };
 };
 
 const toggle = (id, visible) => {
@@ -95,33 +116,25 @@ const applyVisibility = (data) => {
   const employeeResponded = Boolean(
     current.employee_responded_at || current.employee_intent,
   );
-  const employeeAgreed =
-    String(current.employee_intent || "").trim() === "Đồng ý";
-  const managerContinue = isManagerContinue(current.manager_recommendation);
+  const employeeAgreed = /đồng\s*ý/i.test(String(current.employee_intent || ""));
+  const canEvaluate =
+    canManage || hasPermission(user, "contract_renewal.evaluate") || String(user?.role_id || "").toUpperCase() === "MANAGER";
+  const canCbReview =
+    canManage || hasPermission(user, "PAY.RUN_PAYROLL") || String(user?.role_id || "").toUpperCase() === "CB_PAYROLL";
+  const canDirectorApprove =
+    canManage || hasPermission(user, "HR.CONTRACT_SIGN") || String(user?.role_id || "").toUpperCase() === "DIRECTOR";
+  const canViewCase = canManage || canEvaluate || canCbReview || canDirectorApprove;
+
   setWorkflowVisibility(data);
-  toggle("crCaseDetailSection", hasCase && (canManage || isDirectManager));
-  toggle("crpNewContractArea", !hasCase || step > 4);
-  toggle("crpStartRenewal", canManage && data.can_create_case && !hasCase);
+  toggle("crCaseDetailSection", hasCase && canViewCase);
   toggle(
     "crManagerEvaluationSection",
-    hasCase && isDirectManager && employeeResponded && step === 5,
+    hasCase && canEvaluate && employeeResponded && step === 5,
   );
-  toggle("crCbProposalSection", hasCase && canManage && step >= 7 && step <= 8);
-  toggle(
-    "crApprovalProposalSection",
-    hasCase &&
-      isDirectManager &&
-      (current.proposal_status === "APPROVAL" || step === 8),
-  );
-  toggle("crProposalHistorySection", hasCase && (canManage || isDirectManager));
-  toggle(
-    "crDraftSection",
-    hasCase &&
-      canManage &&
-      current.case_status !== "NOT_RENEWED" &&
-      current.case_status !== "REJECTED" &&
-      (current.approval_status === "APPROVED" || step >= 9 || (employeeAgreed && managerContinue)),
-  );
+  toggle("crCbProposalSection", hasCase && canCbReview && step >= 7 && step <= 8);
+  toggle("crApprovalProposalSection", hasCase && canDirectorApprove && step >= 8 && step <= 9);
+  toggle("crProposalHistorySection", hasCase && canViewCase);
+  toggle("crIntentPanel", false);
   const intentButton = document.getElementById("crpOpenIntent");
   if (intentButton) {
     intentButton.hidden = !(
@@ -365,8 +378,8 @@ const loadPage = async (contractId, options = {}, loadOpts = {}) => {
     setLoading(false);
     showNotice(
       error.response?.data?.message ||
-        error.message ||
-        "Không thể tải thông tin hợp đồng tái ký.",
+      error.message ||
+      "Không thể tải thông tin hợp đồng tái ký.",
       true,
     );
     return null;

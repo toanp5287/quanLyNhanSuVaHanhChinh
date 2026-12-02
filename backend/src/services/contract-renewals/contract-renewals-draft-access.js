@@ -99,7 +99,7 @@ export const assertDraftStageActor = async (connection, user, caseId) => {
     user,
     caseId,
     "STEP_9_DRAFTING",
-    DRAFTER_PERMISSIONS,
+    DRAFT_PERMISSIONS,
   );
   if (assignment?.assignment_status === "DECLINED") {
     throw fail("Người này đã từ chối nhận việc soạn thảo.", 403);

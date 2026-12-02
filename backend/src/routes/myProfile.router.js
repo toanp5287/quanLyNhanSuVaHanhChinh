@@ -1,7 +1,7 @@
 import express from "express";
 
 import {
-  requirePermission,
+  requireAnyPermission,
   verifyToken,
 } from "../middlewares/auth.middleware.js";
 import { verifyAuthorizedDevice } from "../middlewares/deviceSecurity.middleware.js";
@@ -15,7 +15,10 @@ import {
 
 const routerMyProfile = express.Router();
 
-routerMyProfile.use(verifyToken, requirePermission("ESS.SELF_PROFILE"));
+routerMyProfile.use(
+  verifyToken,
+  requireAnyPermission(["ESS.SELF_PROFILE", "ESS.PROFILE_VIEW"]),
+);
 
 routerMyProfile.get("/", getMyProfile);
 routerMyProfile.put("/contact", updateMyContact);

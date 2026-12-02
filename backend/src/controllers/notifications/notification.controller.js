@@ -35,12 +35,48 @@ export const resolve = handle(
 );
 
 export const stream = (req, res) => {
-  res.setHeader("Content-Type", "text/event-stream");
+  req.socket?.setTimeout(0);
+
+  let unregister = () => { };
+  let cleaned = false;
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    unregister();
+  };
+
+  res.on("close", cleanup);
+  res.on("error", cleanup);
+  req.on("error", cleanup);
+  req.socket?.on("close", cleanup);
+
+  res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders?.();
-  res.write(`event: connected\ndata: ${JSON.stringify({ user_id: req.user.user_id })}\n\n`);
-  const unregister = service.registerNotificationStream(req.user.user_id, res);
-  req.on("close", unregister);
+  try {
+    res.flushHeaders?.();
+  } catch {
+    cleanup();
+    return;
+  }
+  if (res.writableEnded || res.destroyed) {
+    cleanup();
+    return;
+  }
+  try {
+    res.write(`event: connected\ndata: ${JSON.stringify({ user_id: req.user.user_id })}\n\n`);
+  } catch {
+    cleanup();
+    return;
+  }
+  if (res.writableEnded || res.destroyed || cleaned) {
+    cleanup();
+    return;
+  }
+  unregister = service.registerNotificationStream(req.user.user_id, res);
+  if (cleaned) {
+    unregister();
+    unregister = () => { };
+  }
 };

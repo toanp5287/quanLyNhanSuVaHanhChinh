@@ -6,7 +6,7 @@ export const LOGIN_IP_BLOCK_KEY = "hrm_login_ip_block";
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || "/api",
-  timeout: 10000,
+  timeout: 60000,
   withCredentials: true,
   headers: {
     "Content-Type": "application/json",
@@ -50,5 +50,13 @@ api.interceptors.response.use(
     return Promise.reject(error);
   },
 );
+
+export const uploadEmployeeRequestFiles = async (requestId, files = []) => {
+  const formData = new FormData();
+  files.forEach((file) => formData.append("files", file));
+  return api.post(`/employee-requests/${requestId}/files`, formData, {
+    timeout: 60000,
+  });
+};
 
 export default api;

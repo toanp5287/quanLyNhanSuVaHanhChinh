@@ -235,7 +235,7 @@ routerContractRenewals.post(
 routerContractRenewals.get(
   "/drafts/:caseId",
   verifyToken,
-  requireHrRenewalRole,
+  requireAnyPermission([...proposalViewPermissions, "ESS.SELF_PROFILE", "ESS.PROFILE_VIEW"]),
   getDraft,
 );
 

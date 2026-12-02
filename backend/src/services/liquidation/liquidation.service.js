@@ -6,22 +6,33 @@ import {
   resolveLiquidationStageNotifications,
 } from "../notifications/notification.service.js";
 import { buildEmployeeScope } from "../../utils/helper.js";
+import { upsertUserSignature } from "../signatures/signature.service.js";
 
 const fail = (message, status = 400) =>
   Object.assign(new Error(message), { status });
 
 const SOURCE_TYPES = ["RESIGNATION", "VIOLATION", "OTHER"];
 const HR_ROLES = ["HR_ADMIN", "SUPER_ADMIN"];
+const ADMIN_CHECK_ROLES = ["OFFICE_ADMIN", "SUPER_ADMIN"];
 const CREATE_ROLES = [...HR_ROLES, "MANAGER", "DIRECTOR"];
-const ACTIVE_STATUSES = ["PENDING_HR", "PENDING_DIRECTOR"];
+const ACTIVE_STATUSES = [
+  "PENDING_EMPLOYEE_HANDOVER",
+  "PENDING_HR",
+  "PENDING_DIRECTOR",
+];
 const SOURCE_LABELS = {
   RESIGNATION: "Đơn nghỉ việc đã duyệt",
   VIOLATION: "Vi phạm / kỷ luật",
   OTHER: "Lý do khác",
 };
 const STAGE_LABELS = {
-  PENDING_HR: "HR xác minh",
-  PENDING_DIRECTOR: "Giám đốc ký duyệt",
+  SUBMIT: "HR lập đề xuất",
+  EMPLOYEE_HANDOVER: "Nhân viên xác nhận bàn giao",
+  HR_CHECK: "Chuyên viên Nhân sự kiểm tra",
+  ADMIN_CHECK: "Chuyên viên Hành chính kiểm tra",
+  PENDING_HR: "Chuyên viên Nhân sự kiểm tra",
+  PENDING_DIRECTOR: "Giám đốc ký hoàn tất",
+  DIRECTOR_SIGN: "Giám đốc ký hoàn tất",
 };
 
 const parseText = (value, field, { required = false, max = 255 } = {}) => {
@@ -107,7 +118,22 @@ const assertCreator = (user) => {
 
 const assertHr = (user) => {
   if (!HR_ROLES.includes(user?.role_id)) {
-    throw fail("Chỉ HR được xác minh đề xuất ở bước này", 403);
+    throw fail("Chỉ Chuyên viên Nhân sự (HR) được thực hiện bước kiểm tra này", 403);
+  }
+};
+
+const assertOfficeAdmin = (user) => {
+  if (!ADMIN_CHECK_ROLES.includes(user?.role_id)) {
+    throw fail("Chỉ Chuyên viên Hành chính được thực hiện bước kiểm tra này", 403);
+  }
+};
+
+const assertHrOrOfficeAdmin = (user) => {
+  if (
+    !HR_ROLES.includes(user?.role_id) &&
+    !ADMIN_CHECK_ROLES.includes(user?.role_id)
+  ) {
+    throw fail("Chỉ Chuyên viên Nhân sự hoặc Hành chính được thực hiện thao tác này", 403);
   }
 };
 
@@ -185,9 +211,28 @@ const selectSignerName = async (connection, userId) => {
 
 const captureSignature = async (
   connection,
-  { liquidationId, userId, roleId, stage },
+  {
+    liquidationId,
+    userId,
+    roleId,
+    stage,
+    inlineSignatureData = null,
+    requireSignature = false,
+  },
 ) => {
-  const signatureData = await selectSignature(connection, userId);
+  let signatureData = "";
+  if (inlineSignatureData && String(inlineSignatureData).trim()) {
+    signatureData = await upsertUserSignature(
+      connection,
+      userId,
+      inlineSignatureData,
+    );
+  } else {
+    signatureData = await selectSignature(connection, userId);
+  }
+  if (requireSignature && !signatureData) {
+    throw fail("Vui lòng tạo chữ ký cá nhân trước khi xác nhận / ký hồ sơ.", 400);
+  }
   const signerName = await selectSignerName(connection, userId);
   await connection.query(
     `INSERT INTO liquidation_signatures
@@ -199,6 +244,44 @@ const captureSignature = async (
        signed_at = NOW()`,
     [liquidationId, userId, roleId, signerName, signatureData, stage],
   );
+};
+
+const buildDefaultHandoverHtml = ({
+  code,
+  employee,
+  effectiveDate,
+  reason,
+  handoverNote,
+}) => {
+  const today = new Date().toLocaleDateString("vi-VN");
+  return `<h2 style="text-align:center;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập — Tự do — Hạnh phúc</h2>
+<p style="text-align:center;">---o0o---</p>
+<h2 style="text-align:center;">BIÊN BẢN BÀN GIAO CÔNG VIỆC VÀ TÀI SẢN</h2>
+<p style="text-align:center;">Số: ${escapeHtml(code)} · Ngày lập: ${escapeHtml(today)}</p>
+<p><strong>Nhân viên bàn giao:</strong> ${escapeHtml(employee.full_name || "—")} (${escapeHtml(employee.employee_code || "—")})</p>
+<p><strong>Phòng ban / Chức danh:</strong> ${escapeHtml(employee.department_name || "—")} — ${escapeHtml(employee.position_name || "—")}</p>
+<p><strong>Ngày chấm dứt hiệu lực:</strong> ${escapeHtml(effectiveDate)}</p>
+<p><strong>Căn cứ / Lý do:</strong> ${escapeHtml(reason || "—")}</p>
+<p><strong>Nội dung bàn giao công việc &amp; tài sản:</strong> ${escapeHtml(handoverNote || "Nhân viên bàn giao toàn bộ hồ sơ công việc, tài liệu và trang thiết bị được cấp phát cho bộ phận chuyên môn, Nhân sự và Hành chính.")}</p>`;
+};
+
+const buildDefaultTerminationHtml = ({
+  code,
+  employee,
+  effectiveDate,
+  reason,
+  settlementNote,
+}) => {
+  const today = new Date().toLocaleDateString("vi-VN");
+  return `<h2 style="text-align:center;">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM<br>Độc lập — Tự do — Hạnh phúc</h2>
+<p style="text-align:center;">---o0o---</p>
+<h2 style="text-align:center;">BIÊN BẢN THANH LÝ HỢP ĐỒNG LAO ĐỘNG</h2>
+<p style="text-align:center;">Số: ${escapeHtml(code)} · Ngày lập: ${escapeHtml(today)}</p>
+<p><strong>Người lao động:</strong> ${escapeHtml(employee.full_name || "—")} (${escapeHtml(employee.employee_code || "—")})</p>
+<p><strong>Phòng ban / Chức danh:</strong> ${escapeHtml(employee.department_name || "—")} — ${escapeHtml(employee.position_name || "—")}</p>
+<p><strong>Ngày chấm dứt hợp đồng lao động:</strong> ${escapeHtml(effectiveDate)}</p>
+<p><strong>Lý do thanh lý:</strong> ${escapeHtml(reason || "—")}</p>
+<p><strong>Nội dung thanh toán &amp; chế độ:</strong> ${escapeHtml(settlementNote || "Hai bên thống nhất thanh toán đầy đủ lương, phép năm còn lại và các chế độ BHXH theo quy định.")}</p>`;
 };
 
 const selectSignatures = async (connection, liquidationId) => {
@@ -228,12 +311,12 @@ const appendSignaturesToDocument = (html, signatures = []) => {
         ? new Date(String(signature.signed_at).replace(" ", "T")).toLocaleString("vi-VN")
         : "";
       const signatureCell = validSource
-        ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}" style="max-width:180px;max-height:70px;object-fit:contain;">`
-        : `<span style="color:#777;">Chưa có chữ ký</span>`;
+        ? `<p style="text-align:center;"><img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}"></p>`
+        : `<p style="text-align:center;">Chưa có chữ ký</p>`;
       return `<tr>
-        <td style="padding:6px 8px;border:1px solid #ccc;width:32%;"><strong>${escapeHtml(label)}</strong><br>${escapeHtml(signature.signer_name || "—")}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:32%;"><p><strong>${escapeHtml(label)}</strong><br>${escapeHtml(signature.signer_name || "—")}</p></td>
         <td style="padding:6px 8px;border:1px solid #ccc;text-align:center;">${signatureCell}</td>
-        <td style="padding:6px 8px;border:1px solid #ccc;width:24%;">${escapeHtml(time)}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:24%;"><p>${escapeHtml(time)}</p></td>
       </tr>`;
     })
     .join("");
@@ -261,8 +344,24 @@ const LIQUIDATION_COLUMNS = `l.id, l.code, l.employee_id, l.department_id,
   COALESCE(eu.full_name, u.username) AS proposed_by_name,
   EXISTS(
     SELECT 1 FROM liquidation_signatures ls
-    WHERE ls.liquidation_id = l.id AND ls.stage = 'PENDING_DIRECTOR'
+    WHERE ls.liquidation_id = l.id AND ls.stage = 'EMPLOYEE_HANDOVER'
+  ) AS employee_handover_confirmed,
+  EXISTS(
+    SELECT 1 FROM liquidation_signatures ls
+    WHERE ls.liquidation_id = l.id AND ls.stage IN ('HR_CHECK', 'PENDING_HR')
+  ) AS hr_checked,
+  EXISTS(
+    SELECT 1 FROM liquidation_signatures ls
+    WHERE ls.liquidation_id = l.id AND ls.stage = 'ADMIN_CHECK'
+  ) AS admin_checked,
+  EXISTS(
+    SELECT 1 FROM liquidation_signatures ls
+    WHERE ls.liquidation_id = l.id AND ls.stage IN ('PENDING_DIRECTOR', 'DIRECTOR_SIGN')
   ) AS has_director_signature`;
+
+const LIQUIDATION_DOCUMENT_COLUMNS = `,
+  l.handover_document_json, l.termination_document_json,
+  l.handover_document_html, l.termination_document_html`;
 
 const normalizeLiquidationRow = (row) => {
   if (!row) return row;
@@ -294,6 +393,17 @@ export const createLiquidationRequest = async (user, payload = {}) => {
 
   const employeeId = parsePositiveInt(payload.employee_id, "Mã nhân viên");
   if (!employeeId) throw fail("Vui lòng chọn nhân viên");
+
+  // Kiểm tra Data Scope phòng ban (chống IDOR cho MANAGER)
+  if (String(user?.data_scope || "").toUpperCase() === "DEPARTMENT") {
+    const [[targetEmp]] = await db.query(
+      "SELECT department_id FROM employees WHERE id = ? LIMIT 1",
+      [employeeId],
+    );
+    if (!targetEmp || Number(targetEmp.department_id) !== Number(user?.department_id)) {
+      throw fail("Bạn chỉ được tạo đề xuất thanh lý cho nhân sự thuộc phòng ban mình quản lý", 403);
+    }
+  }
 
   const sourceType = String(payload.source_type || "OTHER").toUpperCase();
   if (!SOURCE_TYPES.includes(sourceType)) throw fail("Nguồn đề xuất không hợp lệ");
@@ -377,10 +487,26 @@ export const createLiquidationRequest = async (user, payload = {}) => {
       throw fail("Nhân viên này đang có đề xuất thanh lý chưa hoàn tất", 409);
     }
 
-    const initialStatus = HR_ROLES.includes(user?.role_id)
-      ? "PENDING_DIRECTOR"
-      : "PENDING_HR";
+    const initialStatus = "PENDING_EMPLOYEE_HANDOVER";
     const code = generateCode();
+    const finalHandoverHtml =
+      handoverDocumentHtml ||
+      buildDefaultHandoverHtml({
+        code,
+        employee,
+        effectiveDate,
+        reason,
+        handoverNote,
+      });
+    const finalTerminationHtml =
+      terminationDocumentHtml ||
+      buildDefaultTerminationHtml({
+        code,
+        employee,
+        effectiveDate,
+        reason,
+        settlementNote,
+      });
 
     const [result] = await connection.query(
       `INSERT INTO liquidation_requests
@@ -410,9 +536,9 @@ export const createLiquidationRequest = async (user, payload = {}) => {
         handoverNote || null,
         settlementNote || null,
         handoverDocumentJson,
-        handoverDocumentHtml,
+        finalHandoverHtml,
         terminationDocumentJson,
-        terminationDocumentHtml,
+        finalTerminationHtml,
         initialStatus,
         creatorId,
         creatorId,
@@ -423,50 +549,69 @@ export const createLiquidationRequest = async (user, payload = {}) => {
       `INSERT INTO workflow_actions
         (entity_type, entity_id, actor_id, action, from_status, to_status, comment)
        VALUES ('LIQUIDATION', ?, ?, 'SUBMIT', 'DRAFT', ?, ?)`,
-      [result.insertId, creatorId, initialStatus, `Đề xuất thanh lý ${code}`],
+      [result.insertId, creatorId, initialStatus, `HR lập đề xuất thanh lý & bàn giao ${code}`],
     );
 
-    let createdNotifications = [];
-    if (initialStatus === "PENDING_HR") {
-      createdNotifications = await notifyRoles(
-        connection,
-        HR_ROLES,
-        {
-          type: "LIQUIDATION_PENDING_HR",
-          title: "Đề xuất thanh lý chờ HR xác minh",
-          message: `Đề xuất thanh lý ${code} cho ${employee.full_name || "nhân viên"} đang chờ HR xác minh.`,
-          priority: "HIGH",
-          action_url: "#/thanh-ly-hop-dong",
-          action_label: "Xem đề xuất thanh lý",
-          require_action: true,
-          dedupe_key: `LIQUIDATION_HR:${result.insertId}`,
-          payload: { liquidation_id: result.insertId, code },
-        },
-      );
-    } else {
-      createdNotifications = await notifyRoles(
-        connection,
-        ["DIRECTOR"],
-        {
-          type: "LIQUIDATION_PENDING_DIRECTOR",
-          title: "Đề xuất thanh lý chờ Giám đốc ký",
-          message: `HR đã trình đề xuất thanh lý ${code} cho ${employee.full_name || "nhân viên"}, chờ Giám đốc ký.`,
-          priority: "CRITICAL",
-          action_url: "#/thanh-ly-hop-dong",
-          action_label: "Xem đề xuất chờ ký",
-          require_action: true,
-          dedupe_key: `LIQUIDATION_DIRECTOR:${result.insertId}`,
-          payload: { liquidation_id: result.insertId, code },
-        },
-      );
-    }
-    publishNotifications(createdNotifications);
+    await captureSignature(connection, {
+      liquidationId: result.insertId,
+      userId: creatorId,
+      roleId: user.role_id,
+      stage: "SUBMIT",
+      inlineSignatureData: payload.signature_data || null,
+      requireSignature: false,
+    });
+
+    const initialSigs = await selectSignatures(connection, result.insertId);
+    await connection.query(
+      `UPDATE liquidation_requests
+          SET handover_document_html = ?, termination_document_html = ?
+        WHERE id = ?`,
+      [
+        appendSignaturesToDocument(finalHandoverHtml, initialSigs),
+        appendSignaturesToDocument(finalTerminationHtml, initialSigs),
+        result.insertId,
+      ],
+    );
 
     const [rows] = await connection.query(
       "SELECT id, code, status, submitted_at FROM liquidation_requests WHERE id = ?",
       [result.insertId],
     );
-    return rows[0];
+    return {
+      created: rows[0],
+      notifyContext: {
+        liquidationId: result.insertId,
+        employeeId,
+        code,
+      },
+    };
+  }).then(({ created, notifyContext }) => {
+    setImmediate(async () => {
+      try {
+        const createdNotifications = await notifyEmployee(
+          db,
+          notifyContext.employeeId,
+          {
+            type: "LIQUIDATION_PENDING_EMPLOYEE_HANDOVER",
+            title: "Yêu cầu xác nhận bàn giao công việc & thanh lý hợp đồng",
+            message: `HR đã lập đề xuất thanh lý & bàn giao ${notifyContext.code}. Vui lòng kiểm tra và ký xác nhận bàn giao công việc.`,
+            priority: "CRITICAL",
+            action_url: `#/chi-tiet-thanh-ly/${notifyContext.liquidationId}`,
+            action_label: "Xác nhận bàn giao",
+            require_action: true,
+            dedupe_key: `LIQUIDATION_HANDOVER:${notifyContext.liquidationId}`,
+            payload: {
+              liquidation_id: notifyContext.liquidationId,
+              code: notifyContext.code,
+            },
+          },
+        );
+        publishNotifications(createdNotifications);
+      } catch (err) {
+        console.error("Async create liquidation notification failed:", err.message || err);
+      }
+    });
+    return created;
   });
 };
 
@@ -563,7 +708,7 @@ export const getLiquidationRequestDetail = async (user, id) => {
   if (!liquidationId) throw fail("Mã đề xuất không hợp lệ");
   const scope = buildEmployeeScope(user);
   const [rows] = await db.query(
-    `SELECT ${LIQUIDATION_COLUMNS} ${buildFromClause()}
+    `SELECT ${LIQUIDATION_COLUMNS}${LIQUIDATION_DOCUMENT_COLUMNS} ${buildFromClause()}
       ${scope.clause ? `${scope.clause} AND` : "WHERE"} l.id = ? LIMIT 1`,
     [...scope.params, liquidationId],
   );
@@ -597,8 +742,18 @@ export const getLiquidationRequestDetail = async (user, id) => {
 export const processLiquidationRequest = async (user, id, payload = {}) => {
   const liquidationId = parsePositiveInt(id, "Mã đề xuất");
   if (!liquidationId) throw fail("Mã đề xuất không hợp lệ");
-  const action = String(payload.action || "").toUpperCase();
-  if (!["VERIFY", "COMPLETE", "REJECT"].includes(action)) {
+  const rawAction = String(payload.action || "").toUpperCase();
+  const action = rawAction === "VERIFY" ? "HR_CHECK" : rawAction;
+  if (
+    ![
+      "CONFIRM_HANDOVER",
+      "HR_CHECK",
+      "ADMIN_CHECK",
+      "RETURN_HANDOVER",
+      "COMPLETE",
+      "REJECT",
+    ].includes(action)
+  ) {
     throw fail("Hành động không hợp lệ");
   }
   const userId = actorId(user);
@@ -613,49 +768,123 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
     );
     if (!rows.length) throw fail("Không tìm thấy đề xuất thanh lý", 404);
     const current = rows[0];
+    const isTargetEmployee =
+      Number(user?.employee_id) > 0 &&
+      Number(user.employee_id) === Number(current.employee_id);
 
-    let nextStatus;
-    if (current.status === "PENDING_HR") {
-      if (action === "REJECT") {
-        assertHr(user);
+    if (action === "CONFIRM_HANDOVER") {
+      if (!isTargetEmployee) {
+        throw fail("Chỉ nhân viên thuộc hồ sơ mới được xác nhận bàn giao công việc", 403);
+      }
+    } else if (isTargetEmployee) {
+      throw fail("Không thể tự kiểm tra, duyệt hoặc tự ký đề xuất thanh lý hợp đồng của chính mình", 403);
+    }
+
+    let nextStatus = current.status;
+    let signatureStageToCapture = null;
+    let updatedHandoverNote = current.handover_note || null;
+    const existingSignatures = await selectSignatures(connection, liquidationId);
+    const hasHrChecked = existingSignatures.some((s) =>
+      ["HR_CHECK", "PENDING_HR"].includes(s.stage),
+    );
+    const hasAdminChecked = existingSignatures.some(
+      (s) => s.stage === "ADMIN_CHECK",
+    );
+
+    if (current.status === "PENDING_EMPLOYEE_HANDOVER") {
+      if (action === "CONFIRM_HANDOVER") {
+        signatureStageToCapture = "EMPLOYEE_HANDOVER";
+        nextStatus = "PENDING_HR";
+        const empNote = parseText(
+          payload.handover_note || payload.note,
+          "ghi chú bàn giao",
+          { max: 3000 },
+        );
+        if (empNote) {
+          updatedHandoverNote = current.handover_note
+            ? `${current.handover_note}\n[NV xác nhận bàn giao]: ${empNote}`
+            : `[NV xác nhận bàn giao]: ${empNote}`;
+        }
+      } else if (action === "REJECT") {
+        if (!HR_ROLES.includes(user?.role_id) && user?.role_id !== "DIRECTOR") {
+          throw fail("Chỉ HR hoặc Giám đốc được hủy/từ chối đề xuất ở bước này", 403);
+        }
         nextStatus = "REJECTED";
-      } else if (action === "VERIFY") {
-        assertHr(user);
-        nextStatus = "PENDING_DIRECTOR";
       } else {
-        throw fail("Đề xuất chưa thể ký hoàn tất ở bước HR", 409);
+        throw fail("Đề xuất đang chờ nhân viên xác nhận bàn giao công việc trước", 409);
+      }
+    } else if (current.status === "PENDING_HR") {
+      if (action === "HR_CHECK") {
+        assertHr(user);
+        signatureStageToCapture = "HR_CHECK";
+        nextStatus = hasAdminChecked ? "COMPLETED" : "PENDING_HR";
+      } else if (action === "ADMIN_CHECK") {
+        assertOfficeAdmin(user);
+        signatureStageToCapture = "ADMIN_CHECK";
+        nextStatus = hasHrChecked ? "COMPLETED" : "PENDING_HR";
+      } else if (action === "RETURN_HANDOVER") {
+        assertHrOrOfficeAdmin(user);
+        nextStatus = "PENDING_EMPLOYEE_HANDOVER";
+      } else if (action === "REJECT") {
+        assertHrOrOfficeAdmin(user);
+        nextStatus = "REJECTED";
+      } else {
+        throw fail("Đề xuất đang chờ Chuyên viên Nhân sự và Hành chính kiểm tra lại", 409);
       }
     } else if (current.status === "PENDING_DIRECTOR") {
       assertDirector(user);
       if (action === "COMPLETE") {
-        const signature = await selectSignature(connection, userId);
-        if (!signature) {
-          throw fail("Vui lòng thêm chữ ký trong cổng thông tin trước khi ký", 400);
-        }
+        signatureStageToCapture = "PENDING_DIRECTOR";
         nextStatus = "COMPLETED";
       } else if (action === "REJECT") {
         nextStatus = "REJECTED";
       } else {
-        throw fail("Đề xuất đang chờ Giám đốc ký", 409);
+        throw fail("Đề xuất đang chờ Giám đốc ký hoàn tất", 409);
       }
     } else {
       throw fail("Đề xuất ở trạng thái hiện tại không thể xử lý", 409);
     }
 
     const comment =
-      action === "REJECT"
-        ? parseText(payload.reject_reason || payload.reason, "lý do từ chối", {
-            required: true,
-            max: 5000,
-          })
-        : parseText(payload.note, "ghi chú", { max: 1000 });
+      action === "REJECT" || action === "RETURN_HANDOVER"
+        ? parseText(
+            payload.reject_reason || payload.reason || payload.note,
+            action === "RETURN_HANDOVER" ? "lý do yêu cầu bàn giao lại" : "lý do từ chối",
+            {
+              required: true,
+              max: 5000,
+            },
+          )
+        : parseText(payload.note || payload.handover_note, "ghi chú", {
+            max: 1000,
+          });
+
+    if (signatureStageToCapture) {
+      await captureSignature(connection, {
+        liquidationId,
+        userId,
+        roleId: user.role_id,
+        stage: signatureStageToCapture,
+        inlineSignatureData: payload.signature_data || null,
+        requireSignature: true,
+      });
+    }
+
+    if (action === "RETURN_HANDOVER") {
+      await connection.query(
+        `DELETE FROM liquidation_signatures
+          WHERE liquidation_id = ? AND stage IN ('EMPLOYEE_HANDOVER', 'HR_CHECK', 'PENDING_HR', 'ADMIN_CHECK')`,
+        [liquidationId],
+      );
+    }
 
     await connection.query(
       `UPDATE liquidation_requests
-          SET status = ?, reject_reason = ?, completed_at = ?, updated_by = ?
+          SET status = ?, handover_note = ?, reject_reason = ?, completed_at = ?, updated_by = ?
         WHERE id = ?`,
       [
         nextStatus,
+        updatedHandoverNote,
         action === "REJECT" ? comment : null,
         nextStatus === "COMPLETED" ? new Date() : null,
         userId,
@@ -677,29 +906,9 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
       ],
     );
 
-    await resolveLiquidationStageNotifications(
-      connection,
-      liquidationId,
-      current.status,
-    );
-
-    if (action === "VERIFY") {
-      await captureSignature(connection, {
-        liquidationId,
-        userId,
-        roleId: user.role_id,
-        stage: current.status,
-      });
-    }
-
-    if (nextStatus === "COMPLETED") {
-      await captureSignature(connection, {
-        liquidationId,
-        userId,
-        roleId: user.role_id,
-        stage: "PENDING_DIRECTOR",
-      });
-      const signatures = await selectSignatures(connection, liquidationId);
+    let refreshedSignatures = existingSignatures;
+    if (signatureStageToCapture || action === "RETURN_HANDOVER") {
+      refreshedSignatures = await selectSignatures(connection, liquidationId);
       await connection.query(
         `UPDATE liquidation_requests
             SET handover_document_html = ?, termination_document_html = ?
@@ -707,18 +916,20 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
         [
           appendSignaturesToDocument(
             current.handover_document_html,
-            signatures,
+            refreshedSignatures,
           ),
           appendSignaturesToDocument(
             current.termination_document_html,
-            signatures,
+            refreshedSignatures,
           ),
           liquidationId,
         ],
       );
+    }
 
+    if (nextStatus === "COMPLETED") {
       await connection.query(
-        `UPDATE contracts SET status = 'TERMINATED'
+        `UPDATE contracts SET status = 'TERMINATED', actual_end_reason = 'LIQUIDATED', actual_end_at = NOW()
           WHERE employee_id = ? AND status <> 'TERMINATED'`,
         [current.employee_id],
       );
@@ -726,52 +937,178 @@ export const processLiquidationRequest = async (user, id, payload = {}) => {
         `UPDATE employees
             SET work_status = 'RESIGNED', resign_date = ?
           WHERE id = ?`,
-          [formatDateOnly(current.effective_date), current.employee_id],
+        [formatDateOnly(current.effective_date), current.employee_id],
+      );
+      await connection.query(
+        `UPDATE users SET is_active = 0 WHERE employee_id = ?`,
+        [current.employee_id],
+      );
+      await connection.query(
+        `UPDATE contract_renewals
+            SET is_open = 0, status = 'CLOSED', closed_reason = 'Nhân viên đã thanh lý hợp đồng', completed_at = NOW()
+          WHERE employee_id = ? AND is_open = 1`,
+        [current.employee_id],
+      );
+      await connection.query(
+        `UPDATE employment_contracts SET status = 'TERMINATED'
+          WHERE employee_id = ? AND status <> 'TERMINATED'`,
+        [current.employee_id],
       );
     }
-
-    const processNotifications = [];
-    if (nextStatus === "PENDING_DIRECTOR") {
-      processNotifications.push(
-        ...(await notifyRoles(connection, ["DIRECTOR"], {
-          type: "LIQUIDATION_PENDING_DIRECTOR",
-          title: "Đề xuất thanh lý chờ Giám đốc ký",
-          message: `Đề xuất ${current.code} đã được HR xác minh, chờ Giám đốc ký.`,
-          priority: "CRITICAL",
-          action_url: "#/thanh-ly-hop-dong",
-          action_label: "Xem đề xuất chờ ký",
-          require_action: true,
-          dedupe_key: `LIQUIDATION_DIRECTOR:${liquidationId}`,
-          payload: { liquidation_id: liquidationId, code: current.code },
-        })),
-      );
-    }
-
-    if (nextStatus === "COMPLETED" || nextStatus === "REJECTED") {
-      processNotifications.push(
-        ...(await notifyEmployee(connection, current.employee_id, {
-          type: "LIQUIDATION_RESULT",
-          title:
-            nextStatus === "COMPLETED"
-              ? "Thanh lý hợp đồng đã hoàn tất"
-              : "Đề xuất thanh lý bị từ chối",
-          message: `Đề xuất thanh lý ${current.code} đã ${
-            nextStatus === "COMPLETED" ? "hoàn tất" : "bị từ chối"
-          }.`,
-          priority: "MEDIUM",
-          action_url: "#/ho-so-ca-nhan",
-          action_label: "Xem hồ sơ cá nhân",
-          dedupe_key: `LIQUIDATION_RESULT:${liquidationId}:${nextStatus}`,
-          payload: { liquidation_id: liquidationId, status: nextStatus },
-        })),
-      );
-    }
-    publishNotifications(processNotifications);
 
     return {
-      id: liquidationId,
-      from_status: current.status,
-      status: nextStatus,
+      result: {
+        id: liquidationId,
+        from_status: current.status,
+        status: nextStatus,
+        employee_handover_confirmed: refreshedSignatures.some(
+          (s) => s.stage === "EMPLOYEE_HANDOVER",
+        ),
+        hr_checked: refreshedSignatures.some((s) =>
+          ["HR_CHECK", "PENDING_HR"].includes(s.stage),
+        ),
+        admin_checked: refreshedSignatures.some((s) => s.stage === "ADMIN_CHECK"),
+        has_director_signature: refreshedSignatures.some((s) =>
+          ["PENDING_DIRECTOR", "DIRECTOR_SIGN"].includes(s.stage),
+        ),
+      },
+      notifyContext: {
+        liquidationId,
+        action,
+        fromStatus: current.status,
+        nextStatus,
+        code: current.code,
+        employeeId: current.employee_id,
+        employeeName: current.employee_name || "nhân viên",
+        comment,
+      },
     };
+  }).then(({ result, notifyContext }) => {
+    setImmediate(async () => {
+      try {
+        const {
+          liquidationId: lid,
+          action: act,
+          fromStatus,
+          nextStatus: ns,
+          code,
+          employeeId: empId,
+          employeeName,
+          comment: noteText,
+        } = notifyContext;
+        if (ns !== fromStatus) {
+          await resolveLiquidationStageNotifications(db, lid, fromStatus);
+        }
+        const processNotifications = [];
+        if (act === "CONFIRM_HANDOVER") {
+          processNotifications.push(
+            ...(await notifyRoles(db, ["HR_ADMIN", "OFFICE_ADMIN"], {
+              type: "LIQUIDATION_PENDING_HR",
+              title: "Nhân viên đã xác nhận bàn giao — Chờ Nhân sự & Hành chính kiểm tra",
+              message: `${employeeName} đã ký xác nhận bàn giao công việc cho đề xuất ${code}. Chuyên viên Nhân sự và Hành chính vui lòng kiểm tra lại.`,
+              priority: "HIGH",
+              action_url: `#/chi-tiet-thanh-ly/${lid}`,
+              action_label: "Kiểm tra bàn giao",
+              require_action: true,
+              dedupe_key: `LIQUIDATION_CHECK:${lid}`,
+              payload: { liquidation_id: lid, code },
+            })),
+          );
+        } else if (act === "HR_CHECK" && ns === "PENDING_HR") {
+          processNotifications.push(
+            ...(await notifyRoles(db, ["OFFICE_ADMIN"], {
+              type: "LIQUIDATION_PENDING_HR",
+              title: "Chờ Hành chính kiểm tra & ký hoàn tất bàn giao",
+              message: `Chuyên viên Nhân sự đã kiểm tra & ký xác nhận đề xuất ${code}. Chuyên viên Hành chính vui lòng kiểm tra lại và ký để hoàn tất thanh lý.`,
+              priority: "HIGH",
+              action_url: `#/chi-tiet-thanh-ly/${lid}`,
+              action_label: "Hành chính kiểm tra & ký",
+              require_action: true,
+              dedupe_key: `LIQUIDATION_ADMIN_CHECK:${lid}`,
+              payload: { liquidation_id: lid, code },
+            })),
+          );
+        } else if (act === "ADMIN_CHECK" && ns === "PENDING_HR") {
+          processNotifications.push(
+            ...(await notifyRoles(db, ["HR_ADMIN"], {
+              type: "LIQUIDATION_PENDING_HR",
+              title: "Chờ Chuyên viên Nhân sự kiểm tra & ký hoàn tất",
+              message: `Chuyên viên Hành chính đã kiểm tra & ký xác nhận đề xuất ${code}. Chuyên viên Nhân sự vui lòng kiểm tra lại và ký để hoàn tất thanh lý.`,
+              priority: "HIGH",
+              action_url: `#/chi-tiet-thanh-ly/${lid}`,
+              action_label: "Nhân sự kiểm tra & ký",
+              require_action: true,
+              dedupe_key: `LIQUIDATION_HR_CHECK:${lid}`,
+              payload: { liquidation_id: lid, code },
+            })),
+          );
+        } else if (act === "RETURN_HANDOVER") {
+          processNotifications.push(
+            ...(await notifyEmployee(db, empId, {
+              type: "LIQUIDATION_PENDING_EMPLOYEE_HANDOVER",
+              title: "Yêu cầu bổ sung / xác nhận lại bàn giao công việc",
+              message: `Đề xuất ${code} được yêu cầu cập nhật bàn giao: ${noteText}`,
+              priority: "HIGH",
+              action_url: `#/chi-tiet-thanh-ly/${lid}`,
+              action_label: "Xác nhận lại bàn giao",
+              require_action: true,
+              dedupe_key: `LIQUIDATION_RETURN:${lid}:${Date.now()}`,
+              payload: { liquidation_id: lid, code },
+            })),
+          );
+        }
+
+        if (ns === "PENDING_DIRECTOR") {
+          processNotifications.push(
+            ...(await notifyRoles(db, ["DIRECTOR"], {
+              type: "LIQUIDATION_PENDING_DIRECTOR",
+              title: "Đề xuất thanh lý chờ Giám đốc ký hoàn tất",
+              message: `Đề xuất ${code} (${employeeName}) đang chờ Giám đốc ký.`,
+              priority: "CRITICAL",
+              action_url: `#/chi-tiet-thanh-ly/${lid}`,
+              action_label: "Xem & ký hoàn tất",
+              require_action: true,
+              dedupe_key: `LIQUIDATION_DIRECTOR:${lid}`,
+              payload: { liquidation_id: lid, code },
+            })),
+          );
+        }
+
+        if (ns === "COMPLETED" || ns === "REJECTED") {
+          processNotifications.push(
+            ...(await notifyEmployee(db, empId, {
+              type: "LIQUIDATION_RESULT",
+              title:
+                ns === "COMPLETED"
+                  ? "Thanh lý hợp đồng đã hoàn tất"
+                  : "Đề xuất thanh lý bị từ chối",
+              message: `Đề xuất thanh lý ${code} đã ${ns === "COMPLETED" ? "hoàn tất" : "bị từ chối"}.`,
+              priority: "MEDIUM",
+              action_url: `#/chi-tiet-thanh-ly/${lid}`,
+              action_label: "Xem chi tiết thanh lý",
+              dedupe_key: `LIQUIDATION_RESULT:${lid}:${ns}`,
+              payload: { liquidation_id: lid, status: ns },
+            })),
+            ...(await notifyRoles(db, ["HR_ADMIN", "OFFICE_ADMIN"], {
+              type: "LIQUIDATION_RESULT",
+              title:
+                ns === "COMPLETED"
+                  ? `Hoàn tất thanh lý ${code}`
+                  : `Từ chối thanh lý ${code}`,
+              message: `Đề xuất thanh lý ${code} của ${employeeName} đã ${ns === "COMPLETED" ? "hoàn tất thanh lý hợp đồng" : "bị từ chối"}.`,
+              priority: "MEDIUM",
+              action_url: `#/chi-tiet-thanh-ly/${lid}`,
+              action_label: "Xem hồ sơ thanh lý",
+              dedupe_key: `LIQUIDATION_RESULT_STAFF:${lid}:${ns}`,
+              payload: { liquidation_id: lid, status: ns },
+            })),
+          );
+        }
+        publishNotifications(processNotifications);
+      } catch (err) {
+        console.error("Async liquidation notification failed:", err.message || err);
+      }
+    });
+    return result;
   });
 };

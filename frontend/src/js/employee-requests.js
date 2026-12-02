@@ -1,7 +1,7 @@
 import employeeRequestsHtml from "../pages/employee-requests.html?raw";
-import api from "../services/api.js";
+import api, { uploadEmployeeRequestFiles } from "../services/api.js";
 import { getCurrentUser, logout } from "../services/auth.service.js";
-import { setupShell } from "./home.js";
+import { openSignatureModal, setupShell } from "./home.js";
 
 const REQUEST_FORM_DRAFT_KEY = "hrm.employeeRequest.formDraft";
 const REQUEST_DOCUMENT_DRAFT_KEY = "hrm.employeeRequest.documentDraft";
@@ -27,7 +27,7 @@ export const STATUS_META = {
     badge: "bg-surface-container-high text-on-surface-variant",
   },
   PENDING_DEPARTMENT: {
-    label: "Chờ quản lý duyệt",
+    label: "Chờ Trưởng phòng tiếp nhận",
     badge: "bg-amber-100 text-amber-700",
   },
   PENDING_HR: {
@@ -39,11 +39,11 @@ export const STATUS_META = {
     badge: "bg-orange-100 text-orange-700",
   },
   PENDING_DIRECTOR: {
-    label: "Chờ Giám đốc duyệt",
+    label: "Chờ Giám đốc ký duyệt",
     badge: "bg-indigo-100 text-indigo-700",
   },
   APPROVED: {
-    label: "Đã duyệt",
+    label: "Giám đốc đã ký duyệt",
     badge: "bg-emerald-100 text-emerald-700",
   },
   REJECTED: {
@@ -67,6 +67,8 @@ const state = {
   requestSeq: 0,
   searchTimer: null,
   formType: "RESIGNATION",
+  creationMode: "FROM_TEMPLATE",
+  mySignature: null,
 };
 
 export const getEmployeeRequestTypeFromHash = (
@@ -149,6 +151,7 @@ export const buildRequestDocumentHtml = (request = {}) => {
 };
 
 const SIGNATURE_STAGE_LABELS = {
+  SUBMIT: "Người làm đơn",
   PENDING_DEPARTMENT: "Trưởng phòng",
   PENDING_HR: "HR",
   PENDING_DIRECTOR: "Giám đốc",
@@ -165,7 +168,7 @@ export const appendRequestSignatures = (html, request) => {
     "",
   );
   const signatures = Array.isArray(request?.signatures) ? request.signatures : [];
-  if (request?.status !== "APPROVED" || !signatures.length) return base;
+  if (!signatures.length) return base;
 
   const rows = signatures
     .map((signature) => {
@@ -175,12 +178,12 @@ export const appendRequestSignatures = (html, request) => {
         signature.role_id ||
         "Người duyệt";
       const signatureCell = source
-        ? `<img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}" style="max-width:180px;max-height:70px;object-fit:contain;">`
-        : `<span class="text-outline">Chưa có chữ ký</span>`;
+        ? `<p style="text-align:center;"><img src="${source}" alt="Chữ ký ${escapeHtml(signature.signer_name || "")}" style="max-width:180px;max-height:70px;object-fit:contain;display:inline-block;"></p>`
+        : `<p style="text-align:center;color:#777;">Chưa có chữ ký</p>`;
       return `<tr>
-        <td style="padding:6px 8px;border:1px solid #ccc;width:28%;"><strong>${escapeHtml(label)}</strong><br>${escapeHtml(signature.signer_name || "—")}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:28%;"><p><strong>${escapeHtml(label)}</strong><br>${escapeHtml(signature.signer_name || "—")}</p></td>
         <td style="padding:6px 8px;border:1px solid #ccc;text-align:center;">${signatureCell}</td>
-        <td style="padding:6px 8px;border:1px solid #ccc;width:24%;">${escapeHtml(formatDateTime(signature.signed_at))}</td>
+        <td style="padding:6px 8px;border:1px solid #ccc;width:24%;"><p>${escapeHtml(formatDateTime(signature.signed_at))}</p></td>
       </tr>`;
     })
     .join("");
@@ -429,6 +432,7 @@ const setFormError = (message) => {
   if (!error) return;
   error.textContent = message;
   error.classList.remove("hidden");
+  error.scrollIntoView({ behavior: "smooth", block: "center" });
 };
 
 const hideFormError = () => {
@@ -464,6 +468,7 @@ const getRequestFormValues = () => {
   const user = getCurrentUser() || {};
   return {
     type: state.formType,
+    creationMode: state.creationMode,
     title: REQUEST_TYPES[state.formType] || "Đơn từ",
     reason: document.getElementById("employeeRequestReason")?.value || "",
     startDate: document.getElementById("employeeRequestStartDate")?.value || "",
@@ -583,6 +588,79 @@ const applyFormTypeUi = (type) => {
   );
 };
 
+const applyCreationModeUi = (mode) => {
+  state.creationMode = mode === "UPLOAD" ? "UPLOAD" : "FROM_TEMPLATE";
+  const isUpload = state.creationMode === "UPLOAD";
+
+  document
+    .querySelectorAll('input[name="employeeRequestCreationMode"]')
+    .forEach((radio) => {
+      radio.checked = radio.value === state.creationMode;
+    });
+
+  const lblTemplate = document.getElementById("lblRequestModeTemplate");
+  const lblUpload = document.getElementById("lblRequestModeUpload");
+  if (lblTemplate) {
+    lblTemplate.classList.toggle("border-primary", !isUpload);
+    lblTemplate.classList.toggle("bg-primary-fixed/40", !isUpload);
+    lblTemplate.classList.toggle("border-surface-variant", isUpload);
+    lblTemplate.classList.toggle("bg-surface-container-low", isUpload);
+  }
+  if (lblUpload) {
+    lblUpload.classList.toggle("border-primary", isUpload);
+    lblUpload.classList.toggle("bg-primary-fixed/40", isUpload);
+    lblUpload.classList.toggle("border-surface-variant", !isUpload);
+    lblUpload.classList.toggle("bg-surface-container-low", !isUpload);
+  }
+
+  document
+    .getElementById("employeeRequestTemplateWrap")
+    ?.classList.toggle("hidden", isUpload);
+  const filesWrap = document.getElementById("employeeRequestFilesWrap");
+  if (filesWrap) {
+    filesWrap.classList.toggle("hidden", !isUpload);
+  }
+  const filesInput = document.getElementById("employeeRequestFiles");
+  if (filesInput) {
+    filesInput.required = isUpload;
+    if (!isUpload) filesInput.value = "";
+  }
+  const reasonEl = document.getElementById("employeeRequestReason");
+  const reasonReq = document.getElementById("employeeRequestReasonReq");
+  if (reasonEl) reasonEl.required = !isUpload;
+  reasonReq?.classList.toggle("hidden", isUpload);
+};
+
+const renderMySignatureInForm = (signatureData = null) => {
+  state.mySignature = signatureData || null;
+  const img = document.getElementById("employeeRequestSignatureImg");
+  if (signatureData && /^data:image\/(png|jpeg|webp);base64,/.test(signatureData)) {
+    setText(
+      "#employeeRequestSignatureStatus",
+      "Đã có chữ ký cá nhân — sẽ tự động đính kèm khi nộp đơn.",
+    );
+    if (img) {
+      img.src = signatureData;
+      img.classList.remove("hidden");
+    }
+  } else {
+    setText(
+      "#employeeRequestSignatureStatus",
+      "Bạn chưa tạo chữ ký cá nhân. Bấm “Tạo / Đổi chữ ký” để thiết lập.",
+    );
+    img?.classList.add("hidden");
+  }
+};
+
+const loadMySignatureForForm = async () => {
+  try {
+    const res = await api.get("/signatures/me");
+    renderMySignatureInForm(res.data?.data?.signature_data || null);
+  } catch {
+    renderMySignatureInForm(null);
+  }
+};
+
 const openCreateForm = (type) => {
   const modal = document.getElementById("modal-employee-request-form");
   const form = document.getElementById("employeeRequestForm");
@@ -592,8 +670,10 @@ const openCreateForm = (type) => {
   form.reset();
   hideFormError();
   applyFormTypeUi(type || draft?.type || state.formType || "RESIGNATION");
+  applyCreationModeUi(draft?.creationMode || "FROM_TEMPLATE");
   restoreRequestFormDraft();
   renderAttachedDocument();
+  void loadMySignatureForForm();
   modal.classList.remove("hidden");
   modal.classList.add("flex");
 };
@@ -612,11 +692,24 @@ const submitCreateForm = async (event) => {
   const formType = document.getElementById("employeeRequestType")?.value || state.formType;
   state.formType = formType === "TEMPORARY_LEAVE" ? "TEMPORARY_LEAVE" : "RESIGNATION";
   const isResignation = state.formType === "RESIGNATION";
-  const reason = document.getElementById("employeeRequestReason")?.value.trim();
+  const isUpload = state.creationMode === "UPLOAD";
+  const attachmentFiles = isUpload
+    ? Array.from(document.getElementById("employeeRequestFiles")?.files || [])
+    : [];
+  const rawReason = document.getElementById("employeeRequestReason")?.value.trim();
+  const reason =
+    rawReason ||
+    (isUpload && attachmentFiles.length
+      ? `Nộp đơn kèm file tải lên: ${attachmentFiles.map((f) => f.name).join(", ")}`
+      : "");
   const startDate = document.getElementById("employeeRequestStartDate")?.value;
   const lastWorkingDate = document.getElementById("employeeRequestLastWorkingDate")?.value;
   const endDate = document.getElementById("employeeRequestEndDate")?.value;
 
+  if (isUpload && !attachmentFiles.length) {
+    setFormError("Vui lòng chọn ít nhất 1 file đơn để upload lên.");
+    return;
+  }
   if (!reason) {
     setFormError("Vui lòng nhập lý do gửi đơn.");
     return;
@@ -643,6 +736,7 @@ const submitCreateForm = async (event) => {
       reason,
       start_date: startDate,
       last_working_date: lastWorkingDate,
+      creation_mode: state.creationMode,
     };
   } else {
     if (!endDate) {
@@ -659,11 +753,12 @@ const submitCreateForm = async (event) => {
       reason,
       start_date: startDate,
       end_date: endDate,
+      creation_mode: state.creationMode,
     };
   }
 
   const documentDraft = readSessionJson(REQUEST_DOCUMENT_DRAFT_KEY);
-  if (documentDraft && String(documentDraft.type) === String(state.formType)) {
+  if (!isUpload && documentDraft && String(documentDraft.type) === String(state.formType)) {
     payload.document_title = documentDraft.title || REQUEST_TYPES[state.formType];
     payload.document_template_code =
       documentDraft.template_id || templateIdForRequestType(state.formType);
@@ -679,7 +774,9 @@ const submitCreateForm = async (event) => {
       employee_code_at_submit: formValues.employeeCode,
       department_name_at_submit: formValues.departmentName,
     };
-    payload.document_title = requestDocumentTitle(fallbackRequest);
+    payload.document_title = isUpload && attachmentFiles[0]?.name
+      ? attachmentFiles[0].name
+      : requestDocumentTitle(fallbackRequest);
     payload.document_template_code = templateCodeForRequestType(state.formType);
     payload.document_content_json = null;
     payload.document_content_html = buildRequestDocumentHtml(fallbackRequest);
@@ -694,9 +791,17 @@ const submitCreateForm = async (event) => {
 
   try {
     const response = await api.post(endpoint, payload);
-    closeCreateForm();
     const data = response.data?.data || {};
-    showNotice(`Đã gửi ${data.request_type === "TEMPORARY_LEAVE" ? "đơn xin tạm nghỉ" : "đơn xin nghỉ việc"} #${data.id || ""}.`, false);
+    let uploadWarning = "";
+    if (data.id && attachmentFiles.length) {
+      try {
+        await uploadEmployeeRequestFiles(data.id, attachmentFiles);
+      } catch (uploadError) {
+        uploadWarning = ` Đã gửi đơn nhưng tải file chưa thành công: ${uploadError.response?.data?.message || "vui lòng thử lại sau."}`;
+      }
+    }
+    closeCreateForm();
+    showNotice(`Đã gửi ${data.request_type === "TEMPORARY_LEAVE" ? "đơn xin tạm nghỉ" : "đơn xin nghỉ việc"} #${data.id || ""}.${uploadWarning}`, Boolean(uploadWarning));
     try {
       sessionStorage.removeItem(REQUEST_FORM_DRAFT_KEY);
       sessionStorage.removeItem(REQUEST_DOCUMENT_DRAFT_KEY);
@@ -770,6 +875,22 @@ const bindEvents = () => {
     if (previous !== state.formType) clearAttachedDocument();
   });
   bindOnce(document.getElementById("btnOpenRequestDocument"), "click", openRequestDocument);
+  bindOnce(document.getElementById("btnManageRequestSignature"), "click", () => {
+    openSignatureModal();
+  });
+  document
+    .querySelectorAll('input[name="employeeRequestCreationMode"]')
+    .forEach((radio) => {
+      bindOnce(radio, "change", (event) => {
+        applyCreationModeUi(event.target.value);
+      });
+    });
+  if (document.body.dataset.hrmReqSigListener !== "1") {
+    document.body.dataset.hrmReqSigListener = "1";
+    window.addEventListener("hrm:signature-updated", (event) => {
+      renderMySignatureInForm(event.detail?.signature_data || null);
+    });
+  }
   bindOnce(document.getElementById("btnCloseEmployeeRequestForm"), "click", closeCreateForm);
   bindOnce(document.getElementById("btnCancelEmployeeRequestForm"), "click", closeCreateForm);
   bindOnce(document.getElementById("employeeRequestForm"), "submit", submitCreateForm);
