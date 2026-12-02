@@ -5,7 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "dev": "nodemon index.js",
+    "dev": "nodemon --ignore uploads index.js",
     "migrate:device-security": "node scripts/migrate-device-security.js",
     "migrate:employee-request-document": "node scripts/migrate-employee-request-document.js",
     "migrate:signatures": "node scripts/migrate-signatures.js",

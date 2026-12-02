@@ -1775,7 +1775,14 @@ export const initMyProfile = (providedUser) => {
   setupShell(user);
 
   const root = document.getElementById("myProfileRoot");
-  if (!root || root.dataset.bound === "1") return;
+  if (!root) return;
+  if (root.dataset.bound === "1") {
+    const signTargetId = getSignContractIdFromHash();
+    if (signTargetId && state.openedSignHashContractId !== signTargetId) {
+      loadMyContracts();
+    }
+    return;
+  }
   root.dataset.bound = "1";
   state.openedSignHashContractId = null;
 

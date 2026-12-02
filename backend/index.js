@@ -102,7 +102,15 @@ let server;
 let shuttingDown = false;
 
 const startServer = async () => {
-  await connectMysql();
+  server = app.listen(port, () => {
+    console.log(`Server đang chạy ở http://localhost:${port}`);
+  });
+
+  try {
+    await connectMysql();
+  } catch (error) {
+    console.warn("Cảnh báo connectMysql khi khởi động:", error?.message || error);
+  }
   try {
     await ensureAttendancePayrollMonthSchema();
   } catch (error) {
@@ -116,16 +124,21 @@ const startServer = async () => {
   } catch (error) {
     console.warn("Cảnh báo cleanupUnverifiedSeedAttendance:", error?.message || error);
   }
-  await ensureRbacSchema();
+  try {
+    await ensureRbacSchema();
+  } catch (error) {
+    console.warn("Cảnh báo ensureRbacSchema:", error?.message || error);
+  }
   try {
     await ensureContractWorkflowSchema();
   } catch (error) {
     console.warn("Cảnh báo ensureContractWorkflowSchema:", error?.message || error);
   }
-  startLateExplanationSlaJobs();
-  server = app.listen(port, () => {
-    console.log(`Server đang chạy ở http://localhost:${port}`);
-  });
+  try {
+    startLateExplanationSlaJobs();
+  } catch (error) {
+    console.warn("Cảnh báo startLateExplanationSlaJobs:", error?.message || error);
+  }
 };
 
 const shutdown = (signal) => {
@@ -144,5 +157,8 @@ const shutdown = (signal) => {
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 process.on("SIGUSR2", () => shutdown("SIGUSR2"));
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled Rejection:", reason);
+});
 
 startServer();

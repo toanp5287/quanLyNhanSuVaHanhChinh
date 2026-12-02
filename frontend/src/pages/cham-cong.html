@@ -24,12 +24,36 @@
       <label class="text-sm">Trạng thái<select id="attendanceStatus" class="block rounded border px-3 py-2 mt-1"></select></label>
       <button data-action="reset" class="rounded border px-3 py-2 text-sm">Xóa bộ lọc</button>
     </div>
-    <div id="attendanceMetrics" class="grid grid-cols-2 xl:grid-cols-4 gap-3"></div>
+    <div id="attendanceMetrics" class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3"></div>
     <div class="bg-white rounded-xl shadow-sm overflow-hidden">
       <div class="p-4 border-b flex flex-wrap justify-between items-center gap-3"><div><h2 id="attendanceTableTitle" class="font-bold"></h2><p id="attendanceUpdated" class="text-xs text-on-surface-variant mt-1"></p></div><div id="attendanceActions" class="flex flex-wrap gap-2"></div></div>
       <div class="overflow-x-auto"><table class="w-full text-sm text-left whitespace-nowrap"><thead id="attendanceHead" class="bg-surface-container-low text-on-surface-variant"></thead><tbody id="attendanceBody" class="divide-y"></tbody></table></div>
       <div class="p-4 border-t flex flex-wrap justify-between items-center gap-3 text-sm"><span id="attendanceCount"></span><div class="flex items-center gap-3"><label>Số dòng <select id="attendancePageSize" class="border rounded p-1"><option>20</option><option>50</option><option>100</option></select></label><button data-action="previous" class="border rounded px-3 py-1" aria-label="Trang trước">‹</button><span id="attendancePage"></span><button data-action="next" class="border rounded px-3 py-1" aria-label="Trang sau">›</button></div></div>
     </div>
+    <dialog id="attendanceDetailDialog" class="rounded-2xl p-0 shadow-2xl max-w-2xl w-full backdrop:bg-slate-900/50">
+      <div class="flex flex-col max-h-[85vh]">
+        <div class="flex items-start justify-between gap-3 px-6 py-4 border-b bg-surface-container-lowest">
+          <div class="min-w-0">
+            <div class="flex items-center gap-2 flex-wrap">
+              <h3 id="attendanceDetailTitle" class="text-lg font-bold text-on-surface">Chi tiết giờ chấm công</h3>
+              <span id="attendanceDetailLateFlag" class="hidden inline-flex items-center gap-1 rounded-full bg-red-100 text-red-700 px-2.5 py-0.5 text-xs font-semibold">
+                <span class="material-symbols-outlined text-[15px]" style="font-variation-settings:'FILL' 1">flag</span>
+                <span id="attendanceDetailLateFlagText">Đi muộn</span>
+              </span>
+            </div>
+            <p id="attendanceDetailSubtitle" class="text-xs text-on-surface-variant mt-1"></p>
+          </div>
+          <button type="button" id="attendanceDetailClose" class="rounded-lg p-1.5 text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-colors" aria-label="Đóng">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <div id="attendanceDetailBody" class="p-6 overflow-y-auto space-y-4 text-sm"></div>
+        <div class="flex items-center justify-end gap-2 px-6 py-3 border-t bg-surface-container-low/50">
+          <button type="button" id="attendanceDetailEditBtn" class="hidden rounded-lg border border-primary/40 text-primary px-4 py-2 text-sm font-semibold hover:bg-primary/5">Chỉnh giờ chấm công</button>
+          <button type="button" id="attendanceDetailCloseBtn" class="rounded-lg bg-primary text-white px-4 py-2 text-sm font-semibold hover:opacity-95">Đóng</button>
+        </div>
+      </div>
+    </dialog>
     <dialog id="attendanceConfirm" class="rounded-xl p-6 shadow-xl max-w-md w-full"><form method="dialog"><h3 class="text-lg font-bold">Xác nhận thao tác</h3><p id="attendanceConfirmText" class="my-4 text-sm"></p><div class="flex justify-end gap-2"><button value="cancel" class="border rounded px-4 py-2">Hủy</button><button value="confirm" class="bg-primary text-white rounded px-4 py-2">Xác nhận</button></div></form></dialog>
     <dialog id="attendanceEditDialog" class="rounded-xl p-6 shadow-xl max-w-md w-full">
       <form id="attendanceEditForm" class="flex flex-col gap-3">

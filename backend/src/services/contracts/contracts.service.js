@@ -4803,6 +4803,31 @@ export const sendContractToEmployee = async (user, contractId, note = "") => {
       },
     });
 
+    setImmediate(async () => {
+      try {
+        const sourcePath = resolveContractFilePath(fileRow?.file_path);
+        if (!sourcePath) return;
+        const [empUsers] = await db.query(
+          `SELECT id FROM users WHERE employee_id = ? AND is_active = 1 ORDER BY id ASC LIMIT 1`,
+          [Number(contract.employee_id)],
+        );
+        const empUserId = Number(empUsers[0]?.id || 0);
+        if (!empUserId) return;
+        await buildSignPreviewPdfForSource({
+          user: { user_id: empUserId, employee_id: Number(contract.employee_id) },
+          contract,
+          versionId: Number(fileRow.id),
+          sourcePath,
+          sourceFileName: fileRow.file_name,
+        });
+      } catch (prewarmErr) {
+        console.warn(
+          "Không thể tạo trước PDF xem trước hợp đồng:",
+          prewarmErr?.message || prewarmErr,
+        );
+      }
+    });
+
     return {
       success: true,
       contractId: contractPk,

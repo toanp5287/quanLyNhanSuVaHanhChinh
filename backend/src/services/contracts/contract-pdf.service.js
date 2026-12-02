@@ -1,5 +1,7 @@
-﻿import { existsSync } from "node:fs";
+﻿import crypto from "node:crypto";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import jwt from "jsonwebtoken";
 import puppeteer from "puppeteer-core";
@@ -427,42 +429,59 @@ export const convertHtmlToA4PdfWithBrowser = async ({ html = "", title = "Hợp 
 </html>`;
 
   return enqueueBrowserPdfTask(async () => {
-    const browser = await puppeteer.launch({
-      executablePath,
-      headless: true,
-      timeout: 30000,
-      args: [
-        "--no-sandbox",
-        "--disable-setuid-sandbox",
-        "--disable-dev-shm-usage",
-        "--disable-gpu",
-        "--disable-extensions",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-background-networking",
-        "--disable-sync",
-        "--mute-audio",
-      ],
-    });
-
-    try {
-      const page = await browser.newPage();
-      await page.setContent(documentHtml, { waitUntil: "domcontentloaded", timeout: 20000 });
-      const pdfBytes = await page.pdf({
-        format: "A4",
-        printBackground: true,
-        preferCSSPageSize: true,
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const userDataDir = path.join(
+        os.tmpdir(),
+        `hrm-pdf-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString("hex")}`,
+      );
+      const browser = await puppeteer.launch({
+        executablePath,
+        headless: true,
+        userDataDir,
         timeout: 30000,
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-gpu",
+          "--disable-extensions",
+          "--no-first-run",
+          "--no-default-browser-check",
+          "--disable-background-networking",
+          "--disable-sync",
+          "--mute-audio",
+        ],
       });
-      const buffer = Buffer.from(pdfBytes);
-      if (!isPdfBuffer(buffer)) {
-        const error = new Error("INVALID_PDF");
-        error.code = "INVALID_PDF";
-        throw error;
+
+      try {
+        const page = await browser.newPage();
+        await page.setContent(documentHtml, { waitUntil: "domcontentloaded", timeout: 20000 });
+        const pdfBytes = await page.pdf({
+          format: "A4",
+          printBackground: true,
+          preferCSSPageSize: true,
+          timeout: 30000,
+        });
+        const buffer = Buffer.from(pdfBytes);
+        if (!isPdfBuffer(buffer)) {
+          const error = new Error("INVALID_PDF");
+          error.code = "INVALID_PDF";
+          throw error;
+        }
+        return { buffer, fileType: "pdf", source: "browser" };
+      } catch (err) {
+        if (
+          attempt >= 2 ||
+          err?.code === "BROWSER_PDF_UNAVAILABLE" ||
+          err?.code === "INVALID_PDF"
+        ) {
+          throw err;
+        }
+        await new Promise((r) => setTimeout(r, 300));
+      } finally {
+        await browser.close().catch(() => {});
+        await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => {});
       }
-      return { buffer, fileType: "pdf", source: "browser" };
-    } finally {
-      await browser.close().catch(() => {});
     }
   });
 };

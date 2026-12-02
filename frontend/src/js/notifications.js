@@ -14,10 +14,6 @@ import {
   openMySalaryDetailDrawer,
   openSalaryDetailDrawer,
 } from "./salary-detail-drawer.js";
-import {
-  openRenewalIntentRequest,
-  RENEWAL_INTENT_NOTIFICATION_TYPE,
-} from "./contract-renewal-employee-notification.js";
 
 const STREAM_EVENT_TYPES = [
   "notification:new",

@@ -465,8 +465,8 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
         return [];
       }
     })(),
-    grace_minutes: Number(q("#policyGrace").value || 5),
-    grace_late_minutes: Number(q("#policyGrace").value || 5),
+    grace_minutes: Number(q("#penaltyGraceMinutes")?.value ?? q("#policyGrace")?.value ?? 5),
+    grace_late_minutes: Number(q("#penaltyGraceMinutes")?.value ?? q("#policyGrace")?.value ?? 5),
     late_penalty_rules: readPenaltyTiers(),
     late_penalty: {
       enabled: true,
@@ -545,10 +545,16 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
   };
 
   const fillPenaltyRules = (data = state.penaltyRules) => {
-    if (!data) return;
-    q("#policyGrace").value = data.grace_minutes ?? 5;
-    q("#policyPenaltyEnabled").checked = true;
-    renderPenaltyTiers(data.late_penalty_rules || []);
+    q("#penaltyRoleHint")?.classList.toggle("hidden", canManagePenaltyRules);
+    const defaultPolicy = state.policies.find((p) => Number(p.is_default)) || state.policies[0] || null;
+    const fallbackRules = defaultPolicy?.rules || defaultPolicy?.rules_json || {};
+    const grace = data?.grace_minutes ?? fallbackRules.grace_minutes ?? fallbackRules.grace_late_minutes ?? 5;
+    const tiers = data?.late_penalty_rules || fallbackRules.late_penalty_rules || DEFAULT_PENALTY_RULES;
+    if (q("#penaltyGraceMinutes")) q("#penaltyGraceMinutes").value = grace;
+    if (q("#policyGrace")) q("#policyGrace").value = grace;
+    if (q("#policyPenaltyEnabled")) q("#policyPenaltyEnabled").checked = true;
+    renderPenaltyTiers(tiers);
+    previewPenalty();
   };
 
   const fillKioskConfigForm = () => {
@@ -767,6 +773,10 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
     previewPenalty();
   });
   q("#penaltyTiersBody")?.addEventListener("input", previewPenalty);
+  q("#penaltyGraceMinutes")?.addEventListener("input", () => {
+    if (q("#policyGrace")) q("#policyGrace").value = q("#penaltyGraceMinutes").value;
+    previewPenalty();
+  });
   q("#policyPenaltyEnabled")?.addEventListener("change", previewPenalty);
   q("#penaltyTestMinutes")?.addEventListener("input", previewPenalty);
   q("#btnSavePenaltyRules")?.addEventListener("click", async () => {
@@ -777,8 +787,9 @@ export function initQuanLyCaLam(user = getCurrentUser()) {
       setNotice(validation, "error");
       return;
     }
+    const graceValue = Number(q("#penaltyGraceMinutes")?.value ?? q("#policyGrace")?.value ?? 5);
     const payload = {
-      grace_minutes: Number(q("#policyGrace").value || 5),
+      grace_minutes: graceValue,
       late_penalty_rules: tiers,
     };
     try {

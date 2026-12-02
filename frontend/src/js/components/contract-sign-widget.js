@@ -226,14 +226,26 @@ export const readSignApiErrorBody = async (error) => {
             message: `Máy chủ trả về lỗi không hợp lệ (HTTP ${error.response?.status || 500}) khi tạo PDF xem trước. Vui lòng thử lại.`,
           };
         }
-        return { message: text.trim().slice(0, 300) || null };
+        const trimmed = text.trim().slice(0, 300);
+        return {
+          message:
+            trimmed ||
+            `Không thể tải bản xem trước PDF (HTTP ${error.response.status}${error.response.statusText ? ` ${error.response.statusText}` : ""}). Vui lòng bấm Thử lại.`,
+        };
       }
     } catch {
-      return null;
+      return error?.response?.status
+        ? { message: `Không thể tải bản xem trước PDF (HTTP ${error.response.status}). Vui lòng bấm Thử lại.` }
+        : null;
     }
   }
   if (data && (data.message || (Array.isArray(data.errors) && data.errors.length))) {
     return data;
+  }
+  if (error?.response) {
+    return {
+      message: `Không thể tải bản xem trước PDF (HTTP ${error.response.status}). Vui lòng bấm Thử lại.`,
+    };
   }
   if (!error?.response) {
     if (error?.userMessage) {
@@ -796,10 +808,27 @@ export const createContractSignSession = ({
     };
 
     setLabel(ids.pageInfo, "Đang tải...");
-    const response = await api.get(previewEndpoint, {
-      responseType: "blob",
-      timeout: 90000,
-    });
+    const fetchPreviewBlob = async () => {
+      try {
+        return await api.get(previewEndpoint, {
+          responseType: "blob",
+          timeout: 90000,
+        });
+      } catch (err) {
+        const status = Number(err?.response?.status || 0);
+        const isTransient = !err?.response || err?.code === "ECONNABORTED" || [500, 502, 503, 504].includes(status);
+        if (!isTransient) throw err;
+        assertCurrent();
+        setLabel(ids.pageInfo, "Đang thử lại...");
+        await new Promise((r) => setTimeout(r, 800));
+        assertCurrent();
+        return await api.get(previewEndpoint, {
+          responseType: "blob",
+          timeout: 90000,
+        });
+      }
+    };
+    const response = await fetchPreviewBlob();
     assertCurrent();
 
     const blob = response.data instanceof Blob
@@ -833,7 +862,7 @@ export const createContractSignSession = ({
     preview.previewPath = headers.previewPath;
     preview.previewToken = headers.previewToken;
 
-    preview.pdf = await pdfjsLib.getDocument({ data: pdfBytes }).promise;
+    preview.pdf = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
     assertCurrent();
 
     preview.total = preview.pdf.numPages || 1;

@@ -554,12 +554,6 @@ export const getBootstrap = async (user) => {
         AND (expires_at IS NULL OR expires_at > NOW())`,
     [user.user_id],
   );
-  const pendingReminders = allNotifications.filter(
-    (item) =>
-      item.priority !== "CRITICAL" &&
-      !item.is_resolved &&
-      (item.require_action || (!item.is_read && item.display_mode === "MODAL")),
-  );
   return {
     blocking_alerts: unread.filter((item) => item.priority === "CRITICAL"),
     startup_popup: unread.find((item) => item.display_mode === "MODAL") || null,

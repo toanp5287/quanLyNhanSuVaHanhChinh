@@ -63,28 +63,6 @@ const bindOnce = (id, handler) => {
   element.addEventListener("click", handler);
 };
 
-const buildItem = (data, contractId) => {
-  const contract = first(data.groups?.current_contract);
-  const employee = first(data.groups?.employee_profile);
-  const current = first(data.groups?.processing_history?.current_case);
-  return {
-    contract: { id: contractId, contract_code: contract.contract_code },
-    employee: {
-      id: data.employee_id,
-      employee_code: employee.employee_code,
-      full_name: employee.full_name,
-    },
-    renewal_case: current.case_id
-      ? {
-        id: current.case_id,
-        case_code: current.case_code,
-        employee_intent: current.employee_intent,
-        response_due_at: current.response_due_at || null,
-      }
-      : null,
-  };
-};
-
 const toggle = (id, visible) => {
   document.getElementById(id)?.classList.toggle("hidden", !visible);
 };

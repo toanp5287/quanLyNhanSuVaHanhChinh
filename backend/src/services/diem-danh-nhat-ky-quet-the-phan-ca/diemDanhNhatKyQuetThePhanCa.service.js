@@ -1752,7 +1752,7 @@ export const recalculateDailyAttendance = async (
   let finalWorkday = round2(baseWorkday);
   let penaltyNote = null;
   let exemptionReason = null;
-  const penaltyRulesApplicable = Boolean(snapshot?.policy) || (!attendance.recalculated_at && Boolean(checkIn));
+  const penaltyRulesApplicable = Boolean(checkIn);
   const penaltyRules = {
     ...rules,
     grace_minutes: gracePeriod,
@@ -1805,7 +1805,10 @@ export const recalculateDailyAttendance = async (
     rules: penaltyRules,
     exemptionNote: exemptionReason ? `Miễn phạt (${exemptionReason})` : null,
   });
-  if (penaltyRulesApplicable && lateMinutes > 0) {
+  if (
+    penaltyRulesApplicable &&
+    (lateMinutes > 0 || penalty.penaltyAmount > 0 || Boolean(penalty.penaltyNote))
+  ) {
     penaltyAmount = penalty.penaltyAmount;
     finalWorkday = penalty.finalWorkday;
     penaltyNote = penalty.penaltyNote;
@@ -2448,62 +2451,86 @@ export const listAttendanceByDate = async (date, user) => {
   const targetDate = validateDate(date || (await serverDate()));
   const scope = buildEmployeeScope(user);
   const withUser = await hasColumn(db, "attendances", "user_id");
-  const [rows] = await db.query(
-    `SELECT e.id AS employee_id, e.employee_code, e.full_name, e.department_id,
-            COALESCE(d.department_name, d.name) AS department_name,
-             a.id AS log_id, a.check_in, a.check_out, a.total_workday,
-             a.base_workday, a.final_workday, a.penalty_amount, a.penalty_note,
-             a.status AS raw_status, a.late_minutes, a.early_leave_minutes,
-             a.note, ${withUser ? "a.user_id, u.username" : "NULL AS user_id, NULL AS username"},
-            ws.id AS shift_id, ws.code AS shift_code, ws.name AS shift_name,
-            ws.start_time, ws.end_time, ws.grace_period_minutes, ws.grace_period,
-            ws.is_overnight,
-            COALESCE(mt.status, 'OPEN') AS month_status,
-            (SELECT MAX(lr.paid_workday > 0) FROM leave_requests lr
-              WHERE lr.employee_id = e.id AND lr.status = 'APPROVED'
-                AND lr.work_date = ?) AS leave_paid,
-            (SELECT COUNT(*) FROM attendance_logs al
-              WHERE al.employee_id = e.id
-                AND DATE_FORMAT(al.scan_time, '%Y-%m-%d') = ?
-                AND al.scan_type = 'CHECK_IN') AS face_scan_count
-       FROM employees e
-       LEFT JOIN departments d ON d.id = e.department_id
-        LEFT JOIN attendances a ON a.employee_id = e.id AND a.work_date = ?
-        ${withUser ? "LEFT JOIN users u ON u.id = a.user_id" : ""}
-        LEFT JOIN work_shifts ws ON ws.id = COALESCE(
-          a.shift_id,
-          (SELECT es.shift_id
-             FROM employee_shifts es
-             INNER JOIN work_shifts ws2 ON ws2.id = es.shift_id AND ws2.is_active = 1
-            WHERE es.employee_id = e.id
-              AND es.effective_from <= ?
-              AND (es.effective_to IS NULL OR es.effective_to >= ?)
-            ORDER BY es.effective_from DESC, es.id DESC
-            LIMIT 1),
-          (SELECT ws3.id
-             FROM work_shifts ws3
-            WHERE ws3.is_default = 1 AND ws3.is_active = 1
-            ORDER BY ws3.id ASC
-            LIMIT 1)
-        )
-        LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id
-             AND mt.month_year = COALESCE(a.payroll_month_year, ?)
-        ${scope.clause || "WHERE 1 = 1"} AND e.work_status = 'WORKING'
-      ORDER BY e.employee_code`,
-    [
-      targetDate,
-      targetDate,
-      targetDate,
-      targetDate,
-      targetDate,
-      targetDate.slice(0, 7),
-      ...scope.params,
-    ],
-  );
+  const [[rows], [shiftRows], [assignmentRows]] = await Promise.all([
+    db.query(
+      `SELECT e.id AS employee_id, e.employee_code, e.full_name, e.department_id,
+              COALESCE(d.department_name, d.name) AS department_name,
+               a.id AS log_id, a.shift_id AS att_shift_id, a.check_in, a.check_out, a.total_workday,
+               a.base_workday, a.final_workday, a.penalty_amount, a.penalty_note,
+               a.status AS raw_status, a.late_minutes, a.early_leave_minutes,
+               a.note, ${withUser ? "a.user_id, u.username" : "NULL AS user_id, NULL AS username"},
+              COALESCE(mt.status, 'OPEN') AS month_status,
+              (SELECT MAX(lr.paid_workday > 0) FROM leave_requests lr
+                WHERE lr.employee_id = e.id AND lr.status = 'APPROVED'
+                  AND lr.work_date = ?) AS leave_paid,
+              (SELECT COUNT(*) FROM attendance_logs al
+                WHERE al.employee_id = e.id
+                  AND DATE_FORMAT(al.scan_time, '%Y-%m-%d') = ?
+                  AND al.scan_type = 'CHECK_IN') AS face_scan_count
+         FROM employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+          LEFT JOIN attendances a ON a.employee_id = e.id AND a.work_date = ?
+          ${withUser ? "LEFT JOIN users u ON u.id = a.user_id" : ""}
+          LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id
+               AND mt.month_year = COALESCE(a.payroll_month_year, ?)
+          ${scope.clause || "WHERE 1 = 1"} AND e.work_status = 'WORKING'
+        ORDER BY e.employee_code`,
+      [
+        targetDate,
+        targetDate,
+        targetDate,
+        targetDate.slice(0, 7),
+        ...scope.params,
+      ],
+    ),
+    db.query(
+      `SELECT id, code, name, start_time, end_time, grace_period_minutes, grace_period,
+              is_overnight, is_default, is_active
+         FROM work_shifts
+        ORDER BY id ASC`,
+    ),
+    db.query(
+      `SELECT es.employee_id, es.shift_id
+         FROM employee_shifts es
+         INNER JOIN work_shifts ws ON ws.id = es.shift_id AND ws.is_active = 1
+        WHERE es.effective_from <= ?
+          AND (es.effective_to IS NULL OR es.effective_to >= ?)
+        ORDER BY es.effective_from DESC, es.id DESC`,
+      [targetDate, targetDate],
+    ),
+  ]);
+
+  const shiftById = new Map(shiftRows.map((s) => [Number(s.id), s]));
+  const defaultShift =
+    shiftRows.find((s) => Number(s.is_default) === 1 && Number(s.is_active) === 1) || null;
+  const assignedShiftByEmp = new Map();
+  for (const assign of assignmentRows) {
+    const empId = Number(assign.employee_id);
+    if (!assignedShiftByEmp.has(empId)) {
+      assignedShiftByEmp.set(empId, Number(assign.shift_id));
+    }
+  }
 
   return {
     date: targetDate,
-    rows: rows.map((row) => {
+    rows: rows.map((rawRow) => {
+      const resolvedShiftId =
+        rawRow.att_shift_id != null
+          ? Number(rawRow.att_shift_id)
+          : assignedShiftByEmp.get(Number(rawRow.employee_id)) ??
+            (defaultShift ? Number(defaultShift.id) : null);
+      const shift = resolvedShiftId != null ? shiftById.get(resolvedShiftId) || null : null;
+      const row = {
+        ...rawRow,
+        shift_id: shift?.id ?? rawRow.att_shift_id ?? null,
+        shift_code: shift?.code ?? null,
+        shift_name: shift?.name ?? null,
+        start_time: shift?.start_time ?? null,
+        end_time: shift?.end_time ?? null,
+        grace_period_minutes: shift?.grace_period_minutes ?? null,
+        grace_period: shift?.grace_period ?? null,
+        is_overnight: shift?.is_overnight ?? 0,
+      };
       const explanation = parseExplanationNote(row.note);
       const source =
         row.face_scan_count > 0
@@ -2696,6 +2723,22 @@ export const getAttendanceDetail = async (employeeId, dateValue, user) => {
   const shift = attendance?.shift_id
     ? await getShiftById(attendance.shift_id)
     : await getShiftForDate(employee.id, targetDate);
+  let lateExplanation = null;
+  if (attendance?.id && (await hasTable(db, "attendance_late_explanations"))) {
+    try {
+      const [lateExpRows] = await db.query(
+        `SELECT *
+           FROM attendance_late_explanations
+          WHERE attendance_id = ?
+          ORDER BY id DESC
+          LIMIT 1`,
+        [attendance.id],
+      );
+      lateExplanation = lateExpRows[0] || null;
+    } catch {
+      lateExplanation = null;
+    }
+  }
   const explanation = parseExplanationNote(attendance?.note);
   const source = scans.some((scan) => scan.scan_type === "CHECK_IN")
     ? "FACE_ID"
@@ -2714,6 +2757,7 @@ export const getAttendanceDetail = async (employeeId, dateValue, user) => {
     scans,
     leaves,
     overtimes,
+    late_explanation: lateExplanation,
     monthly: monthlyRows[0] || null,
     editable: monthlyRows[0]?.status !== "LOCKED",
   };
