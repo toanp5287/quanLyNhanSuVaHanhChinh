@@ -25,11 +25,14 @@ export const validateIntentRequestInput = (body = {}) => {
     );
   }
 
+  const responseDueAt = normalizeResponseDueAt(body.response_due_at);
+  if (!responseDueAt) throw fail("Vui lòng chọn hạn phản hồi");
+
   return {
     caseId,
     contractId,
     requestContent,
-    responseDueAt: normalizeResponseDueAt(body.response_due_at),
+    responseDueAt,
   };
 };
 

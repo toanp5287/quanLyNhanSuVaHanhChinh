@@ -25,6 +25,7 @@ import {
   getMyOfficialContractEditorConfig,
   getMyOfficialContractFile,
   getMyOfficialContracts,
+  getMyContractApprovalHistory,
   getMyContractSignPreviewPdf,
   getSuggestedContractCode,
   canApproveContracts,
@@ -48,6 +49,7 @@ import {
   saveOnlyOfficeTemplateCallbackFile,
   submitContractApproval,
   terminateContract,
+  updateContractDraft,
   validateContractFilters,
   validateContractPayload,
   validateDraftContractPayload,
@@ -439,6 +441,46 @@ export const listMyOfficialContracts = async (_req, res) => {
     return res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi lấy hợp đồng của bạn",
+    });
+  }
+};
+
+export const getMyContractHistoryHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await getMyContractApprovalHistory(req.user, contractId);
+
+    if (result.missingEmployee) {
+      return res.status(403).json({
+        success: false,
+        message: "Không xác định được nhân viên từ phiên đăng nhập",
+      });
+    }
+
+    if (result.notFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      ...result,
+    });
+  } catch (error) {
+    console.error("Lỗi lấy lịch sử duyệt hợp đồng của nhân viên:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi lấy lịch sử duyệt hợp đồng",
     });
   }
 };
@@ -962,7 +1004,9 @@ export const uploadContractFileHandler = async (req, res) => {
   }
 
   try {
-    const result = await saveContractFile(req.user, contractId, req.file);
+    const result = await saveContractFile(req.user, contractId, req.file, {
+      fromEditor: String(req.body?.edit_source || "").toLowerCase() === "editor",
+    });
 
     if (result.notFound) {
       return fail(
@@ -1913,6 +1957,54 @@ export const terminateContractHandler = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Có lỗi xảy ra khi thanh lý hợp đồng lao động",
+    });
+  }
+};
+
+export const updateContractHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await updateContractDraft(req.user, contractId, req.body || {});
+
+    if (result.notFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    if (result.forbidden) {
+      return res.status(403).json({
+        success: false,
+        message: result.reason || "Trạng thái hợp đồng hiện tại không cho phép chỉnh sửa",
+      });
+    }
+
+    if (result.validationError) {
+      return res.status(400).json({
+        success: false,
+        message: result.validationError,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Đã cập nhật thông tin hợp đồng",
+      ...result.detail,
+    });
+  } catch (error) {
+    console.error("Lỗi cập nhật hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi cập nhật hợp đồng",
     });
   }
 };

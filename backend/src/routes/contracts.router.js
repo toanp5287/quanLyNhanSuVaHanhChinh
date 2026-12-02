@@ -23,6 +23,7 @@ import {
   getContractSignPreviewHandler,
   getMyOfficialContractEditorConfigHandler,
   getMyContractSignPreviewHandler,
+  getMyContractHistoryHandler,
   listContractTemplatesHandler,
   listContractSignaturesHandler,
   listContractVersionsHandler,
@@ -38,6 +39,7 @@ import {
   signMyContractHandler,
   submitContractApprovalHandler,
   terminateContractHandler,
+  updateContractHandler,
   downloadMyOfficialContractFileHandler,
   viewMyOfficialContractFileHandler,
   buildDocxFromTextHandler,
@@ -316,6 +318,12 @@ routerContracts.post(
 routerContracts.get("/mine", verifyToken, listMyOfficialContracts);
 
 routerContracts.get(
+  "/mine/:id/history",
+  verifyToken,
+  getMyContractHistoryHandler,
+);
+
+routerContracts.get(
   "/mine/:id/official-file",
   verifyToken,
   viewMyOfficialContractFileHandler,
@@ -454,6 +462,13 @@ routerContracts.put(
   verifyToken,
   requireContractManager,
   terminateContractHandler,
+);
+
+routerContracts.put(
+  "/:id",
+  verifyToken,
+  requireContractManager,
+  updateContractHandler,
 );
 
 export default routerContracts;

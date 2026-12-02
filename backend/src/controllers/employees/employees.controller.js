@@ -28,7 +28,12 @@ export const listEmployees = async (req, res) => {
     const data = employees.map((employee) => {
       if (showSalary) return employee;
 
-      const { base_salary, ...rest } = employee;
+      const {
+        base_salary,
+        latest_contract_signed_salary,
+        latest_contract_insurance_salary,
+        ...rest
+      } = employee;
       return rest;
     });
 

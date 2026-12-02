@@ -40,12 +40,15 @@ const stateByRole = {
   APPROVAL: { cases: [], selected: null, error: "" },
 };
 
-const canUse = (cfg) => {
+const canUse = (role, cfg) => {
   const user = getCurrentUser();
+  if (!user) return false;
+  if (role === "APPROVAL") {
+    return Boolean(user.employee_id);
+  }
   return Boolean(
-    user &&
-      (hasPermission(cfg.permission, user) ||
-        (cfg.altPermission && hasPermission(cfg.altPermission, user))),
+    hasPermission(cfg.permission, user) ||
+      (cfg.altPermission && hasPermission(cfg.altPermission, user)),
   );
 };
 
@@ -96,7 +99,9 @@ const loadList = async (role) => {
   renderList(role);
   try {
     const res = await fetchProposals({ status: cfg.status, limit: 50 });
-    state.cases = Array.isArray(res.data?.cases) ? res.data.cases : [];
+    const rows = Array.isArray(res.data?.cases) ? res.data.cases : [];
+    state.cases =
+      role === "APPROVAL" ? rows.filter((item) => Boolean(item.can_approve)) : rows;
   } catch (error) {
     state.error = error.response?.data?.message || "Không thể tải danh sách đề xuất.";
     state.cases = [];
@@ -148,6 +153,9 @@ const submitDecision = async (role, button) => {
     const limitations = res.data?.data?.limitations || [];
     setMessage(cfg, [res.data?.message || "Đã ghi nhận.", ...limitations].join(" "), false);
     await loadList(role);
+    window.dispatchEvent(
+      new CustomEvent("hrm:renewal-updated", { detail: { caseId: detail.case_id } }),
+    );
   } catch (error) {
     setMessage(cfg, error.response?.data?.message || "Không thể ghi nhận quyết định.", true);
     if (button) button.disabled = false;
@@ -184,7 +192,7 @@ export const initProposalReviewSections = () => {
   Object.keys(config).forEach((role) => {
     const cfg = config[role];
     const section = document.getElementById(cfg.section);
-    if (section) section.classList.toggle("hidden", !canUse(cfg));
+    if (section) section.classList.toggle("hidden", !canUse(role, cfg));
   });
   const root = document.getElementById("contractRenewalSection");
   if (!root || root.dataset.proposalReviewBound === "1") return;

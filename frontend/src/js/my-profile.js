@@ -41,7 +41,32 @@ const CONTRACT_STATUS = {
   PENDING_SIGN: { label: "Chờ ký", classes: "bg-amber-50 text-amber-900" },
   PENDING_APPROVAL: { label: "Chờ Giám đốc duyệt", classes: "bg-amber-50 text-amber-900" },
   REJECTED: { label: "Bị từ chối", classes: "bg-red-50 text-red-700" },
+  REWORKED: { label: "HR đã sửa · Chờ gửi lại", classes: "bg-indigo-50 text-indigo-800" },
   DRAFT: { label: "Nháp", classes: "bg-surface-container-high text-on-surface-variant" },
+};
+
+const CONTRACT_HISTORY_ACTION_META = {
+  CREATE: { label: "Tạo hợp đồng", dot: "bg-outline" },
+  EDIT_SAVE_DOCX: { label: "HR chỉnh sửa nội dung DOCX", dot: "bg-indigo-500" },
+  SEND_TO_EMPLOYEE: { label: "HR gửi nhân viên xem xét & ký", dot: "bg-amber-500" },
+  EMPLOYEE_SIGN: { label: "Nhân viên đã ký Bên B", dot: "bg-teal-500" },
+  EMPLOYEE_REVISION_REQUEST: { label: "Nhân viên yêu cầu bổ sung", dot: "bg-orange-500" },
+  SUBMIT_APPROVAL: { label: "HR trình Giám đốc phê duyệt", dot: "bg-blue-500" },
+  DIRECTOR_APPROVE: { label: "Giám đốc phê duyệt", dot: "bg-emerald-500" },
+  DIRECTOR_REJECT: { label: "Giám đốc từ chối", dot: "bg-red-500" },
+  SIGN_OFFICIAL: { label: "Ký chính thức (Bên A)", dot: "bg-emerald-600" },
+  SIGN_REVISION_REQUEST: { label: "Yêu cầu chỉnh sửa sau duyệt", dot: "bg-amber-600" },
+  TERMINATE: { label: "Chấm dứt hợp đồng", dot: "bg-outline" },
+  FILE_UPLOAD: { label: "Upload file hợp đồng", dot: "bg-blue-500" },
+  FILE_REPLACE: { label: "HR cập nhật phiên bản file", dot: "bg-indigo-500" },
+  FILE_DELETE: { label: "Xóa file hợp đồng", dot: "bg-red-500" },
+};
+
+const CONTRACT_SUBMISSION_STATUS_META = {
+  PENDING_APPROVAL: { label: "Đang chờ duyệt", badge: "bg-blue-50 text-blue-700" },
+  APPROVED: { label: "Đã duyệt", badge: "bg-emerald-50 text-emerald-700" },
+  REJECTED: { label: "Bị từ chối", badge: "bg-red-50 text-red-700" },
+  SUPERSEDED: { label: "Đã thay thế", badge: "bg-surface-container-high text-on-surface-variant" },
 };
 
 const ACTION_TYPE = {
@@ -80,6 +105,7 @@ const state = {
   bound: false,
   myContracts: [],
   signingContract: null,
+  historyContractId: null,
   openedSignHashContractId: null,
   contractViewer: {
     contract: null,
@@ -289,6 +315,7 @@ const renderProfile = (data) => {
 };
 
 const contractStatusValue = (row) => {
+  if (row?.is_reworked) return "REWORKED";
   const workflowState = String(row?.approval_status || "").toUpperCase();
   if (WORKFLOW_BADGE_STATES.has(workflowState)) {
     if (workflowState === "SIGNED" && ["ACTIVE", "EXPIRING_SOON", "EXPIRED", "TERMINATED"].includes(row?.status)) {
@@ -393,7 +420,16 @@ const renderContracts = (rows) => {
                       <span class="material-symbols-outlined text-[16px]">download</span>
                       Tải
                     </button>
-                  ` : !row.can_sign ? `<span class="text-xs text-on-surface-variant">Đang xử lý</span>` : ""}
+                  ` : ""}
+                  <button
+                    class="h-8 px-space-sm rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container font-label-sm text-label-sm inline-flex items-center gap-1"
+                    data-history-my-contract="${contractId}"
+                    type="button"
+                    title="Xem lịch sử duyệt và ký hợp đồng"
+                  >
+                    <span class="material-symbols-outlined text-[16px]">history</span>
+                    Lịch sử duyệt
+                  </button>
                 </div>
               </td>
             </tr>
@@ -736,7 +772,7 @@ const hideDomModal = (id) => {
   modal.classList.remove("flex");
 };
 
-const renderMyContractSignErrors = (errors = []) => {
+const renderMyContractSignErrors = (errors = [], { allowRetry = false } = {}) => {
   const container = document.getElementById("myContractSignErrors");
   if (!container) return;
   if (!errors.length) {
@@ -748,7 +784,11 @@ const renderMyContractSignErrors = (errors = []) => {
   container.innerHTML = `
     <ul class="list-disc pl-5 space-y-0.5 font-body-sm text-body-sm text-error">
       ${errors.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}
-    </ul>`;
+    </ul>${
+      allowRetry
+        ? `<button type="button" data-retry-my-contract-sign-preview class="mt-2 h-8 px-3 rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1"><span class="material-symbols-outlined text-[16px]">refresh</span><span>Thử lại tải bản xem trước</span></button>`
+        : ""
+    }`;
 };
 
 const renderMyContractRevisionErrors = (errors = []) => {
@@ -802,12 +842,13 @@ const openMyContractSignModal = async (contractId) => {
   await session.prepareModalOpen({
     previewEndpoint: `/contracts/mine/${contract.id}/sign-preview`,
     savedSignaturePngPromise: fetchSavedUserSignature(),
-    onError: (body) => {
+    onError: (body, error) => {
       const apiErrors = Array.isArray(body?.errors) ? body.errors : [];
       renderMyContractSignErrors(
         apiErrors.length
           ? apiErrors
-          : [body?.message || "Không thể tải bản xem trước PDF hợp đồng để ký."],
+          : [body?.message || error?.userMessage || "Không thể tải bản xem trước PDF hợp đồng để ký."],
+        { allowRetry: true },
       );
     },
   });
@@ -903,6 +944,250 @@ const closeMyContractRevisionModal = () => {
   hideDomModal("modal-my-contract-revision");
 };
 
+const closeMyContractHistoryModal = () => {
+  state.historyContractId = null;
+  hideDomModal("modal-my-contract-history");
+};
+
+const renderMyContractHistoryBody = (data) => {
+  const container = document.getElementById("myContractHistoryBody");
+  if (!container) return;
+
+  const contract = data?.contract || {};
+  const approval = data?.approval || {};
+  const history = Array.isArray(data?.history) ? data.history : [];
+  const submissions = Array.isArray(data?.submissions) ? data.submissions : [];
+  const signatures = Array.isArray(data?.signatures) ? data.signatures : [];
+  const currentState =
+    approval?.reworkRequired && approval?.state === "DRAFT"
+      ? "REWORKED"
+      : approval?.state || contractStatusValue(contract);
+
+  const events = [];
+  submissions.forEach((submission) => {
+    events.push({
+      time: submission.submitted_at,
+      title: `HR trình Giám đốc duyệt vòng ${submission.approval_round || "—"}`,
+      actor: submission.submitted_by_name,
+      dot: "bg-blue-500",
+      detail: submission.note || "",
+    });
+
+    if (submission.status === "REJECTED" || submission.status === "APPROVED") {
+      const rejected = submission.status === "REJECTED";
+      events.push({
+        time: rejected ? submission.rejected_at : submission.approved_at,
+        title: rejected ? "Giám đốc từ chối" : "Giám đốc phê duyệt",
+        actor: submission.approver_name,
+        dot: rejected ? "bg-red-500" : "bg-emerald-500",
+        detail: rejected
+          ? [
+              submission.rejection_reason ? `Lý do: ${submission.rejection_reason}` : "",
+              submission.revision_request ? `Yêu cầu: ${submission.revision_request}` : "",
+            ]
+              .filter(Boolean)
+              .join(" • ")
+          : "Hợp đồng đã được Giám đốc phê duyệt",
+      });
+    }
+  });
+
+  history.forEach((item) => {
+    const meta = CONTRACT_HISTORY_ACTION_META[item.action] || {
+      label: item.action || "Cập nhật",
+      dot: "bg-outline",
+    };
+    events.push({
+      time: item.created_at,
+      title: meta.label,
+      actor: item.actor_name,
+      dot: meta.dot,
+      detail: item.note || "",
+    });
+  });
+
+  const parseTimeline = (value) => {
+    const text = String(value || "");
+    const iso = text.match(/(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?/);
+    return iso ? `${iso[1]}-${iso[2]}-${iso[3]} ${iso[4]}:${iso[5]}:${iso[6] || "00"}` : text;
+  };
+  events.sort((a, b) => parseTimeline(b.time).localeCompare(parseTimeline(a.time)));
+
+  const statusCard = `
+    <div class="rounded-lg border border-surface-variant bg-surface-container-low p-space-md flex flex-col gap-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-body-sm text-body-sm text-on-surface">
+          <span class="font-mono font-bold">${escapeHtml(contract.contract_code || "—")}</span>
+          <span class="mx-1.5 text-on-surface-variant">•</span>
+          <span>${escapeHtml(contract.contract_type || "—")}</span>
+        </div>
+        ${statusBadge(CONTRACT_STATUS, currentState)}
+      </div>
+      ${
+        contract.revision_request || approval.revisionRequest
+          ? `<p class="font-body-sm text-body-sm text-orange-800">Yêu cầu bổ sung: ${escapeHtml(contract.revision_request || approval.revisionRequest)}</p>`
+          : ""
+      }
+      ${
+        contract.rejection_reason || approval.reason
+          ? `<p class="font-body-sm text-body-sm text-error">Lý do từ chối: ${escapeHtml(contract.rejection_reason || approval.reason)}</p>`
+          : ""
+      }
+    </div>`;
+
+  const timelineSection = `
+    <section class="flex flex-col gap-space-sm">
+      <h4 class="font-label-lg text-label-lg font-bold text-on-surface">Tiến trình duyệt &amp; xử lý</h4>
+      ${
+        events.length
+          ? `<div class="rounded-lg border border-surface-variant p-space-md">
+              <ol class="relative ml-2 border-l border-surface-variant space-y-space-md">
+                ${events
+                  .map(
+                    (event) => `
+                  <li class="ml-space-md relative">
+                    <span class="absolute -left-[25px] top-1 w-2.5 h-2.5 rounded-full ${event.dot}"></span>
+                    <p class="font-label-md text-label-md font-semibold text-on-surface">${escapeHtml(event.title)}</p>
+                    <p class="font-body-sm text-body-sm text-on-surface-variant">${formatDateTime(event.time)} • ${escapeHtml(event.actor || "Hệ thống")}</p>
+                    ${event.detail ? `<p class="mt-0.5 font-body-sm text-body-sm text-on-surface-variant whitespace-pre-line">${escapeHtml(event.detail)}</p>` : ""}
+                  </li>`,
+                  )
+                  .join("")}
+              </ol>
+            </div>`
+          : `<div class="rounded-lg border border-surface-variant p-space-md font-body-sm text-body-sm text-on-surface-variant text-center">Chưa có lịch sử xử lý cho hợp đồng này.</div>`
+      }
+    </section>`;
+
+  const submissionsSection = submissions.length
+    ? `
+      <section class="flex flex-col gap-space-sm">
+        <h4 class="font-label-lg text-label-lg font-bold text-on-surface">Các lượt trình Giám đốc duyệt</h4>
+        <div class="overflow-x-auto rounded-lg border border-surface-variant">
+          <table class="w-full min-w-[640px] text-left font-body-sm text-body-sm">
+            <thead class="bg-surface-container-low text-on-surface-variant">
+              <tr>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Thời gian gửi</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Người gửi</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase text-center">Vòng</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Trạng thái</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Ghi chú / Lý do</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-surface-variant">
+              ${submissions
+                .map((item) => {
+                  const meta = CONTRACT_SUBMISSION_STATUS_META[item.status] || {
+                    label: item.status || "—",
+                    badge: "bg-surface-container-high text-on-surface-variant",
+                  };
+                  const detailText = [
+                    item.note ? `Ghi chú: ${item.note}` : "",
+                    item.rejection_reason ? `Lý do: ${item.rejection_reason}` : "",
+                    item.revision_request ? `Yêu cầu: ${item.revision_request}` : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" • ");
+                  return `
+                    <tr>
+                      <td class="px-3 py-2.5 whitespace-nowrap text-on-surface-variant">${formatDateTime(item.submitted_at)}</td>
+                      <td class="px-3 py-2.5 font-medium text-on-surface">${escapeHtml(item.submitted_by_name || "—")}</td>
+                      <td class="px-3 py-2.5 text-center text-on-surface">${escapeHtml(item.approval_round || "—")}</td>
+                      <td class="px-3 py-2.5"><span class="inline-flex items-center rounded-full px-2 py-0.5 font-label-sm text-label-sm ${meta.badge}">${escapeHtml(meta.label)}</span></td>
+                      <td class="px-3 py-2.5 text-on-surface-variant whitespace-pre-line">${escapeHtml(detailText || "—")}</td>
+                    </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>`
+    : "";
+
+  const signaturesSection = signatures.length
+    ? `
+      <section class="flex flex-col gap-space-sm">
+        <h4 class="font-label-lg text-label-lg font-bold text-on-surface">Lịch sử ký xác nhận</h4>
+        <div class="overflow-x-auto rounded-lg border border-surface-variant">
+          <table class="w-full min-w-[600px] text-left font-body-sm text-body-sm">
+            <thead class="bg-surface-container-low text-on-surface-variant">
+              <tr>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Thời gian ký</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Người ký</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Bên ký</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase text-center">Phiên bản</th>
+                <th class="px-3 py-2 font-label-sm text-label-sm uppercase">Kết quả</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-surface-variant">
+              ${signatures
+                .map((sig) => {
+                  const isEmp =
+                    String(sig.signer_party || sig.signer_role || "").toUpperCase() === "EMPLOYEE";
+                  const ok = ["SUCCESS", "SIGNED"].includes(String(sig.result || "").toUpperCase());
+                  return `
+                    <tr>
+                      <td class="px-3 py-2.5 whitespace-nowrap text-on-surface-variant">${formatDateTime(sig.signed_at)}</td>
+                      <td class="px-3 py-2.5 font-medium text-on-surface">${escapeHtml(sig.signer_name || "—")}</td>
+                      <td class="px-3 py-2.5 text-on-surface-variant">${isEmp ? "Bên B (Người lao động)" : "Bên A (Công ty)"}</td>
+                      <td class="px-3 py-2.5 text-center text-on-surface">${sig.version_no ? `v${escapeHtml(sig.version_no)}` : "—"}</td>
+                      <td class="px-3 py-2.5"><span class="inline-flex items-center rounded-full px-2 py-0.5 font-label-sm text-label-sm ${ok ? "bg-emerald-50 text-emerald-700" : "bg-red-50 text-red-700"}">${escapeHtml(sig.result || "—")}</span></td>
+                    </tr>`;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </section>`
+    : "";
+
+  container.innerHTML = `${statusCard}${timelineSection}${submissionsSection}${signaturesSection}`;
+};
+
+const openMyContractHistoryModal = async (contractId) => {
+  const numericId = Number(contractId);
+  if (!Number.isInteger(numericId) || numericId <= 0) return;
+
+  state.historyContractId = numericId;
+  const cached = state.myContracts.find((item) => Number(item.id) === numericId);
+  const subtitle = document.getElementById("myContractHistorySubtitle");
+  if (subtitle) {
+    subtitle.textContent = cached
+      ? `${cached.contract_code || "—"} • ${cached.contract_type || "Hợp đồng lao động"}`
+      : `Hợp đồng #${numericId}`;
+  }
+
+  const body = document.getElementById("myContractHistoryBody");
+  if (body) {
+    body.innerHTML = `
+      <div class="flex items-center justify-center gap-2 py-10 text-on-surface-variant font-body-sm text-body-sm">
+        <span class="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>
+        Đang tải lịch sử duyệt hợp đồng...
+      </div>`;
+  }
+
+  showDomModal("modal-my-contract-history");
+
+  try {
+    const response = await api.get(`/contracts/mine/${numericId}/history`);
+    if (state.historyContractId !== numericId) return;
+    const data = response.data || {};
+    if (subtitle && data.contract) {
+      subtitle.textContent = `${data.contract.contract_code || "—"} • ${data.contract.contract_type || "Hợp đồng lao động"}`;
+    }
+    renderMyContractHistoryBody(data);
+  } catch (error) {
+    if (state.historyContractId !== numericId) return;
+    if (body) {
+      body.innerHTML = `
+        <div class="rounded-lg border border-error/30 bg-error-container/30 p-space-md text-center">
+          <p class="font-body-sm text-body-sm text-error">${escapeHtml(error.response?.data?.message || "Không thể tải lịch sử duyệt hợp đồng.")}</p>
+          <button class="mt-3 h-8 px-space-md rounded bg-primary text-on-primary font-label-sm text-label-sm" type="button" data-retry-my-contract-history>Thử lại</button>
+        </div>`;
+    }
+  }
+};
+
 const confirmMyContractRevision = async () => {
   const contract = state.signingContract;
   if (!contract) return;
@@ -946,6 +1231,7 @@ const bindMyContracts = () => {
     const signButton = event.target.closest("[data-sign-my-contract]");
     const viewButton = event.target.closest("[data-view-my-contract]");
     const downloadButton = event.target.closest("[data-download-my-contract]");
+    const historyButton = event.target.closest("[data-history-my-contract]");
 
     if (signButton) {
       openMyContractSignModal(signButton.dataset.signMyContract);
@@ -959,6 +1245,11 @@ const bindMyContracts = () => {
 
     if (downloadButton) {
       downloadMyContractFile(downloadButton.dataset.downloadMyContract);
+      return;
+    }
+
+    if (historyButton) {
+      openMyContractHistoryModal(historyButton.dataset.historyMyContract);
     }
   });
 
@@ -1026,6 +1317,11 @@ const bindMyContracts = () => {
     });
     document.getElementById("btnConfirmMyContractSign")?.addEventListener("click", confirmMyContractSign);
     document.getElementById("btnOpenMyContractRevision")?.addEventListener("click", openMyContractRevisionModal);
+    document.getElementById("myContractSignErrors")?.addEventListener("click", (event) => {
+      if (event.target.closest("[data-retry-my-contract-sign-preview]") && state.signingContract?.can_sign) {
+        openMyContractSignModal(state.signingContract.id);
+      }
+    });
     signModal.addEventListener("click", (event) => {
       if (event.target === signModal) closeMyContractSignModal();
     });
@@ -1042,10 +1338,30 @@ const bindMyContracts = () => {
     });
   }
 
+  const historyModal = document.getElementById("modal-my-contract-history");
+  if (historyModal && historyModal.dataset.bound !== "1") {
+    historyModal.dataset.bound = "1";
+    document.getElementById("btnCloseMyContractHistory")?.addEventListener("click", closeMyContractHistoryModal);
+    document.getElementById("btnDismissMyContractHistory")?.addEventListener("click", closeMyContractHistoryModal);
+    historyModal.addEventListener("click", (event) => {
+      if (event.target === historyModal) {
+        closeMyContractHistoryModal();
+        return;
+      }
+      if (event.target.closest("[data-retry-my-contract-history]") && state.historyContractId) {
+        openMyContractHistoryModal(state.historyContractId);
+      }
+    });
+  }
+
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (!document.getElementById("modal-my-contract-revision")?.classList.contains("hidden")) {
       closeMyContractRevisionModal();
+      return;
+    }
+    if (!document.getElementById("modal-my-contract-history")?.classList.contains("hidden")) {
+      closeMyContractHistoryModal();
       return;
     }
     if (!document.getElementById("modal-my-contract-sign")?.classList.contains("hidden")) {
@@ -1426,6 +1742,7 @@ const ensureViewMounted = () => {
     "modal-self-update",
     "modal-my-contract-sign",
     "modal-my-contract-revision",
+    "modal-my-contract-history",
   ];
 
   if (!workspace) return false;

@@ -14,8 +14,9 @@ import {
 const CASE_CONTEXT_SQL = `
   SELECT
     cr.id AS case_id, cr.case_code, cr.status AS case_status,
-    cr.current_stage, cr.proposal_status, cr.draft_status,
-    cr.employee_review_status, cr.sign_status, cr.completion_status,
+    cr.current_stage, cr.proposal_status, cr.cb_review_status, cr.approval_status,
+    cr.draft_status, cr.employee_review_status, cr.sign_status, cr.completion_status,
+    cr.result_code, cr.closed_reason,
     cr.employee_intent, cr.employee_intent_note, cr.employee_responded_at,
     cr.response_due_at,
     cr.manager_recommendation, cr.manager_reason, cr.manager_evaluated_at,
@@ -29,6 +30,9 @@ const CASE_CONTEXT_SQL = `
     c.status AS contract_status, c.note AS contract_note,
     e.id AS employee_id, e.employee_code, e.full_name,
     e.manager_id, e.department_id, e.position_id, e.work_status,
+    cr.manager_employee_id_snapshot,
+    mgr.employee_code AS manager_code, mgr.full_name AS manager_name,
+    mu.id AS manager_user_id, mu.username AS manager_username,
     d.name AS department_name,
     COALESCE(p.position_name, p.name, p.title) AS position_name
   FROM contract_renewals cr
@@ -36,35 +40,43 @@ const CASE_CONTEXT_SQL = `
   INNER JOIN employees e ON e.id = cr.employee_id
   LEFT JOIN departments d ON d.id = e.department_id
   LEFT JOIN positions p ON p.id = e.position_id
+  LEFT JOIN employees mgr ON mgr.id = COALESCE(cr.manager_employee_id_snapshot, e.manager_id)
+  LEFT JOIN users mu ON mu.employee_id = mgr.id AND mu.is_active = 1
   WHERE cr.id = ?
   LIMIT 1
 `;
 
 const CONTRACT_CONTEXT_SQL = `
   SELECT
-    NULL AS case_id, NULL AS case_code, NULL AS case_status,
-    NULL AS current_stage, NULL AS proposal_status, NULL AS draft_status,
-    NULL AS employee_review_status, NULL AS sign_status,
-    NULL AS completion_status, NULL AS employee_intent,
-    NULL AS employee_intent_note, NULL AS employee_responded_at,
-    NULL AS response_due_at,
-    NULL AS manager_recommendation, NULL AS manager_reason,
-    NULL AS manager_evaluated_at, NULL AS proposed_signed_salary,
-    NULL AS proposed_insurance_salary, NULL AS proposed_allowances_json,
-    NULL AS proposed_changes_json, NULL AS new_contract_id,
-    NULL AS completed_at, NULL AS case_updated_at,
+    cr.id AS case_id, cr.case_code, cr.status AS case_status,
+    cr.current_stage, cr.proposal_status, cr.cb_review_status, cr.approval_status,
+    cr.draft_status, cr.employee_review_status, cr.sign_status,
+    cr.completion_status, cr.result_code, cr.closed_reason, cr.employee_intent,
+    cr.employee_intent_note, cr.employee_responded_at,
+    cr.response_due_at,
+    cr.manager_recommendation, cr.manager_reason,
+    cr.manager_evaluated_at, cr.proposed_signed_salary,
+    cr.proposed_insurance_salary, cr.proposed_allowances_json,
+    cr.proposed_changes_json, cr.new_contract_id,
+    cr.completed_at, DATE_FORMAT(cr.updated_at, '%Y-%m-%d %H:%i:%s') AS case_updated_at,
     c.id AS contract_id, c.contract_code, c.contract_type,
     DATE_FORMAT(c.start_date, '%Y-%m-%d') AS contract_start_date,
     DATE_FORMAT(c.end_date, '%Y-%m-%d') AS contract_end_date,
     c.status AS contract_status, c.note AS contract_note,
     e.id AS employee_id, e.employee_code, e.full_name,
     e.manager_id, e.department_id, e.position_id, e.work_status,
+    cr.manager_employee_id_snapshot,
+    mgr.employee_code AS manager_code, mgr.full_name AS manager_name,
+    mu.id AS manager_user_id, mu.username AS manager_username,
     d.name AS department_name,
     COALESCE(p.position_name, p.name, p.title) AS position_name
   FROM contracts c
   INNER JOIN employees e ON e.id = c.employee_id
+  LEFT JOIN (SELECT * FROM contract_renewals WHERE old_contract_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) cr ON cr.old_contract_id = c.id
   LEFT JOIN departments d ON d.id = e.department_id
   LEFT JOIN positions p ON p.id = e.position_id
+  LEFT JOIN employees mgr ON mgr.id = COALESCE(cr.manager_employee_id_snapshot, e.manager_id)
+  LEFT JOIN users mu ON mu.employee_id = mgr.id AND mu.is_active = 1
   WHERE c.id = ?
   LIMIT 1
 `;
@@ -84,7 +96,7 @@ export const loadDetailContext = async (params = {}) => {
   try {
     [rows] = await db.query(
       caseId ? CASE_CONTEXT_SQL : CONTRACT_CONTEXT_SQL,
-      [caseId || contractId],
+      caseId ? [caseId] : [contractId, contractId],
     );
   } catch (error) {
     if (isSchemaMissingError(error)) {
@@ -117,12 +129,15 @@ const FULL_EMPLOYEE_SQL = `
          DATE_FORMAT(e.hire_date, '%Y-%m-%d') AS hire_date,
          DATE_FORMAT(e.resign_date, '%Y-%m-%d') AS resign_date,
          e.work_status, e.dependents_count,
-         COALESCE(d.department_name, d.name) AS department_name,
-         COALESCE(p.position_name, p.name, p.title) AS position_name,
-         p.grade_level, p.job_description
-    FROM employees e
-    LEFT JOIN departments d ON d.id = e.department_id
-    LEFT JOIN positions p ON p.id = e.position_id
+          COALESCE(d.department_name, d.name) AS department_name,
+          COALESCE(p.position_name, p.name, p.title) AS position_name,
+          mgr.employee_code AS manager_code,
+          mgr.full_name AS manager_name,
+          p.grade_level, p.job_description
+     FROM employees e
+     LEFT JOIN departments d ON d.id = e.department_id
+     LEFT JOIN positions p ON p.id = e.position_id
+     LEFT JOIN employees mgr ON mgr.id = e.manager_id
    WHERE e.id = ?
    LIMIT 1
 `;

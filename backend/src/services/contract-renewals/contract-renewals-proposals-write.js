@@ -9,14 +9,18 @@ import {
   PROPOSAL_ACTION_SAVED,
   PROPOSAL_ACTION_SUBMITTED,
   PROPOSAL_NOTIFICATION_TYPE,
+  PROPOSAL_STAGE_CODE,
   hasCompensationChange,
   normalizeProposalInput,
 } from "./contract-renewals-proposals-common.js";
 import {
+  assignDirectManagerForApproval,
+  createDirectManagerApprovalNotification,
   insertProposalNotification,
   readProposalEligibility,
   resolveProposalRecipient,
 } from "./contract-renewals-proposals-resolver.js";
+import { publishNotificationRow } from "../notifications/notification.service.js";
 import {
   assertEditable,
   assertExpectedUpdate,
@@ -56,8 +60,8 @@ export const saveContractRenewalProposalDraft = async (user, body = {}) => {
 
       const update = buildUpdateClause(input);
       await connection.query(
-        `UPDATE contract_renewals SET ${update.sql} WHERE id = ?`,
-        [...update.values, "DRAFT", actor.actorUserId, caseId],
+        `UPDATE contract_renewals SET ${update.sql}, current_stage = ?, status = ? WHERE id = ?`,
+        [...update.values, "DRAFT", actor.actorUserId, PROPOSAL_STAGE_CODE, "PROPOSAL_DRAFT", caseId],
       );
       const response = {
         case_id: caseId,
@@ -85,7 +89,7 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
   const idempotencyKey = requireIdempotencyKey(body);
   const actor = buildActorContext(user, caseId);
 
-  return runProposalWrite(
+  const result = await runProposalWrite(
     async (connection) => {
       const row = await loadCaseForProposal(connection, caseId, user);
       assertHrHandler(row, actor.actorUserId);
@@ -115,16 +119,57 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
         : APPROVAL_STAGE_CODE;
       const nextStatus =
         nextStage === CB_REVIEW_STAGE_CODE ? "CB_REVIEW" : "APPROVAL";
+      const caseStatus =
+        nextStage === CB_REVIEW_STAGE_CODE ? "CB_REVIEW" : "PENDING_APPROVAL";
       const update = buildUpdateClause(input);
       await connection.query(
-        `UPDATE contract_renewals SET ${update.sql} WHERE id = ?`,
-        [...update.values, nextStatus, actor.actorUserId, caseId],
+        `UPDATE contract_renewals SET ${update.sql}, current_stage = ?, status = ? WHERE id = ?`,
+        [...update.values, nextStatus, actor.actorUserId, nextStage, caseStatus, caseId],
       );
-      const recipient = await resolveProposalRecipient(
-        connection,
-        caseId,
-        nextStage,
-      );
+      let recipient = null;
+      let realtimeNotificationRow = null;
+      let notification = null;
+      if (nextStage === APPROVAL_STAGE_CODE) {
+        recipient = await assignDirectManagerForApproval(connection, {
+          caseId,
+          actorUserId: actor.actorUserId,
+          reason: "HR gửi đề xuất tái ký cho quản lý trực tiếp phê duyệt.",
+        });
+        realtimeNotificationRow = await createDirectManagerApprovalNotification(
+          connection,
+          {
+            caseId,
+            caseCode: row.case_code,
+            contractId: row.old_contract_id,
+            contractCode: row.contract_code,
+            employeeId: row.employee_id,
+            employeeCode: row.employee_code,
+            employeeName: row.employee_name,
+            manager: recipient,
+            actorUserId: actor.actorUserId,
+          },
+        );
+        notification = {
+          sent: Boolean(realtimeNotificationRow),
+          recipient_user_id: Number(recipient.user_id),
+        };
+      } else {
+        recipient = await resolveProposalRecipient(
+          connection,
+          caseId,
+          nextStage,
+        );
+        notification = await insertProposalNotification(connection, {
+          case_id: caseId,
+          case_code: row.case_code,
+          action_code: PROPOSAL_ACTION_SUBMITTED,
+          proposal_status: nextStatus,
+          next_stage: nextStage,
+          notification_type: PROPOSAL_NOTIFICATION_TYPE,
+          recipient,
+          actor_user_id: actor.actorUserId,
+        });
+      }
       const response = {
         case_id: caseId,
         case_code: row.case_code,
@@ -137,16 +182,6 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
             }
           : null,
       };
-      const notification = await insertProposalNotification(connection, {
-        case_id: caseId,
-        case_code: row.case_code,
-        action_code: PROPOSAL_ACTION_SUBMITTED,
-        proposal_status: nextStatus,
-        next_stage: nextStage,
-        notification_type: PROPOSAL_NOTIFICATION_TYPE,
-        recipient,
-        actor_user_id: actor.actorUserId,
-      });
       response.notification = notification;
       response.limitations = notification.sent
         ? []
@@ -158,6 +193,10 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
         ...actor,
         row,
         actionCode: PROPOSAL_ACTION_SUBMITTED,
+        recipientUserId: recipient?.user_id ? Number(recipient.user_id) : null,
+        recipientEmployeeId: recipient?.employee_id
+          ? Number(recipient.employee_id)
+          : null,
         comment: `HR gửi đề xuất tái ký; chuyển ${nextStage}.`,
         payloadAfter: {
           ...input,
@@ -166,8 +205,13 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
           response,
         },
       });
-      return response;
+      return { ...response, realtimeNotificationRow };
     },
     "gửi đề xuất tái ký",
   );
+  if (result?.realtimeNotificationRow) {
+    publishNotificationRow(result.realtimeNotificationRow);
+    delete result.realtimeNotificationRow;
+  }
+  return result;
 };
