@@ -4326,8 +4326,8 @@ export const getMyOfficialContractFile = async (
     LIMIT 1`,
     params,
   );
-  const row = rows[0];
-  if (!row) return { notFound: true };
+  const signatureRow = rows[0];
+  if (!signatureRow) return { notFound: true };
 
   const hasSigFile = Boolean(sig?.signature_id && sig?.official_file_path);
   const storedPath = hasSigFile ? sig.official_file_path : cf?.renewal_file_path;
@@ -4338,13 +4338,13 @@ export const getMyOfficialContractFile = async (
     filePath,
     fileName: hasSigFile ? sig.official_file_name : cf.renewal_file_name,
     mimeType: hasSigFile ? sig.mime_type : cf.renewal_mime_type,
-    contractId: Number(row.contract_id),
-    contractCode: row.contract_code,
+    contractId: Number(signatureRow.contract_id),
+    contractCode: signatureRow.contract_code,
     signature: {
       id: Number(sig?.signature_id || cf?.renewal_file_id),
       version_no: Number((hasSigFile ? sig.version_no : cf?.renewal_version_no) || 1),
-      signed_at: sig?.signed_at || row.contract_signed_at || null,
-      signer_name: sig?.signer_name || row.signed_by_company_name || null,
+      signed_at: sig?.signed_at || signatureRow.contract_signed_at || null,
+      signer_name: sig?.signer_name || signatureRow.signed_by_company_name || null,
       signature_method: sig?.signature_method || "RENEWAL_ARCHIVE",
     },
   };
