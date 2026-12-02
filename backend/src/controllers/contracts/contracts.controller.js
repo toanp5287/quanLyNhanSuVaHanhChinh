@@ -1962,6 +1962,54 @@ export const terminateContractHandler = async (req, res) => {
   }
 };
 
+export const updateContractHandler = async (req, res) => {
+  const contractId = parseContractId(req.params.id);
+
+  if (!contractId) {
+    return res.status(400).json({
+      success: false,
+      message: "Hợp đồng không hợp lệ",
+    });
+  }
+
+  try {
+    const result = await updateContractDraft(req.user, contractId, req.body || {});
+
+    if (result.notFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    if (result.forbidden) {
+      return res.status(403).json({
+        success: false,
+        message: result.reason || "Trạng thái hợp đồng hiện tại không cho phép chỉnh sửa",
+      });
+    }
+
+    if (result.validationError) {
+      return res.status(400).json({
+        success: false,
+        message: result.validationError,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: "Đã cập nhật thông tin hợp đồng",
+      ...result.detail,
+    });
+  } catch (error) {
+    console.error("Lỗi cập nhật hợp đồng:", error);
+    return res.status(500).json({
+      success: false,
+      message: "Có lỗi xảy ra khi cập nhật hợp đồng",
+    });
+  }
+};
+
 export const exportGeneratedContractHandler = async (req, res) => {
   const contractId = parseContractId(req.params.id);
   if (!contractId) {

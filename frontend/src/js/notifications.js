@@ -11,6 +11,14 @@ import { RENEWAL_INTENT_NOTIFICATION_TYPE, openRenewalIntentRequest } from "./co
 import { EVALUATION_REQUEST_NOTIFICATION_TYPE } from "./contract-renewals/evaluation-request.js";
 import { openManagerEvaluationModal } from "./contract-renewal-manager-evaluation-modal.js";
 import {
+  APPROVAL_REQUEST_NOTIFICATION_TYPE,
+  openManagerApprovalModal,
+} from "./contract-renewal-manager-approval-modal.js";
+import {
+  EMPLOYEE_DRAFT_REVIEW_NOTIFICATION_TYPE,
+  openEmployeeDraftReviewModal,
+} from "./contract-renewal-draft-review-modal.js";
+import {
   openMySalaryDetailDrawer,
   openSalaryDetailDrawer,
 } from "./salary-detail-drawer.js";
@@ -300,6 +308,19 @@ const handleAction = (item) => {
     return;
   }
   if (item.type === EVALUATION_REQUEST_NOTIFICATION_TYPE && openManagerEvaluationModal(item)) return;
+  if (item.type === "CONTRACT_RENEWAL_STEP_5_EVALUATION_RESULT") {
+    const p = item.payload && typeof item.payload === "object" ? item.payload : {};
+    const targetUrl =
+      item.action_url ||
+      (p.contract_id && (p.renewal_case_id || item.target_id)
+        ? `#/contract-renewals/${Number(p.contract_id)}/detail?case=${Number(p.renewal_case_id || item.target_id)}`
+        : "");
+    if (targetUrl && isSupportedActionUrl(targetUrl)) {
+      navigate(targetUrl);
+      return;
+    }
+    if (openManagerEvaluationModal(item)) return;
+  }
   if (
     item.type === APPROVAL_REQUEST_NOTIFICATION_TYPE &&
     openManagerApprovalModal(item)
@@ -352,7 +373,11 @@ const handleAction = (item) => {
     navigate(query ? `${base.split("?")[0]}?${query}` : base);
     return;
   }
-  navigate(item.action_url);
+  if (item.action_url && isSupportedActionUrl(item.action_url)) {
+    navigate(item.action_url);
+  } else {
+    openNotificationDetailModal(item);
+  }
 };
 
 const resolveBlocking = async (item) => {
@@ -543,13 +568,25 @@ const showToast = (item) => {
       </button>
     </div>
   `;
-  toast.querySelector("[data-toast-action]")?.addEventListener("click", () => {
+  const triggerToastAction = (event) => {
+    event?.stopPropagation?.();
     void markRead(item.id);
+    toast.remove();
     handleAction(item);
+  };
+  toast.addEventListener("click", (event) => {
+    if (event.target.closest("[data-toast-close]")) return;
+    triggerToastAction(event);
   });
   toast
+    .querySelector("[data-toast-action]")
+    ?.addEventListener("click", triggerToastAction);
+  toast
     .querySelector("[data-toast-close]")
-    ?.addEventListener("click", () => toast.remove());
+    ?.addEventListener("click", (event) => {
+      event.stopPropagation();
+      toast.remove();
+    });
   container.appendChild(toast);
   if (!needsConfirmation) {
     window.setTimeout(() => toast.remove(), sticky ? 10000 : 5000);

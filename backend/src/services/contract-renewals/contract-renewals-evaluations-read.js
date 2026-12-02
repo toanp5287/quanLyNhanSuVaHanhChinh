@@ -14,6 +14,7 @@ import {
   parseEvaluationJson,
   resolveEvaluationRole,
 } from "./contract-renewals-evaluations-common.js";
+import { buildEvaluationEvidenceBundle } from "./contract-renewals-evidence.service.js";
 
 const EVALUATION_SUMMARY_FIELDS = `
   cr.id AS case_id,
@@ -25,6 +26,19 @@ const EVALUATION_SUMMARY_FIELDS = `
   cr.manager_recommendation,
   cr.manager_reason,
   DATE_FORMAT(cr.manager_evaluated_at, '%Y-%m-%d %H:%i') AS manager_evaluated_at,
+  cr.score_project_deadline,
+  cr.score_expertise,
+  cr.score_attendance_discipline,
+  cr.score_teamwork,
+  cr.total_score,
+  cr.system_suggested_score,
+  cr.rating_grade,
+  cr.is_discrepancy_flagged,
+  cr.discrepancy_explanation,
+  cr.proposed_contract_type,
+  cr.proposed_salary_note,
+  cr.reject_reason_group,
+  cr.evaluation_snapshot,
   e.id AS employee_id,
   e.employee_code,
   e.full_name AS employee_name,
@@ -35,8 +49,11 @@ const EVALUATION_SUMMARY_FIELDS = `
   mu.id AS manager_user_id,
   mu.username AS manager_username,
   d.name AS department_name,
+  pos.title AS position_title,
   c.id AS contract_id,
   c.contract_code,
+  c.contract_type,
+  DATE_FORMAT(c.start_date, '%Y-%m-%d') AS contract_start_date,
   DATE_FORMAT(c.end_date, '%Y-%m-%d') AS contract_end_date
 `;
 
@@ -45,6 +62,7 @@ const fromClause = () => `
   INNER JOIN employees e ON e.id = cr.employee_id
   INNER JOIN contracts c ON c.id = cr.old_contract_id
   LEFT JOIN departments d ON d.id = e.department_id
+  LEFT JOIN positions pos ON pos.id = e.position_id
   LEFT JOIN employees mgr ON mgr.id = COALESCE(cr.manager_employee_id_snapshot, e.manager_id)
   LEFT JOIN users mu ON mu.employee_id = mgr.id AND mu.is_active = 1
 `;
@@ -152,6 +170,9 @@ const buildEvaluationView = (row, logs = []) => {
         evaluated_at: hrLog.created_at,
       }
     : null;
+  const parsedSnapshot = row.evaluation_snapshot
+    ? parseEvaluationJson(row.evaluation_snapshot)
+    : null;
   const manager =
     managerLog || row.manager_evaluated_at
       ? {
@@ -164,6 +185,59 @@ const buildEvaluationView = (row, logs = []) => {
             managerLog?.comment ||
             null,
           items: managerLog?.payload?.items || {},
+          scores: {
+            score_project_deadline:
+              row.score_project_deadline != null
+                ? Number(row.score_project_deadline)
+                : managerLog?.payload?.scores?.score_project_deadline ?? null,
+            score_expertise:
+              row.score_expertise != null
+                ? Number(row.score_expertise)
+                : managerLog?.payload?.scores?.score_expertise ?? null,
+            score_attendance_discipline:
+              row.score_attendance_discipline != null
+                ? Number(row.score_attendance_discipline)
+                : managerLog?.payload?.scores?.score_attendance_discipline ?? null,
+            score_teamwork:
+              row.score_teamwork != null
+                ? Number(row.score_teamwork)
+                : managerLog?.payload?.scores?.score_teamwork ?? null,
+            total_score:
+              row.total_score != null
+                ? Number(row.total_score)
+                : managerLog?.payload?.scores?.total_score ?? null,
+            system_suggested_score:
+              row.system_suggested_score != null
+                ? Number(row.system_suggested_score)
+                : managerLog?.payload?.scores?.system_suggested_score ?? null,
+            rating_grade:
+              row.rating_grade || managerLog?.payload?.rating_grade || null,
+          },
+          criterion_evidences: managerLog?.payload?.criterion_evidences || {},
+          project_ratings: managerLog?.payload?.project_ratings || [],
+          is_discrepancy_flagged: Boolean(
+            row.is_discrepancy_flagged || managerLog?.payload?.is_discrepancy_flagged,
+          ),
+          discrepancy_explanation:
+            row.discrepancy_explanation ||
+            managerLog?.payload?.discrepancy_explanation ||
+            null,
+          proposed_contract_type:
+            row.proposed_contract_type ||
+            managerLog?.payload?.proposed_contract_type ||
+            null,
+          proposed_salary_note:
+            row.proposed_salary_note ||
+            managerLog?.payload?.proposed_salary_note ||
+            null,
+          reject_reason_group:
+            row.reject_reason_group ||
+            managerLog?.payload?.reject_reason_group ||
+            null,
+          general_comment:
+            managerLog?.payload?.general_comment ||
+            managerLog?.payload?.items?.general_comment ||
+            null,
           evaluator_name: managerLog?.evaluator_name || null,
           evaluated_at: row.manager_evaluated_at || managerLog?.created_at || null,
         }
@@ -183,6 +257,7 @@ const buildEvaluationView = (row, logs = []) => {
 
   return {
     ...row,
+    evaluation_snapshot: parsedSnapshot,
     evaluations: { hr, manager },
     evaluation_status: completed
       ? "EVALUATION_COMPLETED"
@@ -289,12 +364,50 @@ export const getContractRenewalEvaluationDetail = async (user, caseId) => {
       });
     }
     const logs = await fetchLogs(db, [caseIdValue]);
-    const detail = buildEvaluationView(
-      { ...rows[0], case_id: caseIdValue },
-      logs.get(caseIdValue) || [],
+    const row = { ...rows[0], case_id: caseIdValue };
+    const detail = buildEvaluationView(row, logs.get(caseIdValue) || []);
+
+    const evidence = await buildEvaluationEvidenceBundle(db, {
+      employeeId: Number(row.employee_id),
+      contractStartDate: row.contract_start_date,
+      contractEndDate: row.contract_end_date,
+    });
+
+    const snapshot = detail.evaluation_snapshot;
+    const isFrozen = Boolean(
+      detail.evaluations?.manager?.result &&
+        detail.evaluations.manager.result !== "Yêu cầu bổ sung" &&
+        snapshot &&
+        typeof snapshot === "object" &&
+        Object.keys(snapshot).length > 0,
     );
+
     return {
       ...detail,
+      work_histories: isFrozen
+        ? snapshot.work_histories || evidence.work_histories
+        : evidence.work_histories,
+      contracts_history: isFrozen
+        ? snapshot.contracts_history || evidence.contracts_history
+        : evidence.contracts_history,
+      attendance_summary: isFrozen
+        ? snapshot.attendance_summary || evidence.attendance_summary
+        : evidence.attendance_summary,
+      project_summary: isFrozen
+        ? snapshot.project_summary || evidence.project_summary
+        : evidence.project_summary,
+      projects: isFrozen
+        ? snapshot.projects || evidence.projects
+        : evidence.projects,
+      system_suggested_score:
+        isFrozen && snapshot.system_suggested_score != null
+          ? Number(snapshot.system_suggested_score)
+          : evidence.system_suggested_score,
+      system_suggested_grade:
+        isFrozen && snapshot.system_suggested_grade
+          ? snapshot.system_suggested_grade
+          : evidence.system_suggested_grade,
+      is_snapshot_frozen: isFrozen,
       history: (logs.get(caseIdValue) || []).map((log) => ({
         action_code: log.action_code,
         evaluator_name: log.evaluator_name,
@@ -303,6 +416,9 @@ export const getContractRenewalEvaluationDetail = async (user, caseId) => {
         result: log.payload.result || null,
         note: log.payload.note || log.comment || null,
         items: log.payload.items || {},
+        scores: log.payload.scores || null,
+        rating_grade: log.payload.rating_grade || null,
+        is_discrepancy_flagged: Boolean(log.payload.is_discrepancy_flagged),
       })),
     };
   } catch (error) {
