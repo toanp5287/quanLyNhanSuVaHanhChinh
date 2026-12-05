@@ -283,11 +283,172 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
     `;
   }
 
-  async function openDetailDialog(employeeId) {
+  function renderMonthlyDetailModalContent(data, fallbackRow) {
+    const rows = Array.isArray(data?.rows) ? data.rows : [];
+    const leaves = Array.isArray(data?.leaves) ? data.leaves : [];
+    const month = data?.month || el("Month").value;
+    const empId = Number(data?.employee?.id ?? fallbackRow?.employee_id);
+    const lateCount = finiteNumber(fallbackRow?.late_count ?? rows.filter(r => finiteNumber(r.late_minutes) > 0).length);
+    const totalLateMinutes = finiteNumber(fallbackRow?.total_late_minutes ?? rows.reduce((s, r) => s + finiteNumber(r.late_minutes), 0));
+
+    const flagEl = el("DetailLateFlag");
+    if (flagEl) {
+      if (lateCount > 0) {
+        flagEl.classList.remove("hidden");
+        el("DetailLateFlagText").textContent = `Đi muộn ${number(lateCount)} lần (${number(totalLateMinutes)} phút)`;
+      } else {
+        flagEl.classList.add("hidden");
+      }
+    }
+    el("DetailEditBtn")?.classList.add("hidden");
+
+    const byDate = new Map(rows.map(item => [item.work_date, item]));
+    const leaveDates = new Set(leaves.map(item => item.work_date));
+    const [yearNum, monthNum] = String(month).split("-").map(Number);
+    const totalDays = Number.isFinite(yearNum) && Number.isFinite(monthNum)
+      ? new Date(Date.UTC(yearNum, monthNum, 0)).getUTCDate()
+      : 31;
+
+    const dayButtons = Array.from({ length: totalDays }, (_, idx) => {
+      const dayStr = String(idx + 1).padStart(2, "0");
+      const isoDate = `${month}-${dayStr}`;
+      const rec = byDate.get(isoDate);
+      const hasLeave = leaveDates.has(isoDate);
+      const isLate = rec && finiteNumber(rec.late_minutes) > 0;
+      const isAbsent = rec?.status === "ABSENT";
+      const isMissing = rec?.status === "MISSING_CHECKOUT";
+      const cls = isLate || isAbsent
+        ? "border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+        : isMissing
+          ? "border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
+          : rec?.check_in
+            ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+            : hasLeave
+              ? "border-sky-200 bg-sky-50 text-sky-800 hover:bg-sky-100"
+              : "border-surface-variant bg-surface-container-low/50 text-on-surface-variant hover:bg-surface-container";
+      return `<button type="button" data-pick-day="${escapeHtml(isoDate)}" data-pick-day-employee="${empId}" class="rounded-lg border px-2 py-1.5 text-xs font-semibold transition-colors ${cls}" title="Xem chi tiết ngày ${escapeHtml(isoDate)}">${dayStr}</button>`;
+    }).join("");
+
+    el("DetailBody").innerHTML = `
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <p class="text-xs font-semibold uppercase tracking-wider text-on-surface-variant">Chọn ngày trong tháng ${escapeHtml(month)}</p>
+          <div class="flex items-center gap-2 text-[11px] text-on-surface-variant">
+            <span><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1"></span>Đủ công</span>
+            <span><span class="inline-block w-2 h-2 rounded-full bg-red-500 mr-1"></span>Đi muộn/Vắng</span>
+            <span><span class="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1"></span>Thiếu ra</span>
+            <span><span class="inline-block w-2 h-2 rounded-full bg-sky-500 mr-1"></span>Nghỉ phép</span>
+          </div>
+        </div>
+        <div class="grid grid-cols-7 sm:grid-cols-10 gap-1.5">${dayButtons}</div>
+      </div>
+      <div id="attendanceMonthlyDayDetail" class="rounded-xl border border-dashed border-outline-variant/70 bg-surface-container-low/40 p-4 text-center text-xs text-on-surface-variant">
+        Click vào một ngày ở trên để xem chi tiết chấm công của ngày đó.
+      </div>
+    `;
+  }
+
+  async function loadPickedDayDetail(employeeId, workDate) {
+    const container = el("DetailBody")?.querySelector("#attendanceMonthlyDayDetail");
+    if (!container) return;
+    el("DetailBody").querySelectorAll("[data-pick-day]").forEach(btn => {
+      const selected = btn.dataset.pickDay === workDate;
+      btn.classList.toggle("ring-2", selected);
+      btn.classList.toggle("ring-primary", selected);
+    });
+    const reqId = ++state.detailRequest;
+    container.className = "space-y-3";
+    container.innerHTML = `<div class="py-6 text-center text-xs text-on-surface-variant">Đang tải chi tiết ngày ${escapeHtml(workDate)}…</div>`;
+    try {
+      const response = await api.get("/attendance/detail", { params: { employee_id: employeeId, date: workDate } });
+      if (!root.isConnected || reqId !== state.detailRequest) return;
+      const data = response.data?.data;
+      const att = data?.attendance || null;
+      const shift = data?.shift || null;
+      const scans = Array.isArray(data?.scans) ? data.scans : [];
+      const leaves = Array.isArray(data?.leaves) ? data.leaves : [];
+      const lateMinutes = finiteNumber(att?.late_minutes);
+      const earlyInMinutes = finiteNumber(att?.early_in_minutes);
+      const earlyLeaveMinutes = finiteNumber(att?.early_leave_minutes);
+      const penaltyAmount = finiteNumber(att?.penalty_amount);
+      const finalWorkday = att?.final_workday ?? att?.work_day ?? att?.base_workday ?? 0;
+      const statusKey = att
+        ? (att.raw_status === "IN_PROGRESS" && lateMinutes > 0 ? "LATE" : att.status || att.raw_status)
+        : (leaves.length ? "LEAVE" : "UNMARKED");
+
+      container.innerHTML = `
+        <div class="rounded-xl border bg-white p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2 flex-wrap border-b pb-2.5">
+            <div>
+              <p class="text-sm font-bold text-on-surface">Chi tiết ngày ${escapeHtml(workDate)}</p>
+              <p class="text-xs text-on-surface-variant">${shift?.code ? `Ca ${escapeHtml(shift.code)} (${time(shift.start_time)} – ${time(shift.end_time)})` : "Chưa gán ca"}</p>
+            </div>
+            ${badge(statusKey)}
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div class="rounded-lg bg-surface-container-low/60 px-3 py-2">
+              <p class="text-on-surface-variant">Giờ vào</p>
+              <p class="text-sm font-bold font-mono ${lateMinutes > 0 ? "text-red-700" : "text-emerald-700"}">${fullTime(att?.check_in)}</p>
+            </div>
+            <div class="rounded-lg bg-surface-container-low/60 px-3 py-2">
+              <p class="text-on-surface-variant">Giờ ra</p>
+              <p class="text-sm font-bold font-mono text-on-surface">${fullTime(att?.check_out)}</p>
+            </div>
+            <div class="rounded-lg bg-surface-container-low/60 px-3 py-2">
+              <p class="text-on-surface-variant">Công thực nhận</p>
+              <p class="text-sm font-bold text-primary">${att ? number(finalWorkday) : "—"}</p>
+            </div>
+            <div class="rounded-lg bg-surface-container-low/60 px-3 py-2">
+              <p class="text-on-surface-variant">Tiền phạt</p>
+              <p class="text-sm font-bold ${penaltyAmount > 0 ? "text-red-700" : "text-on-surface"}">${money(penaltyAmount)}đ</p>
+            </div>
+          </div>
+          <p class="text-xs text-on-surface-variant">
+            Đi sớm: <strong>${number(earlyInMinutes)}p</strong> • Đi muộn: <strong class="${lateMinutes > 0 ? "text-red-700" : ""}">${number(lateMinutes)}p</strong> • Về sớm: <strong>${number(earlyLeaveMinutes)}p</strong>${att?.source ? ` • Nguồn: <strong>${escapeHtml(att.source)}</strong>` : ""}
+          </p>
+          ${att?.penalty_note ? `<p class="text-xs text-red-800 bg-red-50 rounded-lg px-3 py-2"><strong>Ghi chú phạt:</strong> ${escapeHtml(att.penalty_note)}</p>` : ""}
+          ${leaves.length ? `<p class="text-xs text-sky-900 bg-sky-50 rounded-lg px-3 py-2"><strong>Nghỉ phép:</strong> ${leaves.map(l => `${escapeHtml(l.leave_type || "Nghỉ phép")}${l.reason ? ` (${escapeHtml(l.reason)})` : ""}`).join(", ")}</p>` : ""}
+          ${scans.length ? `<div class="text-xs text-on-surface-variant space-y-1 pt-1 border-t"><p class="font-semibold text-on-surface">Lượt quét (${scans.length}):</p>${scans.map(s => `<p>• <span class="font-mono font-semibold">${escapeHtml(String(s.scan_time || "—").slice(11, 19) || s.scan_time || "—")}</span> — ${escapeHtml(scanTypeLabels[s.scan_type] || s.scan_type || "—")}${s.face_score != null ? ` (${number(Number(s.face_score) * 100)}%)` : ""}</p>`).join("")}</div>` : ""}
+        </div>
+      `;
+    } catch (error) {
+      if (!root.isConnected || reqId !== state.detailRequest) return;
+      container.innerHTML = `<div class="rounded-xl bg-red-50 border border-red-200 p-3 text-xs text-red-700">${escapeHtml(apiErrorMessage(error))}</div>`;
+    }
+  }
+
+  async function openMonthlyDetailDialog(employeeId) {
     const dialog = el("DetailDialog");
     if (!dialog) return;
     const row = state.rows.find(item => Number(item.employee_id) === Number(employeeId));
-    const date = el("Date").value;
+    const month = el("Month").value;
+    state.detailEmployeeId = Number(employeeId);
+    const reqId = ++state.detailRequest;
+
+    el("DetailTitle").textContent = row ? `${row.full_name}` : "Chi tiết chấm công tháng";
+    el("DetailSubtitle").textContent = row
+      ? `${row.employee_code} • ${row.department_name || "Chưa có phòng ban"} • Kỳ công ${month}`
+      : `Kỳ công ${month}`;
+    el("DetailLateFlag")?.classList.add("hidden");
+    el("DetailEditBtn")?.classList.add("hidden");
+    el("DetailBody").innerHTML = `<div class="py-10 text-center text-on-surface-variant">Đang tải chi tiết chấm công tháng…</div>`;
+    if (!dialog.open) dialog.showModal();
+
+    try {
+      const response = await api.get("/attendance/monthly-detail", { params: { employee_id: employeeId, month } });
+      if (!root.isConnected || reqId !== state.detailRequest) return;
+      renderMonthlyDetailModalContent(response.data?.data, row);
+    } catch (error) {
+      if (!root.isConnected || reqId !== state.detailRequest) return;
+      el("DetailBody").innerHTML = `<div class="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">${escapeHtml(apiErrorMessage(error))}</div>`;
+    }
+  }
+
+  async function openDetailDialog(employeeId, dateOverride = null) {
+    const dialog = el("DetailDialog");
+    if (!dialog) return;
+    const row = state.rows.find(item => Number(item.employee_id) === Number(employeeId));
+    const date = dateOverride || el("Date").value;
     state.detailEmployeeId = Number(employeeId);
     const reqId = ++state.detailRequest;
 
@@ -297,7 +458,7 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       : `Ngày ${date}`;
     const flagEl = el("DetailLateFlag");
     if (flagEl) {
-      if (row && finiteNumber(row.late_minutes) > 0) {
+      if (!dateOverride && row && finiteNumber(row.late_minutes) > 0) {
         flagEl.classList.remove("hidden");
         el("DetailLateFlagText").textContent = `Cảnh báo đi muộn ${number(row.late_minutes)} phút`;
       } else {
@@ -311,7 +472,13 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
     try {
       const response = await api.get("/attendance/detail", { params: { employee_id: employeeId, date } });
       if (!root.isConnected || reqId !== state.detailRequest) return;
-      renderDetailModalContent(response.data?.data, row);
+      renderDetailModalContent(response.data?.data, dateOverride ? null : row);
+      if (dateOverride && state.tab === "monthly") {
+        el("DetailBody").insertAdjacentHTML(
+          "afterbegin",
+          `<button type="button" data-back-monthly-detail="${Number(employeeId)}" class="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline"><span class="material-symbols-outlined text-[16px]">arrow_back</span>Quay lại chi tiết tháng ${escapeHtml(el("Month").value)}</button>`,
+        );
+      }
     } catch (error) {
       if (!root.isConnected || reqId !== state.detailRequest) return;
       el("DetailBody").innerHTML = `<div class="rounded-xl bg-red-50 border border-red-200 p-4 text-sm text-red-700">${escapeHtml(apiErrorMessage(error))}</div>`;
@@ -378,9 +545,7 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       const nameFlag = daily
         ? renderLateFlag(row.late_minutes, row.penalty_amount)
         : renderMonthlyLateFlag(row.late_count, row.total_late_minutes);
-      const nameCell = daily
-        ? `<div class="flex items-center gap-2"><span class="font-semibold text-primary hover:underline">${escapeHtml(row.full_name)}</span>${nameFlag}</div>`
-        : `<div class="flex items-center gap-2"><span class="font-semibold">${escapeHtml(row.full_name)}</span>${nameFlag}</div>`;
+      const nameCell = `<div class="flex items-center gap-2"><span class="font-semibold text-primary hover:underline">${escapeHtml(row.full_name)}</span>${nameFlag}</div>`;
       let cells = [escapeHtml(row.employee_code), nameCell, escapeHtml(row.department_name || "—")];
       if (daily) {
         const status = dailyStatus(row);
@@ -418,10 +583,8 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       }
       const rowClasses = daily
         ? `cursor-pointer transition-colors ${isLateDaily ? "bg-red-50/40 hover:bg-red-50/80 border-l-4 border-l-red-500" : "hover:bg-surface-container-low/60"}`
-        : "hover:bg-surface-container-low/60";
-      const rowAttrs = daily
-        ? `data-detail-employee="${Number(row.employee_id)}" title="Bấm để xem chi tiết giờ chấm công"`
-        : "";
+        : "cursor-pointer transition-colors hover:bg-surface-container-low/60";
+      const rowAttrs = `data-detail-employee="${Number(row.employee_id)}" title="${daily ? "Bấm để xem chi tiết giờ chấm công" : "Bấm để xem chi tiết chấm công tháng"}"`;
       return `<tr class="${rowClasses}" ${rowAttrs}>${cells.map(cell => `<td class="px-4 py-3">${cell}</td>`).join("")}</tr>`;
     }).join("");
     el("Actions").innerHTML = daily ? canMark ? '<button data-action="mark-all" class="bg-primary text-white rounded px-3 py-2 text-sm">Điểm danh tất cả người chưa chấm</button>' : ""
@@ -447,7 +610,7 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       const departments = new Map(state.rows.filter(row => row.department_id).map(row => [String(row.department_id), row.department_name]));
       el("Department").innerHTML = '<option value="">Tất cả phòng ban</option>' + [...departments].map(([id, name]) => `<option value="${escapeHtml(id)}">${escapeHtml(name)}</option>`).join("");
       if (departments.has(selected)) el("Department").value = selected;
-      el("Updated").textContent = `Cập nhật lúc ${new Date().toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour12: false })} • ${daily ? "Giờ vào/ra theo máy chủ (UTC+7) • Bấm vào nhân viên để xem chi tiết giờ chấm công" : "Bản ghi chưa tổng hợp được đánh dấu trong bảng"}`;
+      el("Updated").textContent = `Cập nhật lúc ${new Date().toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour12: false })} • ${daily ? "Giờ vào/ra theo máy chủ (UTC+7) • Bấm vào từng dòng nhân viên để xem chi tiết chấm công" : "Bấm vào từng dòng nhân viên để xem chi tiết chấm công từng ngày trong tháng"}`;
     } catch (error) { if (request === state.request && root.isConnected) { state.failed = true; notice(apiErrorMessage(error), true); } }
     finally { if (request === state.request && root.isConnected) { state.loading = false; render(); } }
   }
@@ -546,6 +709,22 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
       if (root.isConnected) render();
     }
   }
+  el("DetailBody")?.addEventListener("click", event => {
+    const pickDayBtn = event.target.closest("[data-pick-day]");
+    if (pickDayBtn) {
+      void loadPickedDayDetail(Number(pickDayBtn.dataset.pickDayEmployee), pickDayBtn.dataset.pickDay);
+      return;
+    }
+    const backBtn = event.target.closest("[data-back-monthly-detail]");
+    if (backBtn) {
+      void openMonthlyDetailDialog(Number(backBtn.dataset.backMonthlyDetail));
+      return;
+    }
+    const dayRow = event.target.closest("tr[data-detail-day]");
+    if (dayRow) {
+      void openDetailDialog(Number(dayRow.dataset.detailDayEmployee), dayRow.dataset.detailDay);
+    }
+  });
   root.addEventListener("click", event => {
     const button = event.target.closest("button");
     if (button) {
@@ -564,7 +743,12 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
     }
     const detailRow = event.target.closest("tr[data-detail-employee]");
     if (detailRow && !event.target.closest("a, input, select")) {
-      void openDetailDialog(Number(detailRow.dataset.detailEmployee));
+      const empId = Number(detailRow.dataset.detailEmployee);
+      if (state.tab === "monthly") {
+        void openMonthlyDetailDialog(empId);
+      } else {
+        void openDetailDialog(empId);
+      }
     }
   });
   for (const id of ["Search", "Department", "Status", "PageSize"]) el(id).addEventListener(id === "Search" ? "input" : "change", () => { state.page = 1; render(); });

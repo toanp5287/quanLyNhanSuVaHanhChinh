@@ -18,6 +18,28 @@ import { renderDynamicSidebar } from "../config/sidebarConfig.js";
 import { fetchMyPayrollHistory } from "./payroll/payrollApi.js";
 import { money, statusLabel } from "./payroll/payrollFormat.js";
 import { Human } from "@vladmandic/human";
+import {
+  ENROLL_SPOOF_WARNING,
+  HUMAN_MODEL_BASE_PATH,
+  checkFaceLiveness,
+  createHumanLivenessFaceConfig,
+} from "./face-liveness-config.js";
+import {
+  CHALLENGE_HOLD_FRAMES,
+  CHALLENGE_MIN_LUMA,
+  CHALLENGE_STEP_TIMEOUT_MS,
+  LIVENESS_CHALLENGE_MESSAGES,
+  LIVENESS_STATES,
+  assertRealCameraStream,
+  computeL2Centroid,
+  createChallengeSequence,
+  getChallengeStepMeta,
+  getLivenessLockoutTracker,
+  isChallengeActionMatched,
+  isNeutralPoseMatched,
+  logLivenessDebug,
+  verifyAntiSwapEmbeddings,
+} from "./face-liveness-challenge.js";
 
 const ROLE_LABELS = {
   SUPER_ADMIN: "Quản trị hệ thống (IT Admin)",
@@ -77,6 +99,7 @@ const CARD_PERMISSIONS = {
   "Lịch sử chấm công": ["ESS.SELF_PROFILE"],
   "Lương của tôi": ["PAY.VIEW_OWN_PAYSLIP", "ESS.SELF_PROFILE"],
   "Tạo đơn từ trực tuyến": ["LEAVE.VIEW_REQUEST", "ESS.SELF_PROFILE"],
+  "Xin tăng ca (OT)": ["ESS.SELF_PROFILE"],
   "Đề xuất thanh lý hợp đồng": [],
   "Chữ ký của tôi": [],
   "Trung tâm Phê duyệt": [...UI_PERMISSIONS.approvals],
@@ -528,7 +551,7 @@ const FACE_ENROLL_CONFIG = Object.freeze({
 
 const FACE_ENROLL_HUMAN_CONFIG = {
   backend: "webgl",
-  modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human/models/",
+  modelBasePath: HUMAN_MODEL_BASE_PATH,
   cacheSensitivity: 0,
   deallocate: true,
   filter: { enabled: false, equalization: false },
@@ -550,8 +573,7 @@ const FACE_ENROLL_HUMAN_CONFIG = {
     emotion: { enabled: false },
     age: { enabled: false },
     gender: { enabled: false },
-    antispoof: { enabled: false },
-    liveness: { enabled: false },
+    ...createHumanLivenessFaceConfig(),
   },
   body: { enabled: false },
   hand: { enabled: false },
@@ -598,12 +620,18 @@ const setFaceEnrollProgress = (count, total = FACE_ENROLL_SAMPLE_COUNT) => {
 
 const closeFaceEnrollModal = () => {
   faceEnrollSession++;
+  clearFaceEnrollLockoutTimer();
   stopFaceEnrollStream();
   faceEnrollDescriptor = null;
   setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
   document.getElementById("faceEnrollProgressWrap")?.classList.add("hidden");
   const password = document.getElementById("faceEnrollPassword");
   if (password) password.value = "";
+  const hintEl = document.getElementById("faceEnrollHint");
+  if (hintEl) {
+    hintEl.classList.remove("text-red-600", "font-semibold");
+    hintEl.classList.add("text-on-surface-variant");
+  }
   const modal = document.getElementById("modal-faceid-enroll");
   if (modal) {
     modal.classList.add("hidden");
@@ -809,6 +837,24 @@ const evaluateEnrollFrameQuality = (result, offCtx) => {
     };
   }
 
+  const { real, live, passed } = checkFaceLiveness(face);
+  if (!passed) {
+    return {
+      ok: false,
+      reason: "SPOOF_DETECTED",
+      face,
+      faceScore,
+      box,
+      yaw,
+      pitch,
+      roll,
+      avgLuma,
+      real,
+      live,
+      message: ENROLL_SPOOF_WARNING,
+    };
+  }
+
   const rawEmbedding = face.embedding;
   if (
     !rawEmbedding ||
@@ -825,6 +871,8 @@ const evaluateEnrollFrameQuality = (result, offCtx) => {
       pitch,
       roll,
       avgLuma,
+      real,
+      live,
       message: "Đang trích xuất đặc trưng khuôn mặt...",
     };
   }
@@ -838,11 +886,13 @@ const evaluateEnrollFrameQuality = (result, offCtx) => {
     pitch,
     roll,
     avgLuma,
+    real,
+    live,
     embedding: Array.from(rawEmbedding),
   };
 };
 
-const drawFaceEnrollOverlay = (canvas, video, evalResult, streakCount, totalCount) => {
+const drawFaceEnrollOverlay = (canvas, video, evalResult, streakCount, totalCount, banner = null) => {
   if (!canvas || !video.clientWidth || !video.clientHeight) return;
   const width = video.clientWidth;
   const height = video.clientHeight;
@@ -856,9 +906,13 @@ const drawFaceEnrollOverlay = (canvas, video, evalResult, streakCount, totalCoun
   const ringColor =
     streakCount >= totalCount
       ? "rgba(34, 197, 94, 1)"
-      : evalResult?.ok
-        ? "rgba(56, 189, 248, 0.95)"
-        : "rgba(251, 191, 36, 0.9)";
+      : banner?.tone === "warn" || evalResult?.reason === "SPOOF_DETECTED"
+        ? "rgba(239, 68, 68, 1)"
+        : banner?.tone === "challenge"
+          ? "rgba(245, 158, 11, 0.95)"
+          : evalResult?.ok
+            ? "rgba(56, 189, 248, 0.95)"
+            : "rgba(251, 191, 36, 0.9)";
 
   const cameraWrap = document.getElementById("faceEnrollCameraStep");
   if (cameraWrap) cameraWrap.style.borderColor = ringColor;
@@ -890,6 +944,38 @@ const drawFaceEnrollOverlay = (canvas, video, evalResult, streakCount, totalCoun
     ctx.strokeStyle = evalResult.ok ? "rgba(52, 211, 153, 0.9)" : "rgba(248, 113, 113, 0.85)";
     ctx.strokeRect(fx, fy, fw, fh);
   }
+
+  if (banner?.text) {
+    const label = String(banner.text);
+    ctx.setLineDash([]);
+    ctx.font = "700 12px system-ui, -apple-system, sans-serif";
+    const textWidth = ctx.measureText(label).width;
+    const pillWidth = Math.min(width - 16, textWidth + 20);
+    const pillHeight = 24;
+    const pillX = (width - pillWidth) / 2;
+    const pillY = 12;
+    const radius = pillHeight / 2;
+    ctx.fillStyle =
+      banner.tone === "warn"
+        ? "rgba(239, 68, 68, 0.92)"
+        : banner.tone === "capture"
+          ? "rgba(16, 185, 129, 0.92)"
+          : "rgba(245, 158, 11, 0.95)";
+    ctx.beginPath();
+    ctx.moveTo(pillX + radius, pillY);
+    ctx.lineTo(pillX + pillWidth - radius, pillY);
+    ctx.quadraticCurveTo(pillX + pillWidth, pillY, pillX + pillWidth, pillY + radius);
+    ctx.quadraticCurveTo(pillX + pillWidth, pillY + pillHeight, pillX + pillWidth - radius, pillY + pillHeight);
+    ctx.lineTo(pillX + radius, pillY + pillHeight);
+    ctx.quadraticCurveTo(pillX, pillY + pillHeight, pillX, pillY + radius);
+    ctx.quadraticCurveTo(pillX, pillY, pillX + radius, pillY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = banner.tone === "warn" ? "#ffffff" : "#0f172a";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, width / 2, pillY + pillHeight / 2, pillWidth - 10);
+  }
   ctx.restore();
 };
 
@@ -913,9 +999,26 @@ const runFastFaceEnrollCapture = async (
   offscreen.height = FACE_ENROLL_CONFIG.canvasHeight;
   const offCtx = offscreen.getContext("2d", { willReadFrequently: true });
 
+  const lockout = getLivenessLockoutTracker("face-enroll");
+  const initialLockSeconds = lockout.getRemainingSeconds();
+  if (initialLockSeconds > 0) {
+    const err = new Error(LIVENESS_CHALLENGE_MESSAGES.lockoutText(initialLockSeconds));
+    err.code = "LIVENESS_LOCKED";
+    err.lockSeconds = initialLockSeconds;
+    throw err;
+  }
+
   const total = FACE_ENROLL_CONFIG.sampleCount;
+  let phase = LIVENESS_STATES.NEUTRAL_CHECK;
+  let challengeSequence = createChallengeSequence();
+  let holdCount = 0;
+  let neutralEmbedding = null;
+  let challenge1Embedding = null;
+  let stepStartedAt = performance.now();
+  let noticeUntil = 0;
   let streakSamples = [];
   let lastSampleAt = 0;
+  let lastReason = null;
   let stats = {
     minScore: null,
     avgLumaMin: null,
@@ -925,7 +1028,8 @@ const runFastFaceEnrollCapture = async (
     maxRollRad: 0,
   };
 
-  const resetStreak = (message) => {
+  const resetStreak = (message, reason = null) => {
+    lastReason = reason;
     if (streakSamples.length > 0) {
       streakSamples = [];
       lastSampleAt = 0;
@@ -939,11 +1043,55 @@ const runFastFaceEnrollCapture = async (
       };
       onProgress(0, total);
     }
-    if (message) onStage(message);
+    if (message) onStage(message, reason);
   };
 
-  onProgress(0, total);
-  const deadline = performance.now() + timeoutMs;
+  let deadline = performance.now() + timeoutMs;
+
+  const resetToNeutral = (noticeMessage = null, reason = LIVENESS_STATES.NEUTRAL_CHECK) => {
+    phase = LIVENESS_STATES.NEUTRAL_CHECK;
+    challengeSequence = createChallengeSequence();
+    holdCount = 0;
+    neutralEmbedding = null;
+    challenge1Embedding = null;
+    stepStartedAt = performance.now();
+    deadline = performance.now() + timeoutMs;
+    streakSamples = [];
+    lastSampleAt = 0;
+    stats = {
+      minScore: null,
+      avgLumaMin: null,
+      avgLumaMax: null,
+      maxYawRad: 0,
+      maxPitchRad: 0,
+      maxRollRad: 0,
+    };
+    onProgress(0, total);
+    if (noticeMessage) {
+      noticeUntil = performance.now() + 1400;
+      lastReason = reason;
+      onStage(noticeMessage, reason);
+    } else {
+      noticeUntil = 0;
+      lastReason = null;
+      onStage(LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_HINT, LIVENESS_STATES.NEUTRAL_CHECK);
+    }
+  };
+
+  const handleEnrollLivenessFailure = (noticeMessage, reason) => {
+    const failure = lockout.recordFailure();
+    if (failure.locked) {
+      const lockMsg = LIVENESS_CHALLENGE_MESSAGES.lockoutText(failure.lockSeconds);
+      onStage(lockMsg, "LIVENESS_LOCKED");
+      const err = new Error(lockMsg);
+      err.code = "LIVENESS_LOCKED";
+      err.lockSeconds = failure.lockSeconds;
+      throw err;
+    }
+    resetToNeutral(noticeMessage, reason);
+  };
+
+  resetToNeutral(null, LIVENESS_STATES.NEUTRAL_CHECK);
 
   try {
     while (performance.now() < deadline) {
@@ -951,10 +1099,136 @@ const runFastFaceEnrollCapture = async (
       if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
       if (!video.videoWidth || !video.videoHeight) continue;
 
+      if (
+        phase === LIVENESS_STATES.CHALLENGE_1 &&
+        performance.now() - stepStartedAt >= CHALLENGE_STEP_TIMEOUT_MS
+      ) {
+        handleEnrollLivenessFailure(LIVENESS_CHALLENGE_MESSAGES.TIMEOUT, "CHALLENGE_TIMEOUT");
+        drawFaceEnrollOverlay(guide, video, { ok: false }, 0, total, {
+          text: "Hết thời gian thử lại",
+          tone: "warn",
+        });
+        continue;
+      }
+
       const cycleStart = performance.now();
       offCtx.drawImage(video, 0, 0, offscreen.width, offscreen.height);
       const result = await human.detect(offscreen);
       if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
+
+      const detectedFaces = (result?.face || []).filter(
+        (f) => Array.isArray(f?.box) && Number(f.score ?? f.faceScore ?? 0) >= 0.45,
+      );
+      const primaryFace = detectedFaces.length === 1 ? detectedFaces[0] : null;
+      const yawRad = primaryFace?.rotation?.angle?.yaw;
+      if (primaryFace) logLivenessDebug(phase, yawRad);
+
+      if (phase !== LIVENESS_STATES.CAPTURE) {
+        const isNeutralPhase = phase === LIVENESS_STATES.NEUTRAL_CHECK;
+        const stepMeta = isNeutralPhase
+          ? {
+              badge: LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_BADGE,
+              message: LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_HINT,
+              type: null,
+            }
+          : getChallengeStepMeta(0, challengeSequence[0]);
+
+        if (detectedFaces.length !== 1) {
+          holdCount = 0;
+          const msg =
+            detectedFaces.length > 1
+              ? "Chỉ 1 người trong khung hình khi đăng ký"
+              : performance.now() < noticeUntil
+                ? null
+                : stepMeta.message;
+          if (msg) onStage(msg, detectedFaces.length > 1 ? "MULTIPLE_FACES" : phase);
+          drawFaceEnrollOverlay(guide, video, { ok: false }, 0, total, {
+            text: performance.now() < noticeUntil ? "Thử lại từ đầu" : stepMeta.badge,
+            tone: performance.now() < noticeUntil ? "warn" : "challenge",
+          });
+          continue;
+        }
+
+        const { avgLuma } = computeFaceBrightness(
+          offCtx,
+          primaryFace.box,
+          FACE_ENROLL_CONFIG.canvasWidth,
+          FACE_ENROLL_CONFIG.canvasHeight,
+        );
+        if (avgLuma < CHALLENGE_MIN_LUMA) {
+          holdCount = 0;
+          onStage("Thiếu sáng, vui lòng hướng mặt về nguồn sáng", "TOO_DARK");
+          drawFaceEnrollOverlay(guide, video, { ok: false, box: primaryFace.box }, 0, total, {
+            text: "Thiếu sáng",
+            tone: "warn",
+          });
+          continue;
+        }
+
+        const matched = isNeutralPhase
+          ? isNeutralPoseMatched(yawRad)
+          : isChallengeActionMatched(stepMeta.type, yawRad);
+        if (!matched) {
+          holdCount = 0;
+          if (performance.now() >= noticeUntil) {
+            onStage(stepMeta.message, phase);
+          }
+          drawFaceEnrollOverlay(guide, video, { ok: false, box: primaryFace.box }, 0, total, {
+            text: performance.now() < noticeUntil ? "Thử lại từ đầu" : stepMeta.badge,
+            tone: performance.now() < noticeUntil ? "warn" : "challenge",
+          });
+          continue;
+        }
+
+        const rawEmbedding = primaryFace.embedding;
+        if (
+          !rawEmbedding ||
+          rawEmbedding.length !== FACE_ENROLL_CONFIG.vectorDimension ||
+          Array.from(rawEmbedding).some((v) => typeof v !== "number" || !Number.isFinite(v))
+        ) {
+          drawFaceEnrollOverlay(guide, video, { ok: true, box: primaryFace.box }, 0, total, {
+            text: stepMeta.badge,
+            tone: "challenge",
+          });
+          continue;
+        }
+
+        holdCount += 1;
+        if (holdCount < CHALLENGE_HOLD_FRAMES) {
+          onStage(`${stepMeta.message} (${holdCount}/${CHALLENGE_HOLD_FRAMES})`, phase);
+          drawFaceEnrollOverlay(guide, video, { ok: true, box: primaryFace.box }, 0, total, {
+            text: `${stepMeta.badge} (${holdCount}/${CHALLENGE_HOLD_FRAMES})`,
+            tone: "challenge",
+          });
+          continue;
+        }
+
+        holdCount = 0;
+        const vec = Array.from(rawEmbedding);
+        if (phase === LIVENESS_STATES.NEUTRAL_CHECK) {
+          neutralEmbedding = vec;
+          phase = LIVENESS_STATES.CHALLENGE_1;
+          stepStartedAt = performance.now();
+          const nextMeta = getChallengeStepMeta(0, challengeSequence[0]);
+          onStage(nextMeta.message, phase);
+          drawFaceEnrollOverlay(guide, video, { ok: true, box: primaryFace.box }, 0, total, {
+            text: nextMeta.badge,
+            tone: "challenge",
+          });
+        } else {
+          challenge1Embedding = vec;
+          phase = LIVENESS_STATES.CAPTURE;
+          streakSamples = [];
+          lastSampleAt = 0;
+          deadline = Math.max(deadline, performance.now() + timeoutMs);
+          onStage(LIVENESS_CHALLENGE_MESSAGES.CAPTURE_HINT, LIVENESS_STATES.CAPTURE);
+          drawFaceEnrollOverlay(guide, video, { ok: true, box: primaryFace.box }, 0, total, {
+            text: LIVENESS_CHALLENGE_MESSAGES.CAPTURE_BADGE,
+            tone: "capture",
+          });
+        }
+        continue;
+      }
 
       const evaluation = evaluateEnrollFrameQuality(result, offCtx);
       if (DEBUG_FACE_SCAN) {
@@ -969,10 +1243,17 @@ const runFastFaceEnrollCapture = async (
       }
 
       if (!evaluation.ok) {
-        resetStreak(evaluation.message);
-        drawFaceEnrollOverlay(guide, video, evaluation, 0, total, evaluation.message);
+        resetStreak(evaluation.message, evaluation.reason);
+        drawFaceEnrollOverlay(guide, video, evaluation, 0, total, {
+          text:
+            evaluation.reason === "SPOOF_DETECTED"
+              ? "Phát hiện ảnh/màn hình"
+              : LIVENESS_CHALLENGE_MESSAGES.CAPTURE_BADGE,
+          tone: evaluation.reason === "SPOOF_DETECTED" ? "warn" : "capture",
+        });
         continue;
       }
+      lastReason = null;
 
       const now = performance.now();
       if (streakSamples.length === 0 || now - lastSampleAt >= FACE_ENROLL_CONFIG.sampleIntervalMs) {
@@ -981,7 +1262,10 @@ const runFastFaceEnrollCapture = async (
           vectorSimilarity(evaluation.embedding, streakSamples[0]) < FACE_ENROLL_CONFIG.intraMin
         ) {
           resetStreak("Khuôn mặt chưa ổn định, vui lòng giữ yên nhìn thẳng");
-          drawFaceEnrollOverlay(guide, video, evaluation, 0, total, "Giữ yên nhìn thẳng vào camera");
+          drawFaceEnrollOverlay(guide, video, evaluation, 0, total, {
+            text: LIVENESS_CHALLENGE_MESSAGES.CAPTURE_BADGE,
+            tone: "capture",
+          });
           continue;
         }
 
@@ -997,10 +1281,13 @@ const runFastFaceEnrollCapture = async (
         onProgress(streakSamples.length, total);
         const msg =
           streakSamples.length < total
-            ? `Giữ yên khuôn mặt (${streakSamples.length}/${total})...`
+            ? `Hoàn tất: Giữ yên nhìn thẳng (${streakSamples.length}/${total})...`
             : `Đã thu đủ ${total}/${total} khung hình chuẩn!`;
-        onStage(msg);
-        drawFaceEnrollOverlay(guide, video, evaluation, streakSamples.length, total, msg);
+        onStage(msg, LIVENESS_STATES.CAPTURE);
+        drawFaceEnrollOverlay(guide, video, evaluation, streakSamples.length, total, {
+          text: `Hoàn tất: ${streakSamples.length}/${total}`,
+          tone: "capture",
+        });
 
         if (streakSamples.length === total) {
           let intraMin = 1;
@@ -1013,6 +1300,23 @@ const runFastFaceEnrollCapture = async (
             resetStreak("Các khung hình chưa đồng nhất, vui lòng giữ yên nhìn thẳng");
             continue;
           }
+          const captureCentroid = computeL2Centroid(streakSamples);
+          const antiSwap = verifyAntiSwapEmbeddings(captureCentroid, [
+            neutralEmbedding,
+            challenge1Embedding,
+          ]);
+          if (!antiSwap.passed) {
+            handleEnrollLivenessFailure(
+              LIVENESS_CHALLENGE_MESSAGES.ANTI_SWAP_FAILED,
+              "ANTI_SWAP_FAILED",
+            );
+            drawFaceEnrollOverlay(guide, video, { ok: false }, 0, total, {
+              text: "Thay đổi khuôn mặt!",
+              tone: "warn",
+            });
+            continue;
+          }
+          lockout.reset();
           return {
             embeddings: streakSamples,
             capture: {
@@ -1033,15 +1337,14 @@ const runFastFaceEnrollCapture = async (
           };
         }
       } else {
-        drawFaceEnrollOverlay(
-          guide,
-          video,
-          evaluation,
-          streakSamples.length,
-          total,
-          `Giữ yên khuôn mặt (${streakSamples.length}/${total})...`,
-        );
+        drawFaceEnrollOverlay(guide, video, evaluation, streakSamples.length, total, {
+          text: `Hoàn tất: ${streakSamples.length}/${total}`,
+          tone: "capture",
+        });
       }
+    }
+    if (lastReason === "SPOOF_DETECTED") {
+      throw new Error(ENROLL_SPOOF_WARNING);
     }
     throw new Error("Hết thời gian quét. Vui lòng đứng thẳng, đủ ánh sáng trong khung rồi thử lại.");
   } finally {
@@ -1053,9 +1356,47 @@ export const captureFaceSamples = async (video, onProgress = () => { }, isActive
   runFastFaceEnrollCapture(video, { onProgress, onStage, isActive, ...options });
 
 
-const isVirtualCameraLabel = (label = "") => {
-  const normalized = String(label || "").toLowerCase();
-  return ["obs", "virtual", "manycam", "snap camera", "splitcam", "youcam", "camtwist", "vcam", "iriun", "droidcam"].some((pattern) => normalized.includes(pattern));
+let faceEnrollLockoutTimer = null;
+const clearFaceEnrollLockoutTimer = () => {
+  if (faceEnrollLockoutTimer) {
+    clearInterval(faceEnrollLockoutTimer);
+    faceEnrollLockoutTimer = null;
+  }
+};
+
+const startFaceEnrollLockoutCountdown = () => {
+  clearFaceEnrollLockoutTimer();
+  const lockout = getLivenessLockoutTracker("face-enroll");
+  const startBtn = document.getElementById("faceEnrollStart");
+  const tick = () => {
+    const left = lockout.getRemainingSeconds();
+    if (left <= 0 || !document.getElementById("modal-faceid-enroll")?.isConnected) {
+      clearFaceEnrollLockoutTimer();
+      if (startBtn) {
+        startBtn.disabled = false;
+        const span = startBtn.querySelector("span:last-child");
+        if (span) span.textContent = "Quét lại";
+      }
+      if (left <= 0 && document.getElementById("modal-faceid-enroll")?.isConnected) {
+        setFaceEnrollStatus("Sẵn sàng quét lại", "Nhấn Quét lại để bắt đầu xác thực người thật.");
+      }
+      return;
+    }
+    const msg = LIVENESS_CHALLENGE_MESSAGES.lockoutText(left);
+    setFaceEnrollStatus("Tạm khóa xác thực", msg);
+    const hintEl = document.getElementById("faceEnrollHint");
+    if (hintEl) {
+      hintEl.classList.add("text-red-600", "font-semibold");
+      hintEl.classList.remove("text-on-surface-variant", "text-amber-600");
+    }
+    if (startBtn) {
+      startBtn.disabled = true;
+      const span = startBtn.querySelector("span:last-child");
+      if (span) span.textContent = `Thử lại sau ${left}s`;
+    }
+  };
+  tick();
+  faceEnrollLockoutTimer = setInterval(tick, 500);
 };
 
 const showFaceEnrollConflict = (error, retryLabel = "Quét lại khuôn mặt") => {
@@ -1150,10 +1491,37 @@ const runFaceEnrollScan = async () => {
           );
         }
       },
-      onStage: (hint) => {
+      onStage: (hint, reason) => {
         if (!activeSession(session)) return;
         const hintEl = document.getElementById("faceEnrollHint");
-        if (hintEl && hint) hintEl.textContent = hint;
+        const isWarn =
+          reason === "SPOOF_DETECTED" ||
+          reason === "ANTI_SWAP_FAILED" ||
+          reason === "CHALLENGE_TIMEOUT" ||
+          reason === "LIVENESS_LOCKED";
+        const isChallengeStep =
+          reason === LIVENESS_STATES.NEUTRAL_CHECK ||
+          reason === LIVENESS_STATES.CHALLENGE_1;
+        if (hintEl && hint) {
+          hintEl.textContent = hint;
+          hintEl.classList.toggle("text-red-600", isWarn);
+          hintEl.classList.toggle("font-semibold", isWarn || isChallengeStep);
+          hintEl.classList.toggle("text-amber-600", isChallengeStep);
+          hintEl.classList.toggle("text-on-surface-variant", !isWarn && !isChallengeStep);
+        }
+        if (reason === "SPOOF_DETECTED" || reason === "ANTI_SWAP_FAILED") {
+          setFaceEnrollStatus("Cảnh báo chống giả mạo", hint);
+        } else if (reason === "CHALLENGE_TIMEOUT") {
+          setFaceEnrollStatus("Thử thách hết thời gian", hint);
+        } else if (reason === "LIVENESS_LOCKED") {
+          setFaceEnrollStatus("Tạm khóa xác thực", hint);
+        } else if (reason === LIVENESS_STATES.NEUTRAL_CHECK) {
+          setFaceEnrollStatus("Bước 1/2: Nhìn thẳng", hint);
+        } else if (reason === LIVENESS_STATES.CHALLENGE_1) {
+          setFaceEnrollStatus("Bước 2/2: Xác thực người thật", hint);
+        } else if (reason === LIVENESS_STATES.CAPTURE) {
+          setFaceEnrollStatus("Hoàn tất: Giữ yên nhìn thẳng", hint);
+        }
       },
       isActive: () => activeSession(session) && Boolean(faceEnrollStream?.active),
     });
@@ -1167,6 +1535,10 @@ const runFaceEnrollScan = async () => {
   } catch (error) {
     if (session !== faceEnrollSession) return;
     setFaceEnrollProgress(0, FACE_ENROLL_SAMPLE_COUNT);
+    if (error.code === "LIVENESS_LOCKED") {
+      startFaceEnrollLockoutCountdown();
+      return;
+    }
     if (showFaceEnrollConflict(error, "Quét lại khuôn mặt")) {
       if (startBtn) startBtn.querySelector("span:last-child").textContent = "Quét lại";
       return;
@@ -1177,7 +1549,13 @@ const runFaceEnrollScan = async () => {
     );
     if (startBtn) startBtn.querySelector("span:last-child").textContent = "Quét lại";
   } finally {
-    if (startBtn && session === faceEnrollSession) startBtn.disabled = false;
+    if (
+      startBtn &&
+      session === faceEnrollSession &&
+      !getLivenessLockoutTracker("face-enroll").isLocked()
+    ) {
+      startBtn.disabled = false;
+    }
   }
 };
 
@@ -1215,12 +1593,7 @@ const enableFaceEnrollCamera = async ({ autoScan = true } = {}) => {
       stream.getTracks().forEach((track) => track.stop());
       return;
     }
-    const track = stream.getVideoTracks()[0];
-    const label = track?.label || "";
-    if (isVirtualCameraLabel(label)) {
-      stream.getTracks().forEach((t) => t.stop());
-      throw new Error("Phát hiện camera ảo. Vui lòng dùng webcam vật lý để đăng ký FaceID.");
-    }
+    assertRealCameraStream(stream);
     faceEnrollStream = stream;
     if (!video) throw new Error("Không tìm thấy vùng hiển thị camera.");
     video.srcObject = stream;
@@ -1258,6 +1631,11 @@ const enableFaceEnrollCamera = async ({ autoScan = true } = {}) => {
 };
 
 export const openFaceEnrollModal = async () => {
+  const hintEl = document.getElementById("faceEnrollHint");
+  if (hintEl) {
+    hintEl.classList.remove("text-red-600", "font-semibold");
+    hintEl.classList.add("text-on-surface-variant");
+  }
   const modal = document.getElementById("modal-faceid-enroll");
   if (!modal) return;
   const currentUser = getCurrentUser();
@@ -1268,7 +1646,7 @@ export const openFaceEnrollModal = async () => {
   }
   const deviceAllowed = await requireDevicePermission("face_enroll", async () => { });
   if (!deviceAllowed) return;
-  void ensureEnrollHuman().catch(() => undefined);
+  void ensureEnrollFaceModels().catch(() => undefined);
 
   modal.classList.remove("hidden");
   modal.classList.add("flex");
@@ -1317,7 +1695,7 @@ const saveFaceDescriptor = async (expectedSession = faceEnrollSession) => {
       saveBtn.innerHTML = "<span>Đang lưu...</span>";
     }
     const response = await api.post("/attendance/register-face", {
-      ...descriptor,
+      ...faceEnrollDescriptor,
       current_password: document.getElementById("faceEnrollPassword")?.value,
     });
     if (expectedSession !== faceEnrollSession) return;
@@ -1358,6 +1736,11 @@ const saveFaceDescriptor = async (expectedSession = faceEnrollSession) => {
 };
 
 export const bindFaceEnrollModal = () => {
+  const hintEl = document.getElementById("faceEnrollHint");
+  if (hintEl) {
+    hintEl.classList.remove("text-red-600", "font-semibold");
+    hintEl.classList.add("text-on-surface-variant");
+  }
   const modal = document.getElementById("modal-faceid-enroll");
   if (!modal || modal.dataset.bound === "1") return;
   modal.dataset.bound = "1";

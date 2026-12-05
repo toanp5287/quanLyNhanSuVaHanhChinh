@@ -42,6 +42,9 @@ const state = {
   actionDismissedId: null,
 };
 
+const computeUnreadCount = () =>
+  state.notifications.reduce((sum, item) => sum + (item?.is_read ? 0 : 1), 0);
+
 const escapeHtml = (value) =>
   String(value ?? "")
     .replaceAll("&", "&amp;")

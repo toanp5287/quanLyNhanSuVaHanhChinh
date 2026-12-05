@@ -17,8 +17,11 @@ const db = mysql.createPool({
 
   timezone: dbTimezone,
   waitForConnections: true,
-  connectionLimit: 10,
+  connectionLimit: 25,
   queueLimit: 0,
+  enableKeepAlive: true,
+  keepAliveInitialDelay: 10000,
+  connectTimeout: 20000,
 });
 
 db.on("connection", (connection) => {

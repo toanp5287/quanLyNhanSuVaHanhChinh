@@ -1,5 +1,7 @@
+import api from "../services/api.js";
 import {
   downloadContractDraftFile,
+  fetchContractDraftFileBlob,
   fetchEmployeeContractDraft,
   recordEmployeeDraftReview,
 } from "./contract-renewals/contract-draft-api.js";
@@ -18,13 +20,32 @@ const state = {
   error: "",
   success: "",
   reason: "",
+  preview: {
+    fileId: null,
+    fileName: "",
+    ext: "",
+    loading: false,
+    error: "",
+    objectUrl: null,
+    docxBlob: null,
+    seq: 0,
+  },
 };
 
 const modalNode = () => document.getElementById(MODAL_ID);
 
+const revokePreviewUrl = () => {
+  if (state.preview.objectUrl) {
+    URL.revokeObjectURL(state.preview.objectUrl);
+    state.preview.objectUrl = null;
+  }
+  state.preview.docxBlob = null;
+};
+
 const closeModal = () => {
   const node = modalNode();
   if (!node) return;
+  revokePreviewUrl();
   node.classList.add("hidden");
   node.classList.remove("flex");
   node.innerHTML = "";
@@ -37,6 +58,16 @@ const closeModal = () => {
     error: "",
     success: "",
     reason: "",
+    preview: {
+      fileId: null,
+      fileName: "",
+      ext: "",
+      loading: false,
+      error: "",
+      objectUrl: null,
+      docxBlob: null,
+      seq: 0,
+    },
   });
 };
 
@@ -45,7 +76,7 @@ const ensureModal = () => {
   const node = document.createElement("div");
   node.id = MODAL_ID;
   node.className =
-    "hidden fixed inset-0 z-[250] items-center justify-center bg-black/50 backdrop-blur-sm p-4";
+    "hidden fixed inset-0 z-[250] items-center justify-center bg-black/50 backdrop-blur-sm p-3 sm:p-4";
   node.style.zIndex = "250";
   document.body.appendChild(node);
   node.addEventListener("click", (event) => {
@@ -57,6 +88,196 @@ const ensureModal = () => {
     }
   });
   return node;
+};
+
+const getExtOf = (fileName = "", fallbackExt = "") => {
+  const raw = String(fallbackExt || "").trim().toLowerCase().replace(/^\./, "");
+  if (raw) return raw;
+  const parts = String(fileName || "").toLowerCase().split(".");
+  return parts.length > 1 ? parts.pop() : "";
+};
+
+const renderDocxIntoContainer = async (blob, seq) => {
+  const target = document.getElementById("crEmpDraftDocxPreview");
+  if (!target || !blob || seq !== state.preview.seq) return;
+  try {
+    const docxPreview = await import("docx-preview");
+    if (seq !== state.preview.seq) return;
+    target.innerHTML = "";
+    await docxPreview.renderAsync(blob, target, null, {
+      className: "docx-preview",
+      inWrapper: true,
+      ignoreWidth: false,
+      ignoreHeight: false,
+      breakPages: true,
+    });
+  } catch (err) {
+    if (seq !== state.preview.seq) return;
+    target.innerHTML = `<div class="p-4 text-xs text-error">Không thể hiển thị trực tiếp tệp Word này (${esc(err?.message || "lỗi định dạng")}). Bạn vẫn có thể bấm "Tải về" để mở bằng Microsoft Word.</div>`;
+  }
+};
+
+const openFilePreview = async (version) => {
+  if (!version || !state.caseId) return;
+  const seq = ++state.preview.seq;
+  revokePreviewUrl();
+  const ext = getExtOf(version.file_name, version.file_ext);
+  Object.assign(state.preview, {
+    fileId: Number(version.file_id),
+    fileName: version.file_name || `hop-dong-v${version.version_no}.${ext || "pdf"}`,
+    ext,
+    loading: true,
+    error: "",
+    objectUrl: null,
+    docxBlob: null,
+  });
+  render();
+
+  try {
+    const { blob, contentType } = await fetchContractDraftFileBlob(
+      state.caseId,
+      version.file_id,
+    );
+    if (seq !== state.preview.seq) return;
+
+    const isPdf =
+      ext === "pdf" || contentType.toLowerCase().includes("application/pdf");
+    const isDocx =
+      ext === "docx" ||
+      contentType.toLowerCase().includes("wordprocessingml") ||
+      contentType.toLowerCase().includes("msword");
+
+    if (isPdf) {
+      const pdfBlob =
+        blob.type === "application/pdf"
+          ? blob
+          : new Blob([blob], { type: "application/pdf" });
+      state.preview.ext = "pdf";
+      state.preview.objectUrl = URL.createObjectURL(pdfBlob);
+    } else if (isDocx) {
+      state.preview.ext = "docx";
+      state.preview.docxBlob = blob;
+    } else {
+      state.preview.objectUrl = URL.createObjectURL(blob);
+    }
+    state.preview.loading = false;
+    render();
+
+    if (state.preview.ext === "docx" && state.preview.docxBlob) {
+      void renderDocxIntoContainer(state.preview.docxBlob, seq);
+    }
+  } catch (err) {
+    if (seq !== state.preview.seq) return;
+    state.preview.loading = false;
+    state.preview.error =
+      err?.response?.data?.message || "Không thể tải tệp hợp đồng để xem trực tiếp.";
+    render();
+  }
+};
+
+const openGeneratedContractPreview = async (contract) => {
+  if (!contract?.id) return;
+  const seq = ++state.preview.seq;
+  revokePreviewUrl();
+  const code = contract.contract_code || `HD-${contract.id}`;
+  Object.assign(state.preview, {
+    fileId: `generated-${contract.id}`,
+    fileName: `Bản hợp đồng ${code}`,
+    ext: "pdf",
+    loading: true,
+    error: "",
+    objectUrl: null,
+    docxBlob: null,
+  });
+  render();
+
+  try {
+    let response;
+    let ext = "pdf";
+    try {
+      response = await api.get(`/contracts/${contract.id}/export`, {
+        params: { format: "pdf", disposition: "inline", _: Date.now() },
+        responseType: "blob",
+      });
+    } catch (pdfErr) {
+      if (pdfErr?.response?.status === 503) {
+        response = await api.get(`/contracts/${contract.id}/export`, {
+          params: { format: "html", disposition: "inline", _: Date.now() },
+          responseType: "blob",
+        });
+        ext = "html";
+      } else {
+        throw pdfErr;
+      }
+    }
+    if (seq !== state.preview.seq) return;
+    const contentType =
+      response.headers?.["content-type"] ||
+      (ext === "html" ? "text/html; charset=utf-8" : "application/pdf");
+    state.preview.ext = ext;
+    state.preview.objectUrl = URL.createObjectURL(
+      new Blob([response.data], { type: contentType }),
+    );
+    state.preview.loading = false;
+    render();
+  } catch (err) {
+    if (seq !== state.preview.seq) return;
+    state.preview.loading = false;
+    state.preview.error =
+      err?.response?.data?.message ||
+      "Không thể dựng bản xem trước tệp hợp đồng. Bạn có thể bấm Tải PDF hoặc Tải Word.";
+    render();
+  }
+};
+
+const downloadGeneratedContract = async (contract, format = "pdf") => {
+  if (!contract?.id) return;
+  const fmt = format === "docx" ? "docx" : "pdf";
+  const res = await api.get(`/contracts/${contract.id}/export`, {
+    params: { format: fmt, _: Date.now() },
+    responseType: "blob",
+  });
+  const url = URL.createObjectURL(new Blob([res.data]));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `Hop-dong-${contract.contract_code || contract.id}.${fmt}`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+};
+
+const renderPreviewPane = () => {
+  const p = state.preview;
+  if (!p.fileId) return "";
+  return `
+    <div class="mt-3 rounded-lg border border-surface-variant bg-surface-container-low overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-surface-variant bg-surface-container-lowest text-xs">
+        <div class="font-semibold text-on-surface truncate">
+          Giao diện hợp đồng: <span class="text-primary">${esc(p.fileName)}</span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          ${
+            p.objectUrl && (p.ext === "pdf" || p.ext === "html")
+              ? `<a href="${esc(p.objectUrl)}" target="_blank" rel="noopener noreferrer" class="text-primary font-semibold hover:underline">Mở tab mới ↗</a>`
+              : ""
+          }
+          <button type="button" data-emp-preview-close class="px-2 py-0.5 rounded border border-surface-variant text-on-surface-variant hover:text-on-surface">Ẩn xem trước</button>
+        </div>
+      </div>
+      ${
+        p.loading
+          ? `<div class="py-12 text-center text-xs text-on-surface-variant">Đang tải nội dung tệp hợp đồng...</div>`
+          : p.error
+            ? `<div class="p-4 text-center text-xs text-error">${esc(p.error)}</div>`
+            : (p.ext === "pdf" || p.ext === "html") && p.objectUrl
+              ? `<iframe src="${esc(p.objectUrl)}" title="${esc(p.fileName)}" class="w-full h-[520px] bg-white border-0"></iframe>`
+              : p.ext === "docx"
+                ? `<div id="crEmpDraftDocxPreview" class="w-full max-h-[520px] overflow-auto bg-white p-3 text-on-surface"><div class="py-8 text-center text-xs text-on-surface-variant">Đang dựng bản xem trước Word (.docx)...</div></div>`
+                : `<div class="p-4 text-center text-xs text-on-surface-variant">Định dạng tệp không hỗ trợ xem trực tiếp. Vui lòng bấm <strong>Tải về</strong>.</div>`
+      }
+    </div>
+  `;
 };
 
 const render = () => {
@@ -76,17 +297,40 @@ const render = () => {
     const newEnd = nc.end_date || d.proposed_end_date || "";
     const newSalary = nc.signed_salary ?? d.proposed_signed_salary;
     const newIns = nc.insurance_salary ?? d.proposed_insurance_salary;
-    const filesHtml = (d.versions || []).length
-      ? d.versions
-          .map(
-            (v) =>
-              `<div class="flex items-center justify-between gap-2 rounded border border-surface-variant px-3 py-2 text-label-sm">
-                <span>Phiên bản v${esc(v.version_no)} · ${esc(v.file_name || "hop-dong")} (${esc(v.created_at || "-")})</span>
-                <button type="button" data-emp-draft-download="${esc(v.file_id)}" data-file-name="${esc(v.file_name || "hop-dong.pdf")}" class="text-primary font-semibold hover:underline shrink-0">Tải về xem</button>
-              </div>`,
-          )
-          .join("")
-      : `<div class="text-label-sm text-on-surface-variant">Không có tệp đính kèm (.docx/.pdf); thông tin hợp đồng mới hiển thị trực tiếp bên trên.</div>`;
+    const versions = Array.isArray(d.versions) ? d.versions : [];
+    const generatedRowHtml = nc.id
+      ? `<div class="flex flex-wrap items-center justify-between gap-2 rounded border ${
+          state.preview.fileId === `generated-${nc.id}`
+            ? "border-primary bg-primary/5"
+            : "border-surface-variant bg-surface-container-lowest"
+        } px-3 py-2 text-label-sm">
+          <span class="font-medium text-on-surface">Bản hợp đồng điện tử · <span class="font-mono">${esc(nc.contract_code || `HD-${nc.id}`)}</span></span>
+          <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button type="button" data-emp-gen-preview class="px-2.5 py-1 rounded bg-primary text-on-primary text-xs font-semibold hover:opacity-90">${state.preview.fileId === `generated-${nc.id}` ? "Đang xem" : "Xem trực tiếp"}</button>
+            <button type="button" data-emp-gen-download="pdf" class="px-2.5 py-1 rounded border border-surface-variant text-primary text-xs font-semibold hover:bg-surface-container-low">Tải PDF</button>
+            <button type="button" data-emp-gen-download="docx" class="px-2.5 py-1 rounded border border-surface-variant text-primary text-xs font-semibold hover:bg-surface-container-low">Tải Word</button>
+          </div>
+        </div>`
+      : "";
+    const filesHtml =
+      versions.length || generatedRowHtml
+        ? `${versions
+            .map((v) => {
+              const isActive = Number(state.preview.fileId) === Number(v.file_id);
+              return `<div class="flex flex-wrap items-center justify-between gap-2 rounded border ${
+                isActive
+                  ? "border-primary bg-primary/5"
+                  : "border-surface-variant bg-surface-container-lowest"
+              } px-3 py-2 text-label-sm">
+                  <span class="font-medium text-on-surface">Tệp đính kèm v${esc(v.version_no)} · ${esc(v.file_name || "hop-dong")} <span class="text-on-surface-variant font-normal">(${esc(v.created_at || "-")})</span></span>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" data-emp-draft-preview="${esc(v.file_id)}" class="px-2.5 py-1 rounded bg-primary text-on-primary text-xs font-semibold hover:opacity-90">${isActive ? "Đang xem" : "Xem trực tiếp"}</button>
+                    <button type="button" data-emp-draft-download="${esc(v.file_id)}" data-file-name="${esc(v.file_name || "hop-dong.pdf")}" class="px-2.5 py-1 rounded border border-surface-variant text-primary text-xs font-semibold hover:bg-surface-container-low">Tải về</button>
+                  </div>
+                </div>`;
+            })
+            .join("")}${generatedRowHtml}`
+        : `<div class="text-label-sm text-on-surface-variant">Chưa có tệp hợp đồng đính kèm.</div>`;
 
     const status = String(d.employee_review_status || "").trim();
     const canRespond = status === "WAITING" && !state.success;
@@ -122,8 +366,9 @@ const render = () => {
       </div>
       ${d.proposal_note ? `<div class="mt-3 rounded bg-surface-container-low px-3 py-2 text-label-sm text-on-surface"><span class="font-medium">Ghi chú từ HR:</span> ${esc(d.proposal_note)}</div>` : ""}
       <div class="mt-3 space-y-2">
-        <div class="font-label-sm text-label-sm text-on-surface">Tệp hợp đồng đính kèm</div>
+        <div class="font-label-sm text-label-sm font-semibold text-on-surface">Tệp hợp đồng đính kèm (${versions.length})</div>
         ${filesHtml}
+        ${renderPreviewPane()}
       </div>
       ${statusBadge ? `<div class="mt-3">${statusBadge}</div>` : ""}
       ${
@@ -145,11 +390,11 @@ const render = () => {
   }
 
   node.innerHTML = `
-    <div class="bg-surface-container-lowest rounded-lg shadow-2xl border border-surface-variant w-[720px] max-w-full max-h-[90vh] overflow-y-auto p-5">
+    <div class="bg-surface-container-lowest rounded-xl shadow-2xl border border-surface-variant w-[880px] max-w-full max-h-[92vh] overflow-y-auto p-5">
       <div class="flex items-start justify-between gap-3 pb-3 border-b border-surface-variant">
         <div>
           <h3 class="font-headline-sm text-headline-sm text-on-surface font-bold">Xem xét hợp đồng tái ký mới</h3>
-          <p class="text-label-sm text-on-surface-variant mt-0.5">${esc(state.detail?.case_code || "")} · Đối chiếu hợp đồng cũ và xác nhận nội dung hợp đồng mới</p>
+          <p class="text-label-sm text-on-surface-variant mt-0.5">${esc(state.detail?.case_code || "")} · Đối chiếu hợp đồng cũ, xem tệp đính kèm và xác nhận nội dung hợp đồng mới</p>
         </div>
         <button type="button" data-emp-draft-close class="h-8 w-8 rounded border border-surface-variant flex items-center justify-center text-on-surface-variant hover:text-on-surface">✕</button>
       </div>
@@ -157,7 +402,45 @@ const render = () => {
     </div>
   `;
 
+  if (state.preview.ext === "docx" && state.preview.docxBlob && !state.preview.loading) {
+    void renderDocxIntoContainer(state.preview.docxBlob, state.preview.seq);
+  }
+
   node.querySelector("[data-emp-draft-close]")?.addEventListener("click", closeModal);
+  node.querySelector("[data-emp-preview-close]")?.addEventListener("click", () => {
+    revokePreviewUrl();
+    state.preview.fileId = null;
+    state.preview.error = "";
+    render();
+  });
+
+  node.querySelector("[data-emp-gen-preview]")?.addEventListener("click", () => {
+    if (state.detail?.new_contract?.id) {
+      void openGeneratedContractPreview(state.detail.new_contract);
+    }
+  });
+  node.querySelectorAll("[data-emp-gen-download]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const fmt = btn.getAttribute("data-emp-gen-download") || "pdf";
+      try {
+        await downloadGeneratedContract(state.detail?.new_contract, fmt);
+      } catch (err) {
+        state.error = err?.response?.data?.message || "Không thể tải tệp hợp đồng.";
+        render();
+      }
+    });
+  });
+
+  node.querySelectorAll("[data-emp-draft-preview]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fileId = Number(btn.getAttribute("data-emp-draft-preview"));
+      const version = (state.detail?.versions || []).find(
+        (v) => Number(v.file_id) === fileId,
+      );
+      if (version) void openFilePreview(version);
+    });
+  });
+
   node.querySelectorAll("[data-emp-draft-download]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const fileId = btn.getAttribute("data-emp-draft-download");
@@ -235,6 +518,7 @@ export const openEmployeeDraftReviewModal = (itemOrCaseId) => {
       : Number(itemOrCaseId || 0);
   if (!caseId) return false;
 
+  revokePreviewUrl();
   const node = ensureModal();
   Object.assign(state, {
     caseId,
@@ -245,6 +529,16 @@ export const openEmployeeDraftReviewModal = (itemOrCaseId) => {
     error: "",
     success: "",
     reason: "",
+    preview: {
+      fileId: null,
+      fileName: "",
+      ext: "",
+      loading: false,
+      error: "",
+      objectUrl: null,
+      docxBlob: null,
+      seq: 0,
+    },
   });
   node.classList.remove("hidden");
   node.classList.add("flex");
@@ -255,6 +549,14 @@ export const openEmployeeDraftReviewModal = (itemOrCaseId) => {
       state.detail = res.data?.data || null;
       state.loading = false;
       render();
+      const versions = Array.isArray(state.detail?.versions)
+        ? state.detail.versions
+        : [];
+      if (versions.length) {
+        void openFilePreview(versions[versions.length - 1]);
+      } else if (state.detail?.new_contract?.id) {
+        void openGeneratedContractPreview(state.detail.new_contract);
+      }
     })
     .catch((err) => {
       state.error = err.response?.data?.message || "Không thể tải thông tin hợp đồng mới.";

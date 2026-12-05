@@ -82,6 +82,9 @@ const renderEmployeeRequests = () => {
             ${nc?.signed_salary !== null && nc?.signed_salary !== undefined ? `<div>Lương ký HĐ mới: <strong class="text-on-surface">${esc(fmtMoney(nc.signed_salary))}</strong></div>` : ""}
             ${nc?.insurance_salary !== null && nc?.insurance_salary !== undefined ? `<div>Lương BHXH mới: <strong class="text-on-surface">${esc(fmtMoney(nc.insurance_salary))}</strong></div>` : ""}
           </div>
+          <div class="mt-2.5 flex flex-wrap items-center gap-2">
+            <button type="button" class="h-8 px-3 rounded bg-primary text-on-primary font-label-sm text-label-sm font-semibold hover:opacity-90" data-action="open-employee-draft-review" data-id="${esc(request.case_id)}">Xem hợp đồng mới &amp; tải file</button>
+          </div>
         </div>
       </div>`;
     }

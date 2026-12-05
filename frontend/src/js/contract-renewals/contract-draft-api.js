@@ -13,12 +13,20 @@ export const fetchEmployeeContractDraft = (caseId) =>
 export const fetchContractDraftHistory = (caseId) =>
   api.get(`/contract-renewals/drafts/${encodeURIComponent(caseId)}/history`);
 
-export const downloadContractDraftFile = async (caseId, fileId, fileName = "hop-dong-tai-ky.pdf") => {
+export const fetchContractDraftFileBlob = async (caseId, fileId) => {
   const res = await api.get(
     `/contract-renewals/drafts/${encodeURIComponent(caseId)}/files/${encodeURIComponent(fileId)}/download`,
     { responseType: "blob" },
   );
-  const url = URL.createObjectURL(res.data);
+  return {
+    blob: res.data,
+    contentType: String(res.headers?.["content-type"] || res.data?.type || ""),
+  };
+};
+
+export const downloadContractDraftFile = async (caseId, fileId, fileName = "hop-dong-tai-ky.pdf") => {
+  const { blob } = await fetchContractDraftFileBlob(caseId, fileId);
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;

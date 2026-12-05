@@ -242,27 +242,56 @@ const bindActions = () => {
       return;
     }
     if (id === "crDraftSaveVersion") {
+      const fileInput = document.getElementById("crDraftFile");
       await runAction(
-        () => saveDraftVersion(
-          caseId,
-          {
-            ...payload(),
-            contract_type: value("crDraftContractType"),
-            start_date: value("crDraftStartDate"),
-            end_date: value("crDraftEndDate"),
-            signed_salary: value("crDraftSignedSalary"),
-            insurance_salary: value("crDraftInsuranceSalary"),
-            change_note: value("crDraftChangeNote"),
-          },
-          document.getElementById("crDraftFile")?.files?.[0] || null,
-        ),
+        async () => {
+          const res = await saveDraftVersion(
+            caseId,
+            {
+              ...payload(),
+              contract_type: value("crDraftContractType"),
+              start_date: value("crDraftStartDate"),
+              end_date: value("crDraftEndDate"),
+              signed_salary: value("crDraftSignedSalary"),
+              insurance_salary: value("crDraftInsuranceSalary"),
+              change_note: value("crDraftChangeNote"),
+            },
+            fileInput?.files?.[0] || null,
+          );
+          if (fileInput) fileInput.value = "";
+          return res;
+        },
         "Đã lưu hợp đồng mới dự thảo dựa trên hợp đồng cũ.",
       );
       return;
     }
     if (id === "crDraftSubmitReview") {
+      const fileInput = document.getElementById("crDraftFile");
+      const pendingFile = fileInput?.files?.[0] || null;
       await runAction(
-        () => submitDraftForReview(caseId, payload()),
+        async () => {
+          let submitPayload = payload();
+          if (pendingFile) {
+            await saveDraftVersion(
+              caseId,
+              {
+                ...submitPayload,
+                contract_type: value("crDraftContractType"),
+                start_date: value("crDraftStartDate"),
+                end_date: value("crDraftEndDate"),
+                signed_salary: value("crDraftSignedSalary"),
+                insurance_salary: value("crDraftInsuranceSalary"),
+                change_note: value("crDraftChangeNote"),
+              },
+              pendingFile,
+            );
+            if (fileInput) fileInput.value = "";
+            const fresh = await fetchContractDraft(caseId);
+            state.detail = fresh.data?.data || state.detail;
+            submitPayload = basePayload();
+          }
+          return submitDraftForReview(caseId, submitPayload);
+        },
         "Đã gửi thông báo & hợp đồng mới cho nhân viên xem xét.",
       );
       return;

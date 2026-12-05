@@ -1796,6 +1796,14 @@ export const createDraftContractHandler = async (req, res) => {
   try {
     const result = await createDraftContract(req.user, payload, req.file || null);
 
+    if (result.candidateNotFound) {
+      return fail(404, "Không tìm thấy người trúng tuyển");
+    }
+
+    if (result.candidateAlreadyContracted) {
+      return fail(409, "Người trúng tuyển này đã được tạo hợp đồng trước đó");
+    }
+
     if (result.notFound) {
       return fail(
         404,
@@ -1870,6 +1878,20 @@ export const createContractHandler = async (req, res) => {
 
   try {
     const result = await createContract(req.user, payload);
+
+    if (result.candidateNotFound) {
+      return res.status(404).json({
+        success: false,
+        message: "Không tìm thấy người trúng tuyển",
+      });
+    }
+
+    if (result.candidateAlreadyContracted) {
+      return res.status(409).json({
+        success: false,
+        message: "Người trúng tuyển này đã được tạo hợp đồng trước đó",
+      });
+    }
 
     if (result.notFound) {
       return res.status(404).json({

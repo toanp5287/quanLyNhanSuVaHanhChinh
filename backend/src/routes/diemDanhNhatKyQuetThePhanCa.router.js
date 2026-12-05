@@ -21,6 +21,7 @@ import {
   attendanceCheckIn,
   attendanceCheckOut,
   attendanceDetail,
+  attendanceMonthlyDetail,
   attendanceList,
   attendanceManualDelete,
   attendanceManualUpdate,
@@ -224,6 +225,11 @@ router.get(
   "/detail",
   requireAnyPermission(["ATT.VIEW", "ATT.SHIFT_OT_MANAGE", "HR.PROFILE_MANAGE"], { minScope: "DEPARTMENT" }),
   attendanceDetail,
+);
+router.get(
+  "/monthly-detail",
+  requireAnyPermission(["ATT.VIEW", "ATT.SHIFT_OT_MANAGE", "HR.PROFILE_MANAGE"], { minScope: "DEPARTMENT" }),
+  attendanceMonthlyDetail,
 );
 router.put(
   "/manual",

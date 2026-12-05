@@ -11,6 +11,7 @@ import {
   openAttendanceCamera,
   runAttendanceFaceScan,
 } from "./attendance-camera.js";
+import { LIVENESS_CHALLENGE_MESSAGES } from "./face-liveness-challenge.js";
 
 const SCAN_STATE_TEXT = Object.freeze({
   IDLE: "Sẵn sàng",
@@ -73,6 +74,7 @@ export const initFaceKiosk = () => {
               <div id="kioskOval" class="relative h-[285px] w-[225px] overflow-hidden rounded-[46%] border-[3px] bg-slate-950 transition-all duration-300 sm:h-[315px] sm:w-[250px]" style="border-color:#64748b;box-shadow:0 12px 32px rgba(0,0,0,0.45)">
                 <video id="kioskVideo" autoplay muted playsinline class="h-full w-full object-cover" style="transform:scaleX(-1)"></video>
                 <div class="pointer-events-none absolute inset-0 rounded-[46%] bg-[radial-gradient(ellipse_at_center,transparent_58%,rgba(2,6,23,0.45)_100%)]"></div>
+                <div id="kioskChallengeOverlay" class="pointer-events-none hidden absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[90%] rounded-full px-3 py-1 text-center text-xs font-bold shadow-lg backdrop-blur-sm"></div>
               </div>
               <div class="w-full max-w-sm rounded-2xl bg-white/5 px-4 py-2.5 text-center">
                 <p id="kioskCameraHint" class="text-sm font-medium text-white">Bật camera, nhìn thẳng vào khung để điểm danh</p>
@@ -322,7 +324,10 @@ export const initFaceKiosk = () => {
         el("Cooldown").classList.add("hidden");
       } else {
         el("Cooldown").classList.remove("hidden");
-        el("Cooldown").textContent = message || `Quét quá nhanh. Vui lòng đợi ${left} giây trước khi quét lại.`;
+        el("Cooldown").textContent =
+          typeof message === "function"
+            ? message(left)
+            : message || `Quét quá nhanh. Vui lòng đợi ${left} giây trước khi quét lại.`;
       }
       controls();
     };
@@ -427,6 +432,28 @@ export const initFaceKiosk = () => {
     refresh();
     challengeTimer = setInterval(refresh, 5000);
   };
+  const renderChallengeUI = (ui) => {
+    if (!active()) return;
+    const badge = el("ChallengeOverlay");
+    if (!badge) return;
+    if (!ui) {
+      badge.classList.add("hidden");
+      badge.textContent = "";
+      return;
+    }
+    const toneClasses = {
+      challenge: "bg-amber-400/95 text-slate-950 ring-2 ring-amber-200/70",
+      capture: "bg-emerald-500/95 text-slate-950 ring-2 ring-emerald-200/70",
+      warn: "bg-red-500/95 text-white ring-2 ring-red-200/70",
+    };
+    badge.className = `pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 max-w-[90%] rounded-full px-3 py-1 text-center text-xs font-bold shadow-lg backdrop-blur-sm whitespace-nowrap ${toneClasses[ui.tone] || toneClasses.challenge}`;
+    badge.textContent = ui.badge || ui.message || "";
+    if (ui.tone === "challenge") {
+      el("Oval").style.borderColor = "#f59e0b";
+    } else if (ui.tone === "capture") {
+      el("Oval").style.borderColor = "#22c55e";
+    }
+  };
   const stop = () => {
     session++;
     stream?.getTracks().forEach((track) => track.stop());
@@ -435,6 +462,7 @@ export const initFaceKiosk = () => {
     clearInterval(challengeTimer);
     challengeTimer = null;
     if (active()) {
+      renderChallengeUI(null);
       el("CameraLabel").textContent = "Camera đã tắt";
       setScanState("IDLE", "Camera đã tắt");
       controls();
@@ -543,6 +571,7 @@ export const initFaceKiosk = () => {
           debugData = data;
           renderDebug();
         },
+        onChallengeUI: renderChallengeUI,
         onChallenge: () => getChallenge(),
         isActive: () => active() && current === session && Boolean(stream?.active),
       });
@@ -659,7 +688,7 @@ export const initFaceKiosk = () => {
         (error.code === "ECONNABORTED"
           ? "Máy chủ phản hồi chậm. Kiểm tra lại kết quả trước khi quét lại."
           : error.message || "Không thể kết nối máy chủ.");
-      const spoof = /^(SPOOF|CHALLENGE|VIRTUAL_CAMERA|MULTIPLE_FACES)/.test(String(code)) || error.state === "SPOOF_BLOCKED";
+      const spoof = /^(SPOOF|CHALLENGE|VIRTUAL_CAMERA|MULTIPLE_FACES|LIVENESS_LOCKED)/.test(String(code)) || error.state === "SPOOF_BLOCKED";
       if (/^CHALLENGE_(EXPIRED|INVALID)$/.test(String(code))) {
         invalidateChallenge();
         fetchChallenge().catch(() => { });
@@ -668,7 +697,14 @@ export const initFaceKiosk = () => {
         setScanState(spoof ? "SPOOF_BLOCKED" : "ERROR", message);
         el("Recognition").textContent = spoof ? "Chặn gian lận" : "Không nhận diện được";
         el("Attendance").textContent = "Không ghi nhận";
-        if (spoof) startCooldown(SPOOF_COOLDOWN_SECONDS, `Phát hiện gian lận. Khóa quét trong ${SPOOF_COOLDOWN_SECONDS} giây.`);
+        if (code === "LIVENESS_LOCKED") {
+          startCooldown(
+            error.lockSeconds || 30,
+            (left) => LIVENESS_CHALLENGE_MESSAGES.lockoutText(left),
+          );
+        } else if (spoof) {
+          startCooldown(SPOOF_COOLDOWN_SECONDS, `Phát hiện gian lận. Khóa quét trong ${SPOOF_COOLDOWN_SECONDS} giây.`);
+        }
         if (payload.code === "NO_CHECK_IN_FOUND") {
           el("Recognition").textContent = "Đã xác nhận khuôn mặt";
           el("Attendance").textContent = "Chưa có giờ Vào";

@@ -15,7 +15,12 @@ import {
   resolveFaceAlertsForEmployee,
 } from "../notifications/notification.service.js";
 
+const employeeColumnCache = new Map();
+
 const hasEmployeeColumn = async (connection, columnName) => {
+  if (employeeColumnCache.has(columnName)) {
+    return employeeColumnCache.get(columnName);
+  }
   const [rows] = await connection.query(
     `SELECT COUNT(*) AS total
        FROM INFORMATION_SCHEMA.COLUMNS
@@ -24,7 +29,9 @@ const hasEmployeeColumn = async (connection, columnName) => {
         AND COLUMN_NAME = ?`,
     [columnName],
   );
-  return Number(rows[0]?.total) > 0;
+  const exists = Number(rows[0]?.total) > 0;
+  employeeColumnCache.set(columnName, exists);
+  return exists;
 };
 
 const EMPLOYEE_QUERY = `
@@ -373,7 +380,7 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
         }
 
         const [others] = await connection.query(
-          "SELECT id, employee_code, full_name, face_descriptor FROM employees WHERE id <> ? AND face_status = 'ACTIVE' AND face_descriptor IS NOT NULL AND TRIM(face_descriptor) <> '' FOR UPDATE",
+          "SELECT id, employee_code, full_name, face_descriptor FROM employees WHERE id <> ? AND face_status = 'ACTIVE' AND face_descriptor IS NOT NULL AND TRIM(face_descriptor) <> ''",
           [employeeId],
         );
         const duplicate = evaluateEnrollmentDuplicate(prepared.centroid, prepared.samples, others, FACE_ENROLLMENT_CONFIG);
@@ -433,8 +440,10 @@ export const updateSelfFaceDescriptor = async (employeeId, values, password, bli
           [employeeId],
         );
         await connection.commit();
-        await resolveFaceAlertsForEmployee(connection, employeeId);
-        await publishFaceResolved(employeeId);
+        void Promise.allSettled([
+          resolveFaceAlertsForEmployee(db, employeeId),
+          publishFaceResolved(employeeId),
+        ]);
         return {
           has_face_descriptor: true,
           face_status: updated[0]?.face_status || "ACTIVE",

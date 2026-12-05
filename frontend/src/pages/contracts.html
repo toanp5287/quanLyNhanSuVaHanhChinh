@@ -1075,7 +1075,7 @@
       id="modal-contract-form"
     >
       <div
-        class="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-xl bg-surface-container-lowest shadow-2xl"
+        class="w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-xl bg-surface-container-lowest shadow-2xl"
       >
         <div
           class="flex items-start justify-between gap-space-md px-space-lg py-space-md border-b border-surface-variant sticky top-0 bg-surface-container-lowest"
@@ -1108,6 +1108,87 @@
             id="contractFormError"
           ></div>
 
+          <section
+            class="rounded-xl border border-primary/30 bg-surface-container-low/70 p-space-md space-y-3"
+            id="contractHiredCandidatesSection"
+          >
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="material-symbols-outlined text-[20px] text-primary">person_add_alt</span>
+                <h4 class="font-label-lg text-label-lg font-bold text-on-surface">
+                  Danh sách người trúng tuyển chờ tạo hợp đồng
+                </h4>
+                <span
+                  class="inline-flex items-center px-2 py-0.5 rounded-full bg-primary/10 text-primary font-label-sm text-label-sm font-semibold"
+                  id="hiredCandidateCountBadge"
+                >0 người chờ</span>
+              </div>
+              <div class="flex items-center gap-2">
+                <input
+                  class="h-9 w-full sm:w-64 px-3 rounded-lg border border-surface-variant bg-surface-container-lowest text-body-sm font-body-sm focus:ring-1 focus:ring-primary focus:border-primary outline-none"
+                  id="hiredCandidateSearch"
+                  placeholder="Tìm tên, mã UV, SĐT, email..."
+                  type="search"
+                />
+                <button
+                  class="h-9 px-3 rounded-lg border border-surface-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container transition-colors font-label-sm text-label-sm inline-flex items-center gap-1 shrink-0"
+                  id="btnRefreshHiredCandidates"
+                  type="button"
+                >
+                  <span class="material-symbols-outlined text-[16px]">refresh</span>
+                  <span>Tải lại</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="overflow-x-auto rounded-lg border border-surface-variant bg-surface-container-lowest">
+              <table class="w-full text-left border-collapse text-body-sm">
+                <thead>
+                  <tr class="bg-surface-container-low text-on-surface-variant font-label-sm text-label-sm uppercase border-b border-surface-variant">
+                    <th class="px-3 py-2 whitespace-nowrap">Mã UV</th>
+                    <th class="px-3 py-2 min-w-[170px]">Họ và tên / Liên hệ</th>
+                    <th class="px-3 py-2 min-w-[160px]">Phòng ban / Chức vụ</th>
+                    <th class="px-3 py-2 min-w-[150px]">Loại HĐ &amp; Thời hạn</th>
+                    <th class="px-3 py-2 whitespace-nowrap">Lương Offer</th>
+                    <th class="px-3 py-2 whitespace-nowrap">Ngày nhận việc</th>
+                    <th class="px-3 py-2 text-right whitespace-nowrap">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-surface-variant" id="hiredCandidatesTableBody">
+                  <tr>
+                    <td class="px-3 py-4 text-center text-on-surface-variant" colspan="7">
+                      Đang tải danh sách người trúng tuyển...
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <div
+            class="hidden rounded-xl border border-emerald-500/40 bg-emerald-50/80 px-space-md py-3 flex-col gap-2"
+            id="contractSelectedCandidateBanner"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-body-sm text-emerald-950">
+                <span class="material-symbols-outlined text-[20px] text-emerald-700">verified_user</span>
+                <span id="contractSelectedCandidateText"></span>
+              </div>
+              <button
+                class="h-8 px-3 rounded-lg border border-emerald-600/40 bg-white text-emerald-800 hover:bg-emerald-100 font-label-sm text-label-sm font-semibold inline-flex items-center gap-1 shrink-0"
+                id="btnSwitchHiredCandidate"
+                type="button"
+              >
+                <span class="material-symbols-outlined text-[16px]">swap_horiz</span>
+                <span>Chọn người khác</span>
+              </button>
+            </div>
+            <div
+              class="text-label-sm text-emerald-900/85 flex flex-wrap gap-x-4 gap-y-1"
+              id="contractSelectedCandidateMeta"
+            ></div>
+          </div>
+
           <div class="hidden" id="contractBaseWrap">
             <label
               class="block font-label-md text-label-md text-on-surface mb-1"
@@ -1123,14 +1204,10 @@
           </div>
 
           <section
-            class="rounded-lg border border-primary/30 bg-primary/5 p-space-md"
+            class="hidden rounded-lg border border-primary/30 bg-primary/5 p-space-md"
             id="contractPickerWrap"
           >
-            <div class="flex items-center justify-between gap-space-sm mb-3">
-              <h4 class="font-label-lg text-label-lg font-bold text-on-surface flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[18px] text-primary">group</span>
-                <span>1. Chọn phòng ban &amp; nhân viên</span>
-              </h4>
+            <div class="flex items-center justify-end gap-space-sm mb-2">
               <span class="font-body-sm text-body-sm text-on-surface-variant" id="contractPickerCount">
                 Chọn phòng ban để lọc nhân viên đang làm việc
               </span>

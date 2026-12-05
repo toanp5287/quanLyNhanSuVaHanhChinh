@@ -265,6 +265,11 @@ const state = {
   contractTemplates: [],
   templatePreview: null,
   selectedEmployee: null,
+  hiredCandidates: [],
+  hiredCandidatesLoading: false,
+  hiredCandidatesSearch: "",
+  selectedCandidateId: null,
+  selectedCandidate: null,
   creationMethod: "FROM_TEMPLATE",
   templateUploadReplace: false,
   templateUploadStatus: null,
@@ -529,7 +534,7 @@ const applyStatusHeader = () => {
 const renderHeaderBadges = (user, total) => {
   setText("#contractsTotalBadge", `${total} hợp đồng`);
   setText("#contractsScopeBadge", `Phạm vi: ${SCOPE_LABELS[state.scope] || "—"}`);
-  setText("#contractsRoleBadge", user.role_name || user.role_id || "—");
+  setText("#contractsRoleBadge", user?.role_name || user?.role_id || "—");
 };
 
 const renderSummary = () => {
@@ -615,7 +620,12 @@ const renderChips = () => {
   `;
 
   if (state.status !== "ALL") {
-    chips.push(clearButton("status", `Trạng thái: ${STATUS_META[state.status].title}`));
+    chips.push(
+      clearButton(
+        "status",
+        `Trạng thái: ${STATUS_META[state.status]?.title || state.status}`,
+      ),
+    );
   }
 
   if (state.keyword) {
@@ -815,6 +825,9 @@ const renderRows = () => {
   tbody.innerHTML = state.contracts
     .map((contract) => {
       const approvalStatus = contract.approval_status || "DRAFT";
+      const isSuperseded = Boolean(
+        Number(contract.is_superseded) || contract.superseded_at,
+      );
       const isPendingEmployeeSign = approvalStatus === "PENDING_EMPLOYEE_SIGN";
       const isEmployeeRevision = approvalStatus === "EMPLOYEE_REVISION_REQUESTED";
       const isReworked =
@@ -2587,6 +2600,12 @@ const fillCreateForm = () => {
 
   document.getElementById("contractEmployeeInfoWrap")?.classList.remove("hidden");
   document.getElementById("contractCreationWrap")?.classList.remove("hidden");
+  state.selectedCandidateId = null;
+  state.selectedCandidate = null;
+  document.getElementById("contractHiredCandidatesSection")?.classList.remove("hidden");
+  document.getElementById("contractSelectedCandidateBanner")?.classList.add("hidden");
+  document.getElementById("contractSelectedCandidateBanner")?.classList.remove("flex");
+  document.getElementById("contractPickerWrap")?.classList.add("hidden");
   document.getElementById("contractTypeFieldWrap")?.classList.add("hidden");
   document.getElementById("contractStatusWrap")?.classList.add("hidden");
 
@@ -2633,7 +2652,12 @@ const fillRenewFields = (contract, { showBase = false } = {}) => {
   state.formMode = "renew";
   state.formBaseContract = contract;
   state.selectedEmployee = null;
+  state.selectedCandidateId = null;
+  state.selectedCandidate = null;
 
+  document.getElementById("contractHiredCandidatesSection")?.classList.add("hidden");
+  document.getElementById("contractSelectedCandidateBanner")?.classList.add("hidden");
+  document.getElementById("contractSelectedCandidateBanner")?.classList.remove("flex");
   document.getElementById("contractEmployeeInfoWrap")?.classList.add("hidden");
   document.getElementById("contractCreationWrap")?.classList.add("hidden");
   document.getElementById("contractTypeFieldWrap")?.classList.remove("hidden");
@@ -2698,11 +2722,228 @@ const fillRenewFields = (contract, { showBase = false } = {}) => {
   setText("#contractFormTitle", "Gia hạn / Tái ký hợp đồng");
 };
 
+const CANDIDATE_CONTRACT_TYPE_LABELS = {
+  INTERNSHIP: "HĐ Thực tập",
+  PROBATION: "HĐ Thử việc",
+  FIXED_TERM: "HĐ Xác định thời hạn",
+  FIXED_TERM_1Y: "HĐ XĐTH 12 tháng",
+  FIXED_TERM_2Y: "HĐ XĐTH 24 tháng",
+  FIXED_TERM_3Y: "HĐ XĐTH 36 tháng",
+  INDEFINITE: "HĐ Không xác định thời hạn",
+  FREELANCE: "HĐ CTV / Thời vụ",
+};
+
+const renderHiredCandidatesTable = () => {
+  const tbody = document.getElementById("hiredCandidatesTableBody");
+  const badge = document.getElementById("hiredCandidateCountBadge");
+  if (!tbody) return;
+
+  const list = Array.isArray(state.hiredCandidates) ? state.hiredCandidates : [];
+  if (badge) {
+    badge.textContent = `${list.length} người chờ`;
+  }
+
+  if (state.hiredCandidatesLoading) {
+    tbody.innerHTML = `<tr><td class="px-3 py-5 text-center text-on-surface-variant" colspan="7">Đang tải danh sách người trúng tuyển...</td></tr>`;
+    return;
+  }
+
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td class="px-3 py-6 text-center text-on-surface-variant" colspan="7">
+      ${
+        state.hiredCandidatesSearch
+          ? "Không tìm thấy người trúng tuyển nào khớp với từ khóa tìm kiếm."
+          : "Hiện không còn người trúng tuyển nào đang chờ tạo hợp đồng."
+      }
+    </td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = list
+    .map((c) => {
+      const typeLabel =
+        CANDIDATE_CONTRACT_TYPE_LABELS[String(c.contract_type || "").toUpperCase()] ||
+        c.contract_type ||
+        "—";
+      const termText = c.end_date
+        ? `${formatDate(c.start_date)} → ${formatDate(c.end_date)}`
+        : `${formatDate(c.start_date)} → Không thời hạn`;
+      return `
+        <tr class="hover:bg-primary/5 transition-colors align-top">
+          <td class="px-3 py-2.5 font-mono font-semibold text-primary whitespace-nowrap">${escapeHtml(c.candidate_code)}</td>
+          <td class="px-3 py-2.5">
+            <div class="font-semibold text-on-surface">${escapeHtml(c.full_name)}</div>
+            <div class="text-label-sm text-on-surface-variant">${escapeHtml(c.phone || "—")} · ${escapeHtml(c.email || "—")}</div>
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="font-medium text-on-surface">${escapeHtml(c.department_name || "—")}</div>
+            <div class="text-label-sm text-on-surface-variant">${escapeHtml(c.position_name || "—")}</div>
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="font-medium text-on-surface">${escapeHtml(typeLabel)}</div>
+            <div class="text-label-sm text-on-surface-variant">${escapeHtml(termText)}</div>
+          </td>
+          <td class="px-3 py-2.5 font-semibold text-on-surface whitespace-nowrap">${escapeHtml(formatCurrency(c.signed_salary))}</td>
+          <td class="px-3 py-2.5 whitespace-nowrap">${escapeHtml(formatDate(c.onboard_date))}</td>
+          <td class="px-3 py-2.5 text-right whitespace-nowrap">
+            <button
+              type="button"
+              data-select-hired-candidate="${Number(c.id)}"
+              class="h-8 px-3 rounded-lg bg-primary text-on-primary hover:bg-primary-container transition-colors font-label-sm text-label-sm font-semibold inline-flex items-center gap-1"
+            >
+              <span class="material-symbols-outlined text-[15px]">description</span>
+              <span>Tạo hợp đồng</span>
+            </button>
+          </td>
+        </tr>`;
+    })
+    .join("");
+};
+
+const loadPendingHiredCandidates = async (search = state.hiredCandidatesSearch) => {
+  state.hiredCandidatesLoading = true;
+  renderHiredCandidatesTable();
+  try {
+    const params = { status: "PENDING" };
+    if (String(search || "").trim()) params.search = String(search).trim();
+    const res = await api.get("/api/hired-candidates", { params });
+    state.hiredCandidates = Array.isArray(res.data?.data)
+      ? res.data.data
+      : Array.isArray(res.data?.candidates)
+        ? res.data.candidates
+        : [];
+  } catch {
+    state.hiredCandidates = [];
+  } finally {
+    state.hiredCandidatesLoading = false;
+    renderHiredCandidatesTable();
+  }
+};
+
+const mapCandidateToContractForm = (candidate) => {
+  if (!candidate) return;
+  state.selectedCandidateId = Number(candidate.id);
+  state.selectedCandidate = candidate;
+  state.selectedEmployee = candidate.employee_id
+    ? { id: Number(candidate.employee_id) }
+    : null;
+  setFormError("");
+
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val ?? "";
+  };
+
+  // Phòng ban & thông tin nhân sự
+  const deptSelect = document.getElementById("contractFormDepartment");
+  if (deptSelect && candidate.department_id) {
+    deptSelect.value = String(candidate.department_id);
+  }
+  const empSelect = document.getElementById("contractEmployee");
+  if (empSelect) {
+    empSelect.value = candidate.employee_id ? String(candidate.employee_id) : "";
+  }
+
+  setVal("contractEmployeeCode", candidate.candidate_code || "");
+  setVal("contractEmployeeName", candidate.full_name || "");
+  setVal("contractDob", candidate.dob || "");
+  const normalizedGender = String(candidate.gender || "").toUpperCase();
+  setVal(
+    "contractGender",
+    ["MALE", "FEMALE", "OTHER"].includes(normalizedGender)
+      ? normalizedGender
+      : "MALE",
+  );
+  setVal(
+    "contractAddress",
+    candidate.current_address || candidate.permanent_address || "",
+  );
+  setVal("contractPhone", candidate.phone || "");
+  setVal("contractEmail", candidate.email || "");
+  setVal("contractDepartmentName", candidate.department_name || "");
+  setVal("contractPositionName", candidate.position_name || "");
+
+  // Loại hợp đồng & thời hạn
+  const contractType = String(candidate.contract_type || "FIXED_TERM").toUpperCase();
+  setVal("contractTemplateType", contractType);
+  setVal("contractType", contractType);
+  setVal("contractStart", candidate.start_date || candidate.onboard_date || todayIso());
+  setVal("contractEnd", isIndefiniteType(contractType) ? "" : candidate.end_date || "");
+  syncSelectedTemplateType();
+  // Khôi phục lại ngày kết thúc đúng theo offer của ứng viên sau khi syncSelectedTemplateType chạy
+  if (!isIndefiniteType(contractType) && candidate.end_date) {
+    setVal("contractEnd", candidate.end_date);
+  }
+  syncEndDateState();
+
+  // Lương & Ghi chú (kèm thông tin phụ cấp, tỷ lệ thử việc, CCCD, ngân hàng)
+  setVal("contractSalary", candidate.signed_salary ?? "");
+  setVal("contractInsurance", candidate.insurance_salary ?? "");
+
+  const allowanceParts = [];
+  if (Number(candidate.allowance_meal || 0) > 0) {
+    allowanceParts.push(`Ăn trưa: ${formatCurrency(candidate.allowance_meal)}`);
+  }
+  if (Number(candidate.allowance_transport || 0) > 0) {
+    allowanceParts.push(`Đi lại: ${formatCurrency(candidate.allowance_transport)}`);
+  }
+  if (Number(candidate.allowance_phone || 0) > 0) {
+    allowanceParts.push(`Điện thoại: ${formatCurrency(candidate.allowance_phone)}`);
+  }
+  if (Number(candidate.allowance_other || 0) > 0) {
+    allowanceParts.push(`Khác: ${formatCurrency(candidate.allowance_other)}`);
+  }
+  const noteParts = [];
+  if (candidate.offer_notes) noteParts.push(candidate.offer_notes);
+  if (contractType === "PROBATION" && candidate.probation_rate) {
+    noteParts.push(`Tỷ lệ lương thử việc: ${candidate.probation_rate}%`);
+  }
+  if (allowanceParts.length) {
+    noteParts.push(`Phụ cấp: ${allowanceParts.join(", ")}`);
+  }
+  setVal("contractNote", noteParts.join(" | ").slice(0, 500));
+
+  // Cập nhật gợi ý thông tin nhân sự & hiển thị banner ứng viên đang chọn
+  const infoHint = document.getElementById("contractEmployeeInfoHint");
+  if (infoHint) {
+    infoHint.textContent = `Tự động điền từ hồ sơ trúng tuyển (${candidate.candidate_code})`;
+  }
+
+  const banner = document.getElementById("contractSelectedCandidateBanner");
+  const bannerText = document.getElementById("contractSelectedCandidateText");
+  const bannerMeta = document.getElementById("contractSelectedCandidateMeta");
+  if (banner && bannerText) {
+    bannerText.innerHTML = `Đang tạo hợp đồng cho: <strong>${escapeHtml(candidate.full_name)}</strong> (<span class="font-mono font-semibold">${escapeHtml(candidate.candidate_code)}</span>) — ${escapeHtml(candidate.position_name || "—")} / ${escapeHtml(candidate.department_name || "—")}`;
+    if (bannerMeta) {
+      const metaItems = [
+        candidate.cccd_number ? `CCCD: ${candidate.cccd_number}` : "",
+        candidate.bank_account
+          ? `TK: ${candidate.bank_account}${candidate.bank_name ? ` (${candidate.bank_name})` : ""}`
+          : "",
+        candidate.work_location ? `Nơi làm việc: ${candidate.work_location}` : "",
+        allowanceParts.length ? `Phụ cấp: ${allowanceParts.join(", ")}` : "",
+      ].filter(Boolean);
+      bannerMeta.textContent = metaItems.join(" · ");
+    }
+    banner.classList.remove("hidden");
+    banner.classList.add("flex");
+  }
+
+  document.getElementById("contractHiredCandidatesSection")?.classList.add("hidden");
+  document.getElementById("contractPickerWrap")?.classList.add("hidden");
+};
+
+const clearSelectedCandidate = () => {
+  fillCreateForm();
+  void loadPendingHiredCandidates();
+};
+
 const openCreateForm = () => {
   hydrateFormOptions();
   fillCreateForm();
   openModal("modal-contract-form");
   loadContractTemplates();
+  void loadPendingHiredCandidates();
 };
 
 const openRenewForm = (contract) => {
@@ -2718,7 +2959,12 @@ const openRenewPicker = () => {
   state.formMode = "renew";
   state.formBaseContract = null;
   state.selectedEmployee = null;
+  state.selectedCandidateId = null;
+  state.selectedCandidate = null;
 
+  document.getElementById("contractHiredCandidatesSection")?.classList.add("hidden");
+  document.getElementById("contractSelectedCandidateBanner")?.classList.add("hidden");
+  document.getElementById("contractSelectedCandidateBanner")?.classList.remove("flex");
   document.getElementById("contractEmployeeInfoWrap")?.classList.add("hidden");
   document.getElementById("contractCreationWrap")?.classList.add("hidden");
   document.getElementById("contractTypeFieldWrap")?.classList.remove("hidden");
@@ -5813,6 +6059,14 @@ const showRenewalCandidateEmployee = (item) => {
 };
 
 const loadContracts = async (user) => {
+  const activeUser = user || state.currentUser || getCurrentUser();
+  if (state.contractsAbortController) {
+    try {
+      state.contractsAbortController.abort();
+    } catch {}
+  }
+  const abortController = new AbortController();
+  state.contractsAbortController = abortController;
   const sequence = ++state.requestSeq;
   hideNotice();
   renderTableLoading();
@@ -5825,7 +6079,10 @@ const loadContracts = async (user) => {
     if (state.departmentId) params.department_id = state.departmentId;
     if (state.contractType) params.contract_type = state.contractType;
 
-    const response = await api.get("/contracts", { params });
+    const response = await api.get("/contracts", {
+      params,
+      signal: abortController.signal,
+    });
 
     if (sequence !== state.requestSeq) return;
 
@@ -5838,14 +6095,14 @@ const loadContracts = async (user) => {
     state.suggestedCode = payload.suggested_contract_code || state.suggestedCode;
     state.canManage =
       Boolean(payload.can_manage) &&
-      hasPermission("HR.CONTRACT_MANAGE", user) &&
-      hasPermission("HR.PROFILE_MANAGE", user);
-    state.canRenew = canManageContractRenewals(user);
+      hasPermission("HR.CONTRACT_MANAGE", activeUser) &&
+      hasPermission("HR.PROFILE_MANAGE", activeUser);
+    state.canRenew = canManageContractRenewals(activeUser);
     state.canApprove = Boolean(payload.can_approve);
-  state.canSign =
-    Boolean(payload.can_sign) &&
-    String(user?.role_id || "").toUpperCase() === "DIRECTOR";
-    state.currentUser = user;
+    state.canSign =
+      Boolean(payload.can_sign) &&
+      String(activeUser?.role_id || "").toUpperCase() === "DIRECTOR";
+    state.currentUser = activeUser;
 
     renderDepartmentOptions();
     renderTypeOptions();
@@ -5854,7 +6111,7 @@ const loadContracts = async (user) => {
     renderChips();
     renderPermissionControls();
     hydrateFormOptions();
-    renderHeaderBadges(user, state.contracts.length);
+    renderHeaderBadges(activeUser, state.contracts.length);
     applyStatusHeader();
 
     setText(
@@ -5875,11 +6132,22 @@ const loadContracts = async (user) => {
       openContractDetail(hashContractId, "history");
     }
   } catch (error) {
+    if (
+      error?.code === "ERR_CANCELED" ||
+      error?.name === "CanceledError" ||
+      error?.name === "AbortError"
+    ) {
+      return;
+    }
     if (sequence !== state.requestSeq) return;
+    console.error("[contracts] loadContracts error:", error);
 
+    const detail = error?.response?.data?.message || error?.message || "";
     const message =
       error.response?.data?.message ||
-      "Không thể tải danh sách hợp đồng. Vui lòng thử lại.";
+      (detail
+        ? `Không thể tải danh sách hợp đồng (${detail}). Vui lòng thử lại.`
+        : "Không thể tải danh sách hợp đồng. Vui lòng thử lại.");
 
     showNotice(message);
     renderTableError(message);
@@ -5964,7 +6232,9 @@ const submitDraftForm = async (user, { submitForApproval = false } = {}) => {
   const templateId = selectedTemplate?.id ? String(selectedTemplate.id) : "";
   const file = getActiveUploadedFile();
 
-  if (!employeeId) return setFormError("Vui lòng chọn nhân viên ký hợp đồng.", "contractEmployee");
+  if (!employeeId && !state.selectedCandidateId) {
+    return setFormError("Vui lòng chọn người trúng tuyển hoặc nhân viên ký hợp đồng.", "contractEmployee");
+  }
   if (!valueOf("contractEmployeeCode")) {
     return setFormError("Mã nhân viên không được để trống.", "contractEmployeeCode");
   }
@@ -6019,6 +6289,9 @@ const submitDraftForm = async (user, { submitForApproval = false } = {}) => {
   const formData = new FormData();
   const fields = {
     employee_id: employeeId,
+    ...(state.selectedCandidateId
+      ? { candidate_id: String(state.selectedCandidateId) }
+      : {}),
     contract_code: contractCode,
     contract_type: contractType,
     start_date: startDate,
@@ -6060,6 +6333,12 @@ const submitDraftForm = async (user, { submitForApproval = false } = {}) => {
     const createRes = await api.post("/contracts/draft", formData, {
       headers: { "Content-Type": undefined },
     });
+
+    if (state.selectedCandidateId) {
+      state.selectedCandidateId = null;
+      state.selectedCandidate = null;
+      void loadPendingHiredCandidates();
+    }
 
     if (submitForApproval) {
       const createdId = Number(createRes.data?.contract_id || createRes.data?.id);
@@ -6482,6 +6761,37 @@ const bindEvents = (user) => {
     populateEmployeeOptions(event.target.value);
     applyEmployeeSelection("");
   });
+
+  let candidateSearchTimer = null;
+  document.getElementById("hiredCandidateSearch")?.addEventListener("input", (event) => {
+    state.hiredCandidatesSearch = event.target.value || "";
+    window.clearTimeout(candidateSearchTimer);
+    candidateSearchTimer = window.setTimeout(() => {
+      void loadPendingHiredCandidates(state.hiredCandidatesSearch);
+    }, 250);
+  });
+
+  document
+    .getElementById("btnRefreshHiredCandidates")
+    ?.addEventListener("click", () => {
+      void loadPendingHiredCandidates(state.hiredCandidatesSearch);
+    });
+
+  document
+    .getElementById("hiredCandidatesTableBody")
+    ?.addEventListener("click", (event) => {
+      const btn = event.target.closest("[data-select-hired-candidate]");
+      if (!btn) return;
+      const candId = Number(btn.getAttribute("data-select-hired-candidate"));
+      const candidate = (state.hiredCandidates || []).find(
+        (item) => Number(item.id) === candId,
+      );
+      if (candidate) mapCandidateToContractForm(candidate);
+    });
+
+  document
+    .getElementById("btnSwitchHiredCandidate")
+    ?.addEventListener("click", clearSelectedCandidate);
 
   document.getElementById("contractEmployee")?.addEventListener("change", (event) => {
     applyEmployeeSelection(event.target.value);
