@@ -184,7 +184,7 @@ test("cleanupUnverifiedSeedAttendance - chỉ dọn bản ghi seed giả ngày h
   assert.equal(deleteCheckOutLogs.length, 2);
 });
 
-test("resolveAutoPunchAction - chỉ chuyển sang check-out khi đúng ngày hôm nay đã vào ca và chưa tan ca", () => {
+test("resolveAutoPunchAction - ghi nhận lần quét ra cuối cùng theo OVERWRITE_LATEST và khóa khi LOCK_FIRST", () => {
   const today = "2026-12-02";
 
   // Chưa có bản ghi hôm nay -> vào ca
@@ -200,11 +200,29 @@ test("resolveAutoPunchAction - chỉ chuyển sang check-out khi đúng ngày h�
     "check-out",
   );
 
-  // Đúng ngày hôm nay, đã đủ cả vào ca và tan ca -> không tự chuyển tan ca nữa (để báo COMPLETED)
+  // Đúng ngày hôm nay, đã có cả giờ vào và giờ ra:
+  // - Mặc định (OVERWRITE_LATEST): tiếp tục chuyển sang check-out để ghi nhận lần quét ra cuối cùng
   assert.equal(
     resolveAutoPunchAction(
       { work_date: today, check_in: "08:05:00", check_out: "17:30:00" },
       today,
+    ),
+    "check-out",
+  );
+  assert.equal(
+    resolveAutoPunchAction(
+      { work_date: today, check_in: "08:05:00", check_out: "17:30:00" },
+      today,
+      "OVERWRITE_LATEST",
+    ),
+    "check-out",
+  );
+  // - Khi cấu hình LOCK_FIRST: không ghi đè giờ ra đầu tiên (để báo COMPLETED)
+  assert.equal(
+    resolveAutoPunchAction(
+      { work_date: today, check_in: "08:05:00", check_out: "17:30:00" },
+      today,
+      "LOCK_FIRST",
     ),
     "check-in",
   );

@@ -1740,6 +1740,7 @@ const ensureViewMounted = () => {
   const workspace = doc.querySelector("main > div");
   const modalIds = [
     "modal-self-update",
+    "modal-my-contract-view",
     "modal-my-contract-sign",
     "modal-my-contract-revision",
     "modal-my-contract-history",

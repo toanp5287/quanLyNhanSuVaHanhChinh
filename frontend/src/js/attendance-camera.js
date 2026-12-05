@@ -1,4 +1,32 @@
 import { Human } from "@vladmandic/human";
+import {
+  CHECKIN_SPOOF_WARNING,
+  HUMAN_MODEL_BASE_PATH,
+  MIN_ANTISPOOF_SCORE,
+  MIN_LIVENESS_SCORE,
+  checkFaceLiveness,
+  createHumanLivenessFaceConfig,
+} from "./face-liveness-config.js";
+import {
+  CHALLENGE_HOLD_FRAMES,
+  CHALLENGE_MIN_LUMA,
+  CHALLENGE_STEP_TIMEOUT_MS,
+  LIVENESS_CHALLENGE_MESSAGES,
+  LIVENESS_STATES,
+  VIRTUAL_CAMERA_ERROR_MESSAGE,
+  VIRTUAL_CAMERA_KEYWORDS,
+  assertRealCameraStream,
+  computeL2Centroid,
+  createChallengeSequence,
+  getChallengeStepMeta,
+  getLivenessLockoutTracker,
+  isChallengeActionMatched,
+  isNeutralPoseMatched,
+  logLivenessDebug,
+  verifyAntiSwapEmbeddings,
+} from "./face-liveness-challenge.js";
+
+export { MIN_ANTISPOOF_SCORE, MIN_LIVENESS_SCORE };
 
 export const ATTENDANCE_CAMERA_CONFIG = Object.freeze({
   stream: Object.freeze({
@@ -7,21 +35,10 @@ export const ATTENDANCE_CAMERA_CONFIG = Object.freeze({
     frameRate: 30,
     facingMode: "user",
   }),
-  virtualCameraPatterns: Object.freeze([
-    "obs",
-    "virtual",
-    "manycam",
-    "snap camera",
-    "splitcam",
-    "youcam",
-    "camtwist",
-    "vcam",
-    "iriun",
-    "droidcam",
-  ]),
+  virtualCameraPatterns: VIRTUAL_CAMERA_KEYWORDS,
   model: Object.freeze({
     backend: "webgl",
-    modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human/models/",
+    modelBasePath: HUMAN_MODEL_BASE_PATH,
     detectorMaxDetected: 2,
     detectorMinConfidence: 0.75,
   }),
@@ -41,8 +58,8 @@ export const ATTENDANCE_CAMERA_CONFIG = Object.freeze({
   }),
   passive: Object.freeze({
     windowSize: 5,
-    realBlock: 0.55,
-    liveBlock: 0.5,
+    realBlock: MIN_ANTISPOOF_SCORE,
+    liveBlock: MIN_LIVENESS_SCORE,
     hardReal: 0.42,
     hardLive: 0.38,
     hardFrameCount: 3,
@@ -97,8 +114,7 @@ const HUMAN_CONFIG = {
     age: { enabled: false },
     gender: { enabled: false },
     description: { enabled: true, skipFrames: 0, skipTime: 0 },
-    antispoof: { enabled: true, skipFrames: 0, skipTime: 0 },
-    liveness: { enabled: true, skipFrames: 0, skipTime: 0 },
+    ...createHumanLivenessFaceConfig(),
   },
   body: { enabled: false },
   hand: { enabled: false },
@@ -147,13 +163,12 @@ export const openAttendanceCamera = async () => {
     },
     audio: false,
   });
+  assertRealCameraStream(stream);
   const track = stream.getVideoTracks()[0];
-  const label = String(track?.label || "").toLowerCase();
   const deviceId = String(track?.getSettings?.().deviceId || "");
-  const matched = ATTENDANCE_CAMERA_CONFIG.virtualCameraPatterns.find((pattern) => label.includes(pattern));
-  if (matched || !deviceId) {
+  if (!deviceId) {
     stream.getTracks().forEach((item) => item.stop());
-    throw scanError("VIRTUAL_CAMERA", "Không hỗ trợ camera ảo", "ERROR");
+    throw scanError("VIRTUAL_CAMERA", VIRTUAL_CAMERA_ERROR_MESSAGE, "SPOOF_BLOCKED");
   }
   return stream;
 };
@@ -302,7 +317,15 @@ const motionDelta = (signatures) => {
 
 export const runAttendanceFaceScan = async (
   video,
-  { onState = () => {}, onStage = () => {}, onProgress = () => {}, onDebug = () => {}, onChallenge, isActive = () => true } = {},
+  {
+    onState = () => {},
+    onStage = () => {},
+    onProgress = () => {},
+    onDebug = () => {},
+    onChallengeUI = () => {},
+    onChallenge,
+    isActive = () => true,
+  } = {},
 ) => {
   await ensureAttendanceFaceModels();
   const { quality, passive, capture, scan } = ATTENDANCE_CAMERA_CONFIG;
@@ -312,11 +335,78 @@ export const runAttendanceFaceScan = async (
   const snapshotCanvas = document.createElement("canvas");
   snapshotCanvas.width = 160;
   snapshotCanvas.height = 120;
-  const deadline = performance.now() + scan.timeoutMs;
+  const lockout = getLivenessLockoutTracker("attendance-checkin");
+  const initialLockSeconds = lockout.getRemainingSeconds();
+  if (initialLockSeconds > 0) {
+    throw Object.assign(
+      scanError("LIVENESS_LOCKED", LIVENESS_CHALLENGE_MESSAGES.lockoutText(initialLockSeconds), "SPOOF_BLOCKED"),
+      { lockSeconds: initialLockSeconds },
+    );
+  }
+  let deadline = performance.now() + scan.timeoutMs;
   const samples = [];
   let stableSince = 0;
   let lastSampleAt = 0;
+  let phase = LIVENESS_STATES.NEUTRAL_CHECK;
+  let challengeSequence = createChallengeSequence();
+  let holdCount = 0;
+  let neutralEmbedding = null;
+  let challenge1Embedding = null;
+  let stepStartedAt = performance.now();
+  let noticeUntil = 0;
   let lastGate = { gateReason: "Chưa có khuôn mặt", yaw: 0, pitch: 0, roll: 0, heightRatio: 0, boxScore: 0, brightness: 0, whiteRatio: 0, sharpness: 0 };
+  const resetToNeutral = (noticeMessage = null) => {
+    phase = LIVENESS_STATES.NEUTRAL_CHECK;
+    challengeSequence = createChallengeSequence();
+    holdCount = 0;
+    neutralEmbedding = null;
+    challenge1Embedding = null;
+    samples.length = 0;
+    stableSince = 0;
+    lastSampleAt = 0;
+    stepStartedAt = performance.now();
+    deadline = performance.now() + scan.timeoutMs;
+    onProgress(0, capture.windowSize);
+    if (noticeMessage) {
+      noticeUntil = performance.now() + 1400;
+      onState("SPOOF_BLOCKED", noticeMessage);
+      onStage(noticeMessage);
+      onChallengeUI({
+        phase: LIVENESS_STATES.NEUTRAL_CHECK,
+        badge: noticeMessage,
+        message: noticeMessage,
+        tone: "warn",
+      });
+    } else {
+      noticeUntil = 0;
+      onState("SCANNING", LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_HINT);
+      onStage(LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_HINT);
+      onChallengeUI({
+        phase: LIVENESS_STATES.NEUTRAL_CHECK,
+        badge: LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_BADGE,
+        message: LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_HINT,
+        tone: "challenge",
+      });
+    }
+  };
+  const handleLivenessFailure = (noticeMessage) => {
+    const failure = lockout.recordFailure();
+    if (failure.locked) {
+      const lockMsg = LIVENESS_CHALLENGE_MESSAGES.lockoutText(failure.lockSeconds);
+      onState("SPOOF_BLOCKED", lockMsg);
+      onStage(lockMsg);
+      onChallengeUI({
+        phase: LIVENESS_STATES.NEUTRAL_CHECK,
+        badge: lockMsg,
+        message: lockMsg,
+        tone: "warn",
+      });
+      throw Object.assign(scanError("LIVENESS_LOCKED", lockMsg, "SPOOF_BLOCKED"), {
+        lockSeconds: failure.lockSeconds,
+      });
+    }
+    resetToNeutral(noticeMessage);
+  };
   const emitDebug = (extra = {}) => {
     const realValues = samples.map((item) => item.real);
     const liveValues = samples.map((item) => item.live);
@@ -354,11 +444,19 @@ export const runAttendanceFaceScan = async (
     const challenge = response?.data?.data || response?.data || response;
     const challengeToken = challenge?.challengeToken || challenge?.token;
     if (!challengeToken) throw new Error("Phiên xác thực không hợp lệ. Vui lòng quét lại.");
-    onState("SCANNING", "Đứng yên, nhìn thẳng vào camera");
-    onProgress(0, capture.windowSize);
+    resetToNeutral(null);
     emitDebug();
     while (samples.length < capture.windowSize && performance.now() < deadline) {
       if (!isActive()) throw new Error("Đã dừng quét khuôn mặt.");
+      if (
+        phase === LIVENESS_STATES.CHALLENGE_1 &&
+        performance.now() - stepStartedAt >= CHALLENGE_STEP_TIMEOUT_MS
+      ) {
+        handleLivenessFailure(LIVENESS_CHALLENGE_MESSAGES.TIMEOUT);
+        emitDebug({ frozen: false });
+        await sleep(scan.frameIntervalMs);
+        continue;
+      }
       const faces = await detectFaces(video);
       if (faces.length >= 2) {
         lastGate = { ...lastGate, gateReason: "Chỉ 1 người trong khung hình" };
@@ -368,6 +466,136 @@ export const runAttendanceFaceScan = async (
         throw scanError("MULTIPLE_FACES", "Chỉ 1 người trong khung hình", "SPOOF_BLOCKED");
       }
       const face = faces.length === 1 ? faces[0] : null;
+      const yawRad = face?.rotation?.angle?.yaw;
+      if (face) logLivenessDebug(phase, yawRad);
+
+      if (phase !== LIVENESS_STATES.CAPTURE) {
+        const isNeutralPhase = phase === LIVENESS_STATES.NEUTRAL_CHECK;
+        const stepMeta = isNeutralPhase
+          ? {
+              badge: LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_BADGE,
+              message: LIVENESS_CHALLENGE_MESSAGES.NEUTRAL_HINT,
+              type: null,
+            }
+          : getChallengeStepMeta(0, challengeSequence[0]);
+
+        if (!face?.box) {
+          holdCount = 0;
+          lastGate = { ...lastGate, gateReason: "Đưa khuôn mặt vào khung hình" };
+          if (performance.now() >= noticeUntil) {
+            onState("SCANNING", stepMeta.message);
+            onStage(stepMeta.message);
+            onChallengeUI({
+              phase,
+              badge: stepMeta.badge,
+              message: stepMeta.message,
+              tone: "challenge",
+            });
+          }
+          emitDebug({ frozen: false });
+          await sleep(scan.frameIntervalMs);
+          continue;
+        }
+        const metrics = frameMetrics(drawRegion(video, face.box, analysisCanvas), quality.analysisSize);
+        const angle = face.rotation?.angle;
+        lastGate = {
+          ...lastGate,
+          yaw: degrees(yawRad),
+          pitch: degrees(angle?.pitch),
+          roll: degrees(angle?.roll),
+          brightness: metrics.brightness,
+          whiteRatio: metrics.whiteRatio,
+          sharpness: metrics.sharpness,
+          boxScore: Number(face.score) || 0,
+          gateReason: stepMeta.message,
+        };
+        if (metrics.brightness < CHALLENGE_MIN_LUMA) {
+          holdCount = 0;
+          lastGate.gateReason = "Thiếu sáng, vui lòng hướng mặt về nguồn sáng";
+          onState("SCANNING", lastGate.gateReason);
+          onStage(lastGate.gateReason);
+          onChallengeUI({
+            phase,
+            badge: "Thiếu sáng",
+            message: lastGate.gateReason,
+            tone: "warn",
+          });
+          emitDebug({ frozen: false });
+          await sleep(scan.frameIntervalMs);
+          continue;
+        }
+        const matched = isNeutralPhase
+          ? isNeutralPoseMatched(yawRad)
+          : isChallengeActionMatched(stepMeta.type, yawRad);
+        if (!matched) {
+          holdCount = 0;
+          if (performance.now() >= noticeUntil) {
+            onState("SCANNING", stepMeta.message);
+            onStage(stepMeta.message);
+            onChallengeUI({
+              phase,
+              badge: stepMeta.badge,
+              message: stepMeta.message,
+              tone: "challenge",
+            });
+          }
+          emitDebug({ frozen: false });
+          await sleep(scan.frameIntervalMs);
+          continue;
+        }
+        const embedding = Array.from(face.embedding || []);
+        if (embedding.length < capture.embeddingMinLength) {
+          emitDebug({ frozen: false });
+          await sleep(scan.frameIntervalMs);
+          continue;
+        }
+        holdCount += 1;
+        if (holdCount < CHALLENGE_HOLD_FRAMES) {
+          onState("SCANNING", `${stepMeta.message} (${holdCount}/${CHALLENGE_HOLD_FRAMES})`);
+          onChallengeUI({
+            phase,
+            badge: `${stepMeta.badge} (${holdCount}/${CHALLENGE_HOLD_FRAMES})`,
+            message: stepMeta.message,
+            tone: "challenge",
+          });
+          emitDebug({ frozen: false });
+          await sleep(scan.frameIntervalMs);
+          continue;
+        }
+        holdCount = 0;
+        if (phase === LIVENESS_STATES.NEUTRAL_CHECK) {
+          neutralEmbedding = embedding;
+          phase = LIVENESS_STATES.CHALLENGE_1;
+          stepStartedAt = performance.now();
+          const nextMeta = getChallengeStepMeta(0, challengeSequence[0]);
+          onState("SCANNING", nextMeta.message);
+          onStage(nextMeta.message);
+          onChallengeUI({
+            phase,
+            badge: nextMeta.badge,
+            message: nextMeta.message,
+            tone: "challenge",
+          });
+        } else {
+          challenge1Embedding = embedding;
+          phase = LIVENESS_STATES.CAPTURE;
+          samples.length = 0;
+          stableSince = 0;
+          lastSampleAt = 0;
+          deadline = Math.max(deadline, performance.now() + scan.timeoutMs);
+          onState("SCANNING", LIVENESS_CHALLENGE_MESSAGES.CAPTURE_HINT);
+          onStage(LIVENESS_CHALLENGE_MESSAGES.CAPTURE_HINT);
+          onChallengeUI({
+            phase,
+            badge: LIVENESS_CHALLENGE_MESSAGES.CAPTURE_BADGE,
+            message: LIVENESS_CHALLENGE_MESSAGES.CAPTURE_HINT,
+            tone: "capture",
+          });
+        }
+        emitDebug({ frozen: false });
+        await sleep(scan.frameIntervalMs);
+        continue;
+      }
       const gate = face
         ? evaluateQuality(face, video, analysisCanvas)
         : { ok: false, gateReason: "Đưa khuôn mặt vào khung hình", message: "Đưa khuôn mặt vào khung hình", yaw: 0, pitch: 0, roll: 0, heightRatio: 0, boxScore: 0, brightness: 0, whiteRatio: 0, sharpness: 0 };
@@ -383,10 +611,23 @@ export const runAttendanceFaceScan = async (
         await sleep(scan.frameIntervalMs);
         continue;
       }
+      const { real, live, passed } = checkFaceLiveness(face);
+      if (!passed) {
+        samples.length = 0;
+        stableSince = 0;
+        lastSampleAt = 0;
+        lastGate = { ...gate, ok: false, gateReason: CHECKIN_SPOOF_WARNING, message: CHECKIN_SPOOF_WARNING };
+        onState("SPOOF_BLOCKED", CHECKIN_SPOOF_WARNING);
+        onStage(CHECKIN_SPOOF_WARNING);
+        onProgress(0, capture.windowSize);
+        emitDebug({ real: round(real), live: round(live), frozen: false });
+        await sleep(scan.frameIntervalMs);
+        continue;
+      }
       if (!stableSince) stableSince = performance.now();
       if (performance.now() - stableSince < quality.stableMs) {
         onState("SCANNING", "Giữ yên mặt 1 giây");
-        emitDebug({ frozen: false });
+        emitDebug({ real: round(real), live: round(live), frozen: false });
         await sleep(scan.frameIntervalMs);
         continue;
       }
@@ -397,12 +638,10 @@ export const runAttendanceFaceScan = async (
       const embedding = Array.from(face.embedding || []);
       if (embedding.length < capture.embeddingMinLength) {
         onState("SCANNING", "Mô hình đang chuẩn bị, giữ yên mặt 1 giây");
-        emitDebug({ frozen: false });
+        emitDebug({ real: round(real), live: round(live), frozen: false });
         await sleep(scan.frameIntervalMs);
         continue;
       }
-      const real = Number(face.real) || 0;
-      const live = Number(face.live) || 0;
       samples.push({
         real,
         live,
@@ -444,14 +683,31 @@ export const runAttendanceFaceScan = async (
           });
           throw scanError("SPOOF_STATIC_VECTOR", "Phát hiện ảnh tĩnh không hợp lệ", "SPOOF_BLOCKED");
         }
+        const selectedForAntiSwap = capture.sampleIndexes.map((index) => samples[index]).filter(Boolean);
+        const captureCentroid = computeL2Centroid(selectedForAntiSwap.map((item) => item.embedding));
+        const antiSwap = verifyAntiSwapEmbeddings(captureCentroid, [
+          neutralEmbedding,
+          challenge1Embedding,
+        ]);
+        if (!antiSwap.passed) {
+          handleLivenessFailure(LIVENESS_CHALLENGE_MESSAGES.ANTI_SWAP_FAILED);
+          emitDebug({ frozen: false });
+          await sleep(scan.frameIntervalMs);
+          continue;
+        }
+        lockout.reset();
       }
       onState("SCANNING", `Đang kiểm tra sống • ${samples.length}/${capture.windowSize} khung hình`);
       onStage(gate.message);
       onProgress(samples.length, capture.windowSize);
       emitDebug();
     }
-    if (samples.length !== capture.windowSize)
+    if (samples.length !== capture.windowSize) {
+      if (lastGate.gateReason === CHECKIN_SPOOF_WARNING) {
+        throw scanError("SPOOF_DETECTED", CHECKIN_SPOOF_WARNING, "SPOOF_BLOCKED");
+      }
       throw new Error("Không lấy đủ 5 khung hình ổn định. Vui lòng đứng yên và quét lại.");
+    }
     const selected = capture.sampleIndexes.map((index) => samples[index]).filter(Boolean);
     if (selected.length !== 3)
       throw new Error("Không lấy đủ 3 mẫu xác thực. Vui lòng quét lại.");
@@ -504,6 +760,7 @@ export const runAttendanceFaceScan = async (
       snapshot: snapshotCanvas.toDataURL("image/webp", 0.35),
     };
   } finally {
+    onChallengeUI(null);
     analysisCanvas.width = 0;
     analysisCanvas.height = 0;
     snapshotCanvas.width = 0;

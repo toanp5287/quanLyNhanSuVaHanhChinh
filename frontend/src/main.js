@@ -601,6 +601,7 @@ document.addEventListener("click", (event) => {
       "Quản lý ca làm việc": "#/quan-ly-ca-lam",
       "Phân ca làm việc": "#/quan-ly-ca-lam",
       "Làm thêm giờ (OT)": "#/lam-them-gio",
+      "Xin tăng ca (OT)": "#/lam-them-gio",
       "Lịch sử chấm công": "#/lich-su-cham-cong",
       "Tất cả nhân viên": "#/nhan-vien",
       "Nhân viên đang làm": "#/nhan-vien/dang-lam",

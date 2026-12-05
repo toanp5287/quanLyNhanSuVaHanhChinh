@@ -34,6 +34,10 @@ const assertInScope = async (connection, user, caseId) => {
 };
 
 const claimStage = async (connection, user, caseId, stageCode) => {
+  const actorUserId = Number(user?.user_id ?? user?.employee_id ?? 0) || 0;
+  if (!actorUserId) {
+    throw fail("Không xác định được tài khoản người xử lý.", 403);
+  }
   await assertInScope(connection, user, caseId);
   await connection.query(
     `UPDATE contract_renewal_assignments
@@ -58,7 +62,7 @@ const claimStage = async (connection, user, caseId, stageCode) => {
     id: Number(ins.insertId),
     renewal_case_id: caseId,
     stage_code: stageCode,
-    assignee_user_id: Number(user?.user_id ?? user?.employee_id),
+    assignee_user_id: actorUserId,
     assignee_employee_id: Number(user?.employee_id) || null,
     assignment_status: "ASSIGNED",
     is_current: 1,

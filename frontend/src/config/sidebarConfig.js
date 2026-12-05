@@ -49,6 +49,14 @@ export const ESS_FLAT_SIDEBAR_ITEMS = [
     match: ["#/giai-trinh-di-muon"],
   },
   {
+    id: "ess-overtime",
+    label: "Đăng ký tăng ca (OT)",
+    icon: "more_time",
+    href: "#/lam-them-gio",
+    anyPermissions: ["ESS.SELF_PROFILE", "ESS.PROFILE_VIEW"],
+    match: ["#/lam-them-gio"],
+  },
+  {
     id: "ess-requests",
     label: "Đơn từ trực tuyến",
     icon: "note_add",

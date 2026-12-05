@@ -64,6 +64,10 @@ import {
   getSubmitReadiness,
   hasFileUpdateSinceActions,
 } from "./contract-workflow-helpers.js";
+import {
+  lockAndResolveCandidateEmployee,
+  markCandidateContractCreated,
+} from "../hired-candidates/hiredCandidates.service.js";
 
 const CONTRACT_STATUSES = [
   "ACTIVE",
@@ -611,8 +615,11 @@ export const validateContractFilters = (query = {}) => {
 };
 
 export const validateContractPayload = (payload = {}) => {
+  const candidateId = parsePositiveInt(payload.candidate_id);
   const employeeId = parsePositiveInt(payload.employee_id);
-  if (!employeeId) return { error: "Vui lòng chọn nhân viên ký hợp đồng" };
+  if (!employeeId && !candidateId) {
+    return { error: "Vui lòng chọn nhân viên ký hợp đồng" };
+  }
 
   const contractCode = normalizeText(payload.contract_code).slice(0, 50);
   if (!contractCode) return { error: "Mã hợp đồng không được để trống" };
@@ -663,7 +670,8 @@ export const validateContractPayload = (payload = {}) => {
 
   return {
     payload: {
-      employee_id: employeeId,
+      employee_id: employeeId || null,
+      candidate_id: candidateId || null,
       contract_code: contractCode,
       contract_type: contractType,
       start_date: startDate,
@@ -1433,8 +1441,11 @@ const generateFilledContractDocx = async (template, payload) => {
 };
 
 export const validateDraftContractPayload = (payload = {}, file = null) => {
+  const candidateId = parsePositiveInt(payload.candidate_id);
   const employeeId = parsePositiveInt(payload.employee_id);
-  if (!employeeId) return { error: "Vui lòng chọn nhân viên ký hợp đồng" };
+  if (!employeeId && !candidateId) {
+    return { error: "Vui lòng chọn nhân viên ký hợp đồng" };
+  }
 
   const contractCode = normalizeText(payload.contract_code).slice(0, 50);
   if (!contractCode) return { error: "Mã hợp đồng không được để trống" };
@@ -1496,7 +1507,8 @@ export const validateDraftContractPayload = (payload = {}, file = null) => {
 
   return {
     payload: {
-      employee_id: employeeId,
+      employee_id: employeeId || null,
+      candidate_id: candidateId || null,
       contract_code: contractCode,
       contract_type: contractType,
       start_date: startDate,
@@ -2321,13 +2333,191 @@ export const createDraftContract = async (user, payload, file = null) => {
   const internshipBlock = await getInternshipTemplateBlock(payload.contract_type);
   if (internshipBlock) return internshipBlock;
 
+  if (payload.candidate_id) {
+    const [duplicateRows] = await db.query(
+      `SELECT contract_code FROM (
+         SELECT contract_code FROM employment_contracts
+         UNION ALL
+         SELECT contract_code FROM contracts
+       ) AS existing_contracts
+       WHERE contract_code = ?
+       LIMIT 1`,
+      [payload.contract_code],
+    );
+    if (duplicateRows.length) return { duplicateCode: true };
+
+    let template = null;
+    if (payload.creation_method === "FROM_TEMPLATE") {
+      template = await getTemplateById(payload.template_id);
+      if (!template || !template.template_file_path) return { invalidTemplate: true };
+    } else if (file?.path) {
+      const uploadedBuffer = await fs.promises.readFile(file.path).catch(() => null);
+      if (!isDocxBuffer(uploadedBuffer)) return { invalidFile: true };
+    } else {
+      return { invalidFile: true };
+    }
+
+    const createdBy = await resolveActorEmployeeId(user);
+    if (!(await isActiveContractActor(createdBy))) {
+      return {
+        inactiveActor: true,
+        reason: "Người thực hiện không còn trong diện làm việc",
+      };
+    }
+    if (!createdBy) return { missingCreator: true };
+
+    let generatedFile = null;
+    let contractAbsolutePath = null;
+    const toDateOnly = (value) =>
+      value instanceof Date
+        ? value.toISOString().slice(0, 10)
+        : normalizeText(value).slice(0, 10);
+
+    try {
+      const txResult = await runInTransactionWithCleanup(
+        async (connection) => {
+          const resolved = await lockAndResolveCandidateEmployee(
+            connection,
+            payload.candidate_id,
+          );
+          if (resolved.candidateNotFound) {
+            throw Object.assign(new Error("CANDIDATE_NOT_FOUND"), {
+              earlyResult: { candidateNotFound: true },
+            });
+          }
+          if (resolved.candidateAlreadyContracted) {
+            throw Object.assign(new Error("CANDIDATE_ALREADY_CONTRACTED"), {
+              earlyResult: { candidateAlreadyContracted: true },
+            });
+          }
+
+          const employee = resolved.employee;
+          const trustedPayload = {
+            ...payload,
+            employee_id: employee.id,
+            employee_code: payload.employee_code || employee.employee_code || "",
+            employee_name: payload.employee_name || employee.full_name || "",
+            employee_dob: payload.employee_dob || toDateOnly(employee.dob) || "",
+            employee_gender: payload.employee_gender || employee.gender || "",
+            employee_address: payload.employee_address || employee.address || "",
+            employee_phone: payload.employee_phone || employee.phone || "",
+            employee_email: payload.employee_email || employee.email || "",
+            employee_department: payload.employee_department || employee.department_name || "",
+            employee_position: payload.employee_position || employee.position_name || "",
+          };
+
+          if (payload.creation_method === "FROM_TEMPLATE") {
+            generatedFile = await generateFilledContractDocx(template, trustedPayload);
+            if (generatedFile.missingFields) {
+              throw Object.assign(new Error("MISSING_TEMPLATE_FIELDS"), {
+                earlyResult: { missingTemplateFields: generatedFile.missingFields },
+              });
+            }
+          }
+
+          const sourceFile = generatedFile
+            ? {
+                absolutePath: generatedFile.absolutePath,
+                originalName: `${payload.contract_code || "contract"}.docx`,
+                mimeType:
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                size:
+                  generatedFile.size ||
+                  (await fs.promises.stat(generatedFile.absolutePath)).size,
+              }
+            : {
+                absolutePath: file.path,
+                originalName: file.originalname || path.basename(file.path),
+                mimeType:
+                  file.mimetype ||
+                  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                size: file.size || (await fs.promises.stat(file.path)).size,
+              };
+
+          const year = String(new Date().getFullYear());
+          const contractDirectory = path.resolve(CONTRACT_FILE_ROOT, year);
+          await fs.promises.mkdir(contractDirectory, { recursive: true });
+          const storedName = `${crypto.randomUUID()}.docx`;
+          contractAbsolutePath = path.join(contractDirectory, storedName);
+          const contractRelativePath = toStoredRelativePath(contractAbsolutePath);
+          await fs.promises.copyFile(sourceFile.absolutePath, contractAbsolutePath);
+
+          const [insertResult] = await connection.query(
+            `INSERT INTO contracts
+              (contract_code, employee_id, contract_type, start_date, end_date,
+               signed_salary, insurance_salary, status, note, approval_status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, 'DRAFT')`,
+            [
+              payload.contract_code,
+              employee.id,
+              payload.contract_type,
+              payload.start_date,
+              payload.end_date,
+              payload.base_salary,
+              payload.allowance,
+              payload.note || null,
+            ],
+          );
+
+          const contractId = Number(insertResult.insertId);
+
+          await connection.query(
+            `INSERT INTO contract_files
+              (contract_id, version_no, file_name, stored_name, file_path, file_ext,
+               mime_type, file_size, uploaded_by)
+             VALUES (?, 1, ?, ?, ?, 'docx', ?, ?, ?)`,
+            [
+              contractId,
+              sourceFile.originalName,
+              storedName,
+              contractRelativePath,
+              sourceFile.mimeType,
+              sourceFile.size,
+              createdBy,
+            ],
+          );
+
+          await connection.query(
+            `INSERT INTO contract_approval_logs
+              (contract_id, contract_source, actor_id, action, note)
+             VALUES (?, 'CONTRACT', ?, 'CREATE', ?)`,
+            [
+              contractId,
+              createdBy,
+              payload.creation_method === "FROM_TEMPLATE"
+                ? "Tạo bản nháp từ mẫu Word (người trúng tuyển)"
+                : "Tạo bản nháp từ file DOCX upload (người trúng tuyển)",
+            ],
+          );
+
+          await markCandidateContractCreated(connection, {
+            candidateId: payload.candidate_id,
+            contractId,
+            employeeId: employee.id,
+          });
+
+          return { success: true, contract_id: contractId, employee_id: employee.id };
+        },
+        () => (contractAbsolutePath ? [contractAbsolutePath] : []),
+      );
+
+      return txResult;
+    } catch (error) {
+      if (error.earlyResult) return error.earlyResult;
+      if (error.code === "ER_DUP_ENTRY") return { duplicateCode: true };
+      throw error;
+    } finally {
+      await cleanupFiles([file?.path, generatedFile?.absolutePath]);
+    }
+  }
+
   const scope = buildScopeClause(user);
 
   const [employeeRows] = await db.query(
     `SELECT e.id, e.employee_code, e.full_name, e.dob, e.gender, e.address,
             e.phone, e.email,
-            COALESCE(d.department_name, d.name) AS department_name,
-            COALESCE(p.position_name, p.name, p.title) AS position_name
+            d.name AS department_name,
+            p.title AS position_name
      FROM employees e
      LEFT JOIN departments d ON d.id = e.department_id
      LEFT JOIN positions p ON p.id = e.position_id
@@ -2572,40 +2762,10 @@ export const getContractList = async (user, filters = {}) => {
       c.signed_by_company_name,
       c.approver_id,
       DATE_FORMAT(c.approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at,
-      (
-        SELECT COALESCE(
-          NULLIF(TRIM(e3.full_name), ''),
-          (
-            SELECT NULLIF(TRIM(u3.username), '')
-            FROM users u3
-            WHERE u3.employee_id = a.actor_id
-            ORDER BY u3.id ASC
-            LIMIT 1
-          ),
-          CONCAT('ID ', a.actor_id)
-        )
-        FROM (SELECT c.approver_id AS actor_id) a
-        LEFT JOIN employees e3 ON e3.id = a.actor_id
-        LIMIT 1
-      ) AS approver_name,
+      COALESCE(NULLIF(TRIM(e_app.full_name), ''), IF(c.approver_id IS NULL, NULL, CONCAT('ID ', c.approver_id))) AS approver_name,
       c.rejected_by,
       DATE_FORMAT(c.rejected_at, '%Y-%m-%d %H:%i:%s') AS rejected_at,
-      (
-        SELECT COALESCE(
-          NULLIF(TRIM(e5.full_name), ''),
-          (
-            SELECT NULLIF(TRIM(u5.username), '')
-            FROM users u5
-            WHERE u5.employee_id = a5.actor_id
-            ORDER BY u5.id ASC
-            LIMIT 1
-          ),
-          CONCAT('ID ', a5.actor_id)
-        )
-        FROM (SELECT c.rejected_by AS actor_id) a5
-        LEFT JOIN employees e5 ON e5.id = a5.actor_id
-        LIMIT 1
-      ) AS rejected_by_name,
+      COALESCE(NULLIF(TRIM(e_rej.full_name), ''), IF(c.rejected_by IS NULL, NULL, CONCAT('ID ', c.rejected_by))) AS rejected_by_name,
       c.rejection_reason,
       c.revision_request,
       c.note,
@@ -2657,28 +2817,16 @@ export const getContractList = async (user, filters = {}) => {
       ) AS signed_by_name,
       sh.approval_round,
       DATE_FORMAT(sh.submitted_at, '%Y-%m-%d %H:%i:%s') AS submitted_at,
-      (
-        SELECT COALESCE(
-          NULLIF(TRIM(e2.full_name), ''),
-          (
-            SELECT NULLIF(TRIM(u2.username), '')
-            FROM users u2
-            WHERE u2.employee_id = a2.actor_id
-            ORDER BY u2.id ASC
-            LIMIT 1
-          ),
-          CONCAT('ID ', a2.actor_id)
-        )
-        FROM (SELECT sh.submitted_by AS actor_id) a2
-        LEFT JOIN employees e2 ON e2.id = a2.actor_id
-        LIMIT 1
-      ) AS submitted_by_name
+      COALESCE(NULLIF(TRIM(e_sub.full_name), ''), IF(sh.submitted_by IS NULL, NULL, CONCAT('ID ', sh.submitted_by))) AS submitted_by_name
     FROM contracts c
     INNER JOIN employees e ON e.id = c.employee_id
     LEFT JOIN departments d ON d.id = e.department_id
     LEFT JOIN positions p ON p.id = e.position_id
+    LEFT JOIN employees e_app ON e_app.id = c.approver_id
+    LEFT JOIN employees e_rej ON e_rej.id = c.rejected_by
     LEFT JOIN contract_submission_history sh
       ON sh.contract_id = c.id AND sh.status = 'PENDING_APPROVAL'
+    LEFT JOIN employees e_sub ON e_sub.id = sh.submitted_by
     WHERE ${conditions.join(" AND ")}
     ORDER BY
       is_superseded ASC,
@@ -2807,7 +2955,9 @@ const CONTRACT_API_BASE_URL = normalizeBaseUrl(
   "http://localhost:8080",
 );
 const CONTRACT_PUBLIC_API_URL = normalizeBaseUrl(
-  process.env.CONTRACT_PUBLIC_API_URL || CONTRACT_API_BASE_URL,
+  process.env.ONLYOFFICE_INTERNAL_BASE_URL ||
+  process.env.CONTRACT_PUBLIC_API_URL ||
+  CONTRACT_API_BASE_URL,
 );
 const DOC_JWT_SECRET = process.env.ONLYOFFICE_JWT_SECRET || "";
 
@@ -2924,6 +3074,24 @@ const resolveContractFilePath = (storedPath) =>
 
 const resolveOfficialFilePath = (storedPath) =>
   resolveExistingPathWithinRoots(CONTRACT_OFFICIAL_ROOT, storedPath);
+
+const resolveReadableMyContractFile = async (storedPath) => {
+  if (!storedPath) return null;
+  const candidates = [
+    resolveOfficialFilePath(storedPath),
+    resolveContractFilePath(storedPath),
+    resolveExistingPathWithinRoots(UPLOADS_ROOT, storedPath),
+  ].filter(Boolean);
+  for (const candidate of candidates) {
+    try {
+      await fs.promises.access(candidate, fs.constants.R_OK);
+      return candidate;
+    } catch {
+      // try next root
+    }
+  }
+  return null;
+};
 
 const buildContractAccess = (user) => {
   const role = normalizeRoleId(user?.role_id || user?.role);
@@ -3089,10 +3257,10 @@ const findScopedContract = async (user, contractId, executor = db) => {
       e.hire_date,
       e.department_id,
       d.department_code,
-      COALESCE(d.department_name, d.name) AS department_name,
+      d.name AS department_name,
       e.position_id,
       p.position_code,
-      COALESCE(p.position_name, p.name, p.title) AS position_title,
+      p.title AS position_title,
       c.contract_type,
       DATE_FORMAT(c.start_date, '%Y-%m-%d') AS start_date,
       DATE_FORMAT(c.end_date, '%Y-%m-%d') AS end_date,
@@ -3647,7 +3815,22 @@ export const getContractOfficialFile = async (user, contractId, party = null) =>
       : targetParty === "COMPANY"
         ? context.companySignature
         : context.companySignature || context.employeeSignature;
-  if (!signature) return { missingFile: true };
+
+  if (signature?.official_file_path) {
+    const resolvedSignaturePath = await resolveReadableMyContractFile(
+      signature.official_file_path,
+    );
+    if (resolvedSignaturePath) {
+      return {
+        filePath: resolvedSignaturePath,
+        fileName:
+          signature.official_file_name ||
+          `${context.contract.contract_code || "hop-dong"}.pdf`,
+        mimeType: signature.mime_type || "application/pdf",
+        signature,
+      };
+    }
+  }
 
   const [renewalRows] = await db.query(
     `SELECT cf.id, cf.file_path, cf.file_name, cf.mime_type, cf.version_no
@@ -4011,9 +4194,9 @@ export const getMyOfficialContracts = async (user) => {
     ) csem ON csem.contract_id = c.id
     LEFT JOIN contract_signatures cse ON cse.id = csem.emp_sig_id
     WHERE c.employee_id = ?
-      AND COALESCE(c.status, '') NOT IN ('DRAFT', 'CANCELLED')
+      AND COALESCE(c.status, '') <> 'CANCELLED'
       AND (
-        c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'TERMINATED')
+        c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'SIGNED', 'TERMINATED')
         OR c.approval_status IN (
           'PENDING_EMPLOYEE_SIGN',
           'EMPLOYEE_REVISION_REQUESTED',
@@ -4029,8 +4212,6 @@ export const getMyOfficialContracts = async (user) => {
           AND c.revision_request IS NOT NULL
           AND TRIM(c.revision_request) <> ''
         )
-        OR c.approval_status = 'SIGNED'
-        OR c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'SIGNED', 'TERMINATED')
         OR c.superseded_at IS NOT NULL
       )
     ORDER BY
@@ -4133,6 +4314,7 @@ export const getMyOfficialContracts = async (user) => {
           }
           : null;
 
+      const cid = Number(row.id);
       return {
         id: cid,
         contract_code: row.contract_code,
@@ -4277,11 +4459,13 @@ export const getMyOfficialContractFile = async (
             mime_type, version_no, signed_at, signer_name, signature_method
        FROM contract_signatures
       WHERE contract_id = ?
-        AND result = 'SUCCESS'
+        AND result IN ('SUCCESS', 'SIGNED')
         AND official_file_path IS NOT NULL
         AND official_file_name IS NOT NULL
         ${requestedSignatureId ? "AND id = ?" : ""}
-      ORDER BY id DESC
+      ORDER BY
+        CASE WHEN COALESCE(signer_party, 'COMPANY') = 'COMPANY' THEN 0 ELSE 1 END ASC,
+        id DESC
       LIMIT 1`,
     requestedSignatureId ? [contractPk, requestedSignatureId] : [contractPk],
   );
@@ -4309,29 +4493,7 @@ export const getMyOfficialContractFile = async (
     cf = fileRows[0] || null;
   }
 
-  const [rows] = await db.query(
-    `SELECT
-      c.id AS contract_id,
-      c.contract_code,
-      cs.id AS signature_id,
-      cs.official_file_path,
-      cs.official_file_name,
-      cs.mime_type,
-      cs.version_no,
-      cs.signed_at,
-      cs.signer_name,
-      cs.signature_method
-    FROM contracts c
-    INNER JOIN contract_signatures cs ON cs.contract_id = c.id
-    WHERE ${conditions.join(" AND ")}
-    ORDER BY
-      CASE WHEN COALESCE(cs.signer_party, 'COMPANY') = 'COMPANY' THEN 0 ELSE 1 END ASC,
-      cs.id DESC
-    LIMIT 1`,
-    params,
-  );
-  const signatureRow = rows[0];
-  if (!signatureRow) return { notFound: true };
+  if (!sig && !cf) return { missingFile: true };
 
   const hasSigFile = Boolean(sig?.signature_id && sig?.official_file_path);
   const storedPath = hasSigFile ? sig.official_file_path : cf?.renewal_file_path;
@@ -4342,13 +4504,13 @@ export const getMyOfficialContractFile = async (
     filePath,
     fileName: hasSigFile ? sig.official_file_name : cf.renewal_file_name,
     mimeType: hasSigFile ? sig.mime_type : cf.renewal_mime_type,
-    contractId: Number(signatureRow.contract_id),
-    contractCode: signatureRow.contract_code,
+    contractId: Number(row.contract_id),
+    contractCode: row.contract_code,
     signature: {
       id: Number(sig?.signature_id || cf?.renewal_file_id),
       version_no: Number((hasSigFile ? sig.version_no : cf?.renewal_version_no) || 1),
-      signed_at: sig?.signed_at || signatureRow.contract_signed_at || null,
-      signer_name: sig?.signer_name || signatureRow.signed_by_company_name || null,
+      signed_at: sig?.signed_at || row.contract_signed_at || null,
+      signer_name: sig?.signer_name || row.signed_by_company_name || null,
       signature_method: sig?.signature_method || "RENEWAL_ARCHIVE",
     },
   };
@@ -6683,83 +6845,94 @@ export const getContractSummary = async (user, filters = {}) => {
   };
 };
 
+const filterOptionsCache = new Map();
+const FILTER_OPTIONS_CACHE_TTL_MS = 15000;
+
 export const getContractFilterOptions = async (user, canManage) => {
-  const [departments] = await db.query(
-    `SELECT id, department_code, name
-     FROM departments
-     ORDER BY name ASC`,
-  );
-
-  const [types] = await db.query(
-    `SELECT DISTINCT contract_type
-     FROM contracts
-     ORDER BY contract_type ASC`,
-  );
-
-  let employees = [];
-  let renewableContracts = [];
-
-  if (canManage) {
-    const scope = buildScopeClause(user);
-
-    const [employeeRows] = await db.query(
-      `SELECT
-         e.id,
-         e.employee_code,
-         e.full_name,
-         e.gender,
-         DATE_FORMAT(e.dob, '%Y-%m-%d') AS dob,
-         e.address,
-         e.phone,
-         e.email,
-         e.work_status,
-         e.base_salary,
-         e.insurance_salary,
-         e.department_id,
-         COALESCE(d.department_code, d.dept_code) AS department_code,
-         COALESCE(d.department_name, d.name) AS department_name,
-         e.position_id,
-         COALESCE(p.position_code, p.pos_code) AS position_code,
-         COALESCE(p.position_name, p.name, p.title) AS position_title
-       FROM employees e
-       LEFT JOIN departments d ON d.id = e.department_id
-       LEFT JOIN positions p ON p.id = e.position_id
-       WHERE ${scope.clause}
-       ORDER BY e.employee_code ASC`,
-      scope.params,
-    );
-
-    employees = employeeRows;
-
-    const [contractRows] = await db.query(
-      `SELECT
-        c.id,
-        c.contract_code,
-        c.employee_id,
-        e.employee_code,
-        e.full_name,
-        c.contract_type,
-        DATE_FORMAT(c.start_date, '%Y-%m-%d') AS start_date,
-        DATE_FORMAT(c.end_date, '%Y-%m-%d') AS end_date,
-        c.signed_salary,
-        c.insurance_salary,
-        c.status
-      FROM contracts c
-      INNER JOIN employees e ON e.id = c.employee_id
-      WHERE ${scope.clause} AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED') AND ${NOT_RENEWED_EXPIRING_SQL}
-      ORDER BY c.end_date IS NULL ASC, c.end_date ASC, e.employee_code ASC`,
-      scope.params,
-    );
-
-    renewableContracts = contractRows;
+  const scope = canManage ? buildScopeClause(user) : { clause: "1=1", params: [] };
+  const cacheKey = `${canManage ? "M" : "V"}:${scope.clause}:${JSON.stringify(scope.params)}`;
+  const cached = filterOptionsCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < FILTER_OPTIONS_CACHE_TTL_MS) {
+    return cached.data;
   }
 
-  return {
+  const queries = [
+    db.query(
+      `SELECT id, department_code, name
+       FROM departments
+       ORDER BY name ASC`,
+    ),
+    db.query(
+      `SELECT DISTINCT contract_type
+       FROM contracts
+       ORDER BY contract_type ASC`,
+    ),
+  ];
+
+  if (canManage) {
+    queries.push(
+      db.query(
+        `SELECT
+           e.id,
+           e.employee_code,
+           e.full_name,
+           e.gender,
+           DATE_FORMAT(e.dob, '%Y-%m-%d') AS dob,
+           e.address,
+           e.phone,
+           e.email,
+           e.work_status,
+           e.base_salary,
+           e.insurance_salary,
+           e.department_id,
+           d.department_code AS department_code,
+           d.name AS department_name,
+           e.position_id,
+           p.position_code AS position_code,
+           p.title AS position_title
+         FROM employees e
+         LEFT JOIN departments d ON d.id = e.department_id
+         LEFT JOIN positions p ON p.id = e.position_id
+         WHERE ${scope.clause}
+         ORDER BY e.employee_code ASC`,
+        scope.params,
+      ),
+      db.query(
+        `SELECT
+          c.id,
+          c.contract_code,
+          c.employee_id,
+          e.employee_code,
+          e.full_name,
+          c.contract_type,
+          DATE_FORMAT(c.start_date, '%Y-%m-%d') AS start_date,
+          DATE_FORMAT(c.end_date, '%Y-%m-%d') AS end_date,
+          c.signed_salary,
+          c.insurance_salary,
+          c.status
+        FROM contracts c
+        INNER JOIN employees e ON e.id = c.employee_id
+        WHERE ${scope.clause} AND c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED') AND ${NOT_RENEWED_EXPIRING_SQL}
+        ORDER BY c.end_date IS NULL ASC, c.end_date ASC, e.employee_code ASC`,
+        scope.params,
+      ),
+    );
+  }
+
+  const results = await Promise.all(queries);
+  const departments = results[0][0] || [];
+  const types = results[1][0] || [];
+  const employees = canManage ? results[2][0] || [] : [];
+  const renewableContracts = canManage ? results[3][0] || [] : [];
+
+  const data = {
     departments,
     contract_types: types.map((row) => row.contract_type),
     employees,
     renewable_contracts: renewableContracts,
   };
+  filterOptionsCache.set(cacheKey, { at: Date.now(), data });
+  return data;
 };
 
 export const getSuggestedContractCode = async () => {
@@ -6786,15 +6959,18 @@ export const createContract = async (user, payload) => {
     };
   }
 
-  const [employeeRows] = await db.query(
-    `SELECT e.id, e.employee_code, e.full_name
-     FROM employees e
-     WHERE ${scope.clause} AND e.id = ?
-     LIMIT 1`,
-    [...scope.params, payload.employee_id],
-  );
+  let employeeRows = [];
+  if (!payload.candidate_id) {
+    [employeeRows] = await db.query(
+      `SELECT e.id, e.employee_code, e.full_name
+       FROM employees e
+       WHERE ${scope.clause} AND e.id = ?
+       LIMIT 1`,
+      [...scope.params, payload.employee_id],
+    );
 
-  if (!employeeRows.length) return { notFound: true };
+    if (!employeeRows.length) return { notFound: true };
+  }
 
   const [duplicateRows] = await db.query(
     "SELECT id FROM contracts WHERE contract_code = ? LIMIT 1",
@@ -6803,7 +6979,7 @@ export const createContract = async (user, payload) => {
 
   if (duplicateRows.length) return { duplicateCode: true };
 
-  if (payload.replaces_contract_id) {
+  if (payload.replaces_contract_id && payload.employee_id) {
     const [baseRows] = await db.query(
       "SELECT id FROM contracts WHERE id = ? AND employee_id = ? LIMIT 1",
       [payload.replaces_contract_id, payload.employee_id],
@@ -6817,6 +6993,26 @@ export const createContract = async (user, payload) => {
   try {
     await connection.beginTransaction();
 
+    let resolvedEmployeeId = payload.employee_id;
+    let resolvedEmployee = employeeRows[0] || null;
+
+    if (payload.candidate_id) {
+      const resolved = await lockAndResolveCandidateEmployee(
+        connection,
+        payload.candidate_id,
+      );
+      if (resolved.candidateNotFound) {
+        await connection.rollback();
+        return { candidateNotFound: true };
+      }
+      if (resolved.candidateAlreadyContracted) {
+        await connection.rollback();
+        return { candidateAlreadyContracted: true };
+      }
+      resolvedEmployeeId = resolved.employee.id;
+      resolvedEmployee = resolved.employee;
+    }
+
     const [insertResult] = await connection.query(
       `INSERT INTO contracts
         (contract_code, employee_id, contract_type, start_date, end_date,
@@ -6824,7 +7020,7 @@ export const createContract = async (user, payload) => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         payload.contract_code,
-        payload.employee_id,
+        resolvedEmployeeId,
         payload.contract_type,
         payload.start_date,
         payload.end_date,
@@ -6840,7 +7036,7 @@ export const createContract = async (user, payload) => {
         `UPDATE contracts
          SET status = 'TERMINATED', superseded_at = NOW(), actual_end_reason = 'RENEWED'
          WHERE id = ? AND employee_id = ? AND status <> 'TERMINATED'`,
-        [payload.replaces_contract_id, payload.employee_id],
+        [payload.replaces_contract_id, resolvedEmployeeId],
       );
     }
 
@@ -6854,12 +7050,20 @@ export const createContract = async (user, payload) => {
       );
     }
 
+    if (payload.candidate_id) {
+      await markCandidateContractCreated(connection, {
+        candidateId: payload.candidate_id,
+        contractId,
+        employeeId: resolvedEmployeeId,
+      });
+    }
+
     await connection.commit();
 
     return {
       success: true,
       contract_id: contractId,
-      employee: employeeRows[0],
+      employee: resolvedEmployee,
     };
   } catch (error) {
     await connection.rollback();

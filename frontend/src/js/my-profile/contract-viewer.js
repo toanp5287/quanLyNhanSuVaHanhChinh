@@ -1,6 +1,12 @@
 import api from "../../services/api.js";
-import { state } from "./constants.js";
-import { escapeHtml, formatDate, showToast } from "./format.js";
+import { CONTRACT_STATUS, CONTRACT_TYPE_LABELS, state } from "./constants.js";
+import {
+  escapeHtml,
+  formatCurrency,
+  formatDate,
+  showToast,
+  statusBadge,
+} from "./format.js";
 
 const destroyMyContractViewer = () => {
   const viewer = state.contractViewer;
@@ -26,6 +32,55 @@ const destroyMyContractViewer = () => {
   };
 };
 
+const buildContractInfoSummaryHtml = (contract) => {
+  if (!contract) return "";
+  const typeLabel =
+    CONTRACT_TYPE_LABELS[String(contract.contract_type || "").trim().toUpperCase()] ||
+    contract.contract_type ||
+    "—";
+  const statusKey =
+    contract.approval_status === "SIGNED" ? "SIGNED" : contract.status;
+  const signedDate = formatDate(contract.official?.signed_at || contract.signed_at);
+  const periodText = `${formatDate(contract.start_date)} → ${contract.end_date ? formatDate(contract.end_date) : "Không xác định thời hạn"}`;
+  return `
+    <div class="mb-3 rounded-lg border border-surface-variant bg-surface-container-low p-3 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 mb-2 border-b border-surface-variant/70">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-bold text-on-surface">Thông tin chi tiết hợp đồng</span>
+          ${statusBadge(CONTRACT_STATUS, statusKey)}
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" data-viewer-download-format="pdf" class="h-7 px-2.5 rounded bg-primary text-on-primary font-semibold inline-flex items-center gap-1 hover:opacity-90">
+            <span class="material-symbols-outlined text-[15px]">picture_as_pdf</span>Tải PDF
+          </button>
+          <button type="button" data-viewer-download-format="docx" class="h-7 px-2.5 rounded border border-primary/40 bg-primary/5 text-primary font-semibold inline-flex items-center gap-1 hover:bg-primary/10">
+            <span class="material-symbols-outlined text-[15px]">description</span>Tải Word
+          </button>
+        </div>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-2 text-on-surface-variant">
+        <div><div>Mã hợp đồng</div><div class="font-mono font-bold text-on-surface mt-0.5">${escapeHtml(contract.contract_code || "—")}</div></div>
+        <div><div>Loại hợp đồng</div><div class="font-semibold text-on-surface mt-0.5">${escapeHtml(typeLabel)}</div></div>
+        <div><div>Thời hạn hợp đồng</div><div class="font-semibold text-on-surface mt-0.5">${escapeHtml(periodText)}</div></div>
+        <div><div>Ngày ký / Hiệu lực</div><div class="font-semibold text-on-surface mt-0.5">${escapeHtml(signedDate !== "—" ? signedDate : formatDate(contract.effective_date || contract.start_date))}</div></div>
+        <div><div>Lương ký HĐ</div><div class="font-bold text-primary mt-0.5">${escapeHtml(formatCurrency(contract.signed_salary))}</div></div>
+        <div><div>Lương đóng BHXH</div><div class="font-semibold text-on-surface mt-0.5">${escapeHtml(formatCurrency(contract.insurance_salary))}</div></div>
+        <div class="col-span-2"><div>Ghi chú</div><div class="text-on-surface mt-0.5">${escapeHtml(contract.note || "—")}</div></div>
+      </div>
+    </div>
+  `;
+};
+
+const bindViewerDownloadButtons = (body, contract) => {
+  if (!body || !contract) return;
+  body.querySelectorAll("[data-viewer-download-format]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const fmt = btn.getAttribute("data-viewer-download-format") || "pdf";
+      void downloadMyContractFile(contract.id, fmt, btn);
+    });
+  });
+};
+
 const renderMyContractViewer = () => {
   const viewer = state.contractViewer;
   const title = document.getElementById("myContractViewerTitle");
@@ -43,22 +98,28 @@ const renderMyContractViewer = () => {
     : "—";
   if (downloadButton) downloadButton.disabled = !contract;
 
+  const infoSummaryHtml = buildContractInfoSummaryHtml(contract);
+
   if (viewer.loading) {
-    body.innerHTML = `<div class="flex h-full min-h-[320px] items-center justify-center gap-2 text-on-surface-variant font-body-sm text-body-sm"><span class="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>Đang tải trình xem tài liệu...</div>`;
+    body.innerHTML = `${infoSummaryHtml}<div class="flex h-full min-h-[320px] items-center justify-center gap-2 text-on-surface-variant font-body-sm text-body-sm"><span class="material-symbols-outlined animate-spin text-[20px]">progress_activity</span>Đang tải trình xem tài liệu...</div>`;
+    bindViewerDownloadButtons(body, contract);
     return;
   }
 
   if (viewer.error) {
-    body.innerHTML = `<div class="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 p-space-md text-center"><span class="material-symbols-outlined text-[30px] text-outline">error</span><p class="font-body-sm text-body-sm text-error">${escapeHtml(viewer.error)}</p><button class="h-9 px-space-md rounded bg-primary text-on-primary font-label-md text-label-md" type="button" data-retry-my-contract-view>Thử lại</button></div>`;
+    body.innerHTML = `${infoSummaryHtml}<div class="flex h-full min-h-[320px] flex-col items-center justify-center gap-2 p-space-md text-center"><span class="material-symbols-outlined text-[30px] text-outline">error</span><p class="font-body-sm text-body-sm text-error">${escapeHtml(viewer.error)}</p><button class="h-9 px-space-md rounded bg-primary text-on-primary font-label-md text-label-md" type="button" data-retry-my-contract-view>Thử lại</button></div>`;
+    bindViewerDownloadButtons(body, contract);
     return;
   }
 
   if (viewer.type === "pdf" || viewer.type === "html") {
-    body.innerHTML = `<iframe class="w-full h-[68vh] min-h-[460px] border-0 rounded" title="Xem hợp đồng" src="${escapeHtml(viewer.objectUrl || "")}"></iframe>`;
+    body.innerHTML = `${infoSummaryHtml}<iframe class="w-full h-[64vh] min-h-[440px] border border-surface-variant rounded bg-white" title="Xem hợp đồng" src="${escapeHtml(viewer.objectUrl || "")}"></iframe>`;
+    bindViewerDownloadButtons(body, contract);
     return;
   }
 
-  body.innerHTML = `<div id="myContractOnlyOfficeViewer" class="w-full h-full min-h-[420px]"></div>`;
+  body.innerHTML = `${infoSummaryHtml}<div id="myContractOnlyOfficeViewer" class="w-full h-full min-h-[420px]"></div>`;
+  bindViewerDownloadButtons(body, contract);
 };
 
 let myContractOnlyOfficeScriptPromise = null;

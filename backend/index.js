@@ -27,6 +27,7 @@ import routerLateExplanation, {
 } from "./src/routes/lateExplanation.routes.js";
 import routerEvaluation from "./src/routes/evaluation.router.js";
 import routerWorkProjects from "./src/routes/work-projects.router.js";
+import routerHiredCandidates from "./src/routes/hired-candidates.router.js";
 import { startLateExplanationSlaJobs } from "./src/jobs/lateExplanationSla.job.js";
 import connectMysql from "./src/config/database.js";
 import { ensureAttendancePayrollMonthSchema } from "./src/utils/monthLock.js";
@@ -105,6 +106,8 @@ app.use("/evaluations", routerEvaluation);
 app.use("/api/evaluations", routerEvaluation);
 app.use("/work-projects", routerWorkProjects);
 app.use("/api/work-projects", routerWorkProjects);
+app.use("/hired-candidates", routerHiredCandidates);
+app.use("/api/hired-candidates", routerHiredCandidates);
 
 let server;
 let shuttingDown = false;

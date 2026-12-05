@@ -10,6 +10,7 @@ import {
   deleteWorkShift,
   formatScanWindowLabel,
   getAttendanceDetail,
+  getEmployeeMonthlyAttendanceDetail,
   getMyAttendanceHistory,
   getTodayStatus,
   listAttendanceByDate,
@@ -219,6 +220,19 @@ export const attendanceDetail = async (req, res) => {
     return res.status(200).json({ success: true, data });
   } catch (error) {
     return respondError(res, error, "Không thể tải chi tiết chấm công");
+  }
+};
+
+export const attendanceMonthlyDetail = async (req, res) => {
+  try {
+    const data = await getEmployeeMonthlyAttendanceDetail(
+      Number(req.query?.employee_id),
+      req.query?.month,
+      req.user,
+    );
+    return res.status(200).json({ success: true, data });
+  } catch (error) {
+    return respondError(res, error, "Không thể tải chi tiết chấm công tháng");
   }
 };
 

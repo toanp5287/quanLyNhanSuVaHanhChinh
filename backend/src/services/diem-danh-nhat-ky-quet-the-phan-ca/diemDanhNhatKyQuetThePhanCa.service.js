@@ -156,8 +156,12 @@ const ensureWorkShiftSchema = async () => {
         ["grace_period_minutes", "INT NOT NULL DEFAULT 15"],
         ["is_active", "TINYINT(1) NOT NULL DEFAULT 1"],
       ];
-      for (const [column, definition] of definitions) {
-        if (await hasColumn(db, "work_shifts", column)) continue;
+      const existingFlags = await Promise.all(
+        definitions.map(([column]) => hasColumn(db, "work_shifts", column)),
+      );
+      for (let i = 0; i < definitions.length; i++) {
+        if (existingFlags[i]) continue;
+        const [column, definition] = definitions[i];
         await db.query(
           `ALTER TABLE work_shifts ADD COLUMN ${column} ${definition}`,
         );
@@ -181,15 +185,13 @@ const ensureWorkShiftSchema = async () => {
       throw error;
     });
   }
-  await workShiftSchemaPromise;
-  await ensureAttendancePolicySchema();
+  await Promise.all([workShiftSchemaPromise, ensureAttendancePolicySchema()]);
   if (!seedAttendanceCleanupPromise) {
     seedAttendanceCleanupPromise = cleanupUnverifiedSeedAttendance(db).catch((error) => {
       seedAttendanceCleanupPromise = null;
       console.warn("Cảnh báo cleanupUnverifiedSeedAttendance:", error?.message || error);
     });
   }
-  await seedAttendanceCleanupPromise;
 };
 
 export const cleanupUnverifiedSeedAttendance = async (connection = db) => {
@@ -473,19 +475,97 @@ export const extractVectors = (rawDescriptor) => {
   if (!stored) return [];
   return [...stored.samples, stored.centroid];
 };
+const storedFaceVectorCache = new Map();
+const MAX_STORED_FACE_CACHE_SIZE = 5000;
+
+const toNormalizedFloat32 = (vec) => {
+  if (!vec || !vec.length || vec.length > 4096) return null;
+  const len = vec.length;
+  const out = new Float32Array(len);
+  let sumSq = 0;
+  for (let i = 0; i < len; i += 1) {
+    const v = vec[i];
+    if (typeof v !== "number" || !Number.isFinite(v)) return null;
+    out[i] = v;
+    sumSq += v * v;
+  }
+  const norm = Math.sqrt(sumSq);
+  if (!Number.isFinite(norm) || norm < 1e-10) return null;
+  const invNorm = 1 / norm;
+  for (let i = 0; i < len; i += 1) {
+    out[i] *= invNorm;
+  }
+  return out;
+};
+
+const dotNormalized = (a, b) => {
+  if (!a || !b || a.length !== b.length) return -1;
+  let sum = 0;
+  for (let i = 0, len = a.length; i < len; i += 1) {
+    sum += a[i] * b[i];
+  }
+  if (!Number.isFinite(sum)) return -1;
+  return sum > 1 ? 1 : sum < -1 ? -1 : sum;
+};
+
+const getCachedStoredFaceVectors = (employee) => {
+  const rawDescriptor = employee?.face_descriptor;
+  if (!rawDescriptor) return null;
+  const cacheKey = employee?.id != null ? String(employee.id) : null;
+  if (cacheKey && typeof rawDescriptor === "string") {
+    const cached = storedFaceVectorCache.get(cacheKey);
+    if (cached && cached.raw === rawDescriptor) {
+      return cached.parsed;
+    }
+  }
+  const stored = parseStoredFaceData(rawDescriptor);
+  if (!stored) return null;
+  const centroid = toNormalizedFloat32(stored.centroid);
+  if (!centroid) return null;
+  const samples = [];
+  for (const s of stored.samples) {
+    const f32 = toNormalizedFloat32(s);
+    if (f32 && f32.length === centroid.length) samples.push(f32);
+  }
+  const parsed = { centroid, samples, vectors: [centroid, ...samples] };
+  if (cacheKey && typeof rawDescriptor === "string") {
+    if (storedFaceVectorCache.size >= MAX_STORED_FACE_CACHE_SIZE) {
+      storedFaceVectorCache.clear();
+    }
+    storedFaceVectorCache.set(cacheKey, { raw: rawDescriptor, parsed });
+  }
+  return parsed;
+};
+
 export const findDuplicateFace = (
   incomingVectors,
   employees,
   threshold = DUPLICATE_FACE_THRESHOLD,
 ) => {
+  const incomingF32 = [];
+  for (const vec of incomingVectors || []) {
+    const f32 = toNormalizedFloat32(vec);
+    if (f32) incomingF32.push(f32);
+  }
+  if (!incomingF32.length) {
+    return {
+      isDuplicate: false,
+      bestMatchScore: 0,
+      matchedEmployeeId: null,
+      matchedEmployee: null,
+      thresholdUsed: threshold,
+    };
+  }
   let best = null;
-  for (const employee of employees || []) {
-    const existingVectors = extractVectors(employee.face_descriptor);
-    for (const incoming of incomingVectors || []) {
-      for (const existing of existingVectors) {
-        const score = cosineSimilarity(incoming, existing);
-        if (!Number.isFinite(score)) continue;
+  outer: for (const employee of employees || []) {
+    const stored = getCachedStoredFaceVectors(employee);
+    if (!stored) continue;
+    for (const incoming of incomingF32) {
+      for (const existing of stored.vectors) {
+        const score = dotNormalized(incoming, existing);
+        if (score < 0) continue;
         if (!best || score > best.score) best = { employee, score };
+        if (score >= threshold) break outer;
       }
     }
   }
@@ -504,23 +584,32 @@ export const evaluateEnrollmentDuplicate = (
   employees,
   config = FACE_ENROLLMENT_CONFIG,
 ) => {
-  const centroid = l2Normalize(incomingCentroid);
-  const samples = Array.isArray(incomingSamples) ? incomingSamples.map(l2Normalize) : [];
+  const centroid = toNormalizedFloat32(incomingCentroid);
+  const samples = Array.isArray(incomingSamples)
+    ? incomingSamples.map(toNormalizedFloat32).filter(Boolean)
+    : [];
   const incomingVectors = samples.length ? [centroid, ...samples] : [centroid];
   const threshold = Number(
     config?.duplicateThreshold ?? config?.duplicateHardThreshold ?? 0.64,
   );
   let best = null;
   for (const employee of employees || []) {
-    const stored = parseStoredFaceData(employee.face_descriptor);
+    const stored = getCachedStoredFaceVectors(employee);
     if (!stored) continue;
-    const storedVectors = [stored.centroid, ...stored.samples];
-    const centroidScore = cosineSimilarity(centroid, stored.centroid);
+    const centroidScore = dotNormalized(centroid, stored.centroid);
     let maxScore = centroidScore;
-    for (const incoming of incomingVectors) {
-      for (const existing of storedVectors) {
-        const sim = cosineSimilarity(incoming, existing);
-        if (Number.isFinite(sim) && sim > maxScore) maxScore = sim;
+    if (maxScore < threshold) {
+      for (let i = 0; i < incomingVectors.length; i += 1) {
+        const incoming = incomingVectors[i];
+        const startJ = i === 0 ? 1 : 0;
+        for (let j = startJ; j < stored.vectors.length; j += 1) {
+          const sim = dotNormalized(incoming, stored.vectors[j]);
+          if (sim > maxScore) {
+            maxScore = sim;
+            if (maxScore >= threshold) break;
+          }
+        }
+        if (maxScore >= threshold) break;
       }
     }
     if (!Number.isFinite(maxScore)) continue;
@@ -532,6 +621,7 @@ export const evaluateEnrollmentDuplicate = (
         comparedSamples: samples.length,
       };
     }
+    if (maxScore >= threshold) break;
   }
   const bestMatchScore = best?.score ?? 0;
   const isDuplicate = bestMatchScore >= threshold;
@@ -777,6 +867,14 @@ const toMinutes = (value) => {
     .map(Number);
   if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
   return hour * 60 + minute;
+};
+const toSeconds = (value) => {
+  if (value === null || value === undefined || value === "") return null;
+  const parts = String(value).split(":").map(Number);
+  const [hour, minute] = parts;
+  const second = Number.isFinite(parts[2]) ? parts[2] : 0;
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return null;
+  return hour * 3600 + minute * 60 + second;
 };
 const formatTime = (minutes) => {
   const safe = Math.max(0, Math.min(1439, Math.round(minutes)));
@@ -2035,15 +2133,19 @@ const assertNoDoublePunch = async (employeeId, now, connection) => {
   return null;
 };
 
-export const resolveAutoPunchAction = (todayAttendance, expectedDate = null) => {
+export const resolveAutoPunchAction = (
+  todayAttendance,
+  expectedDate = null,
+  checkoutRepeatPolicy = "OVERWRITE_LATEST",
+) => {
   if (!todayAttendance) return "check-in";
   if (expectedDate) {
     const rowDate = formatDateOnly(todayAttendance.work_date);
     if (rowDate && rowDate !== expectedDate) return "check-in";
   }
-  return todayAttendance.check_in && !todayAttendance.check_out
-    ? "check-out"
-    : "check-in";
+  if (!todayAttendance.check_in) return "check-in";
+  if (!todayAttendance.check_out) return "check-out";
+  return checkoutRepeatPolicy === "LOCK_FIRST" ? "check-in" : "check-out";
 };
 
 const checkInInternal = async (employeeId, account, meta, connection) => {
@@ -2117,18 +2219,19 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
     return { error: "NO_CHECK_IN_FOUND" };
   }
   const config = await getKioskConfig(connection);
-  if (existing.check_out) {
+  const previousCheckOut = existing.check_out || null;
+  if (previousCheckOut) {
     if (config.checkout_repeat_policy === "LOCK_FIRST")
       return {
         error: "ALREADY_CHECKED_OUT",
         log: legacyLog(existing, "FACE_ID"),
       };
-    const storedOutMinutes = toMinutes(existing.check_out);
-    const scanMinutes = toMinutes(now.now_time);
+    const storedOutSeconds = toSeconds(previousCheckOut);
+    const scanSeconds = toSeconds(now.now_time);
     if (
-      storedOutMinutes !== null &&
-      scanMinutes !== null &&
-      scanMinutes <= storedOutMinutes
+      storedOutSeconds !== null &&
+      scanSeconds !== null &&
+      scanSeconds <= storedOutSeconds
     )
       return {
         error: "ALREADY_CHECKED_OUT",
@@ -2172,7 +2275,14 @@ const checkOutInternal = async (employeeId, account, meta, connection) => {
   await recalculateDailyAttendance(connection, employeeId, attendanceDate);
   await recalculateEmployeeMonth(connection, employeeId, targetMonth);
   const final = await getAttendanceForDate(employeeId, attendanceDate, connection);
-  return { log: legacyLog(final, "FACE_ID"), shift, account, work_date: attendanceDate };
+  return {
+    log: legacyLog(final, "FACE_ID"),
+    shift,
+    account,
+    work_date: attendanceDate,
+    updated_checkout: Boolean(previousCheckOut),
+    previous_check_out: previousCheckOut,
+  };
 };
 
 const recordSelfAttendance = async (
@@ -2301,7 +2411,8 @@ export const kioskAttendance = async (
 ) => {
   if (!["check-in", "check-out", "auto"].includes(action))
     throw attendanceError("Thao tác chấm công không hợp lệ");
-  const aiConfig = (await getKioskConfig()).ai_config;
+  const kioskConfig = await getKioskConfig();
+  const aiConfig = kioskConfig.ai_config;
   const verification = prepareAttendanceVerification({
     ...(attendancePayload || {}),
     embeddings: values,
@@ -2323,7 +2434,11 @@ export const kioskAttendance = async (
   if (action === "auto") {
     const today = await serverDate();
     const current = await getAttendanceForDate(match.employee.id, today);
-    resolvedAction = resolveAutoPunchAction(current, today);
+    resolvedAction = resolveAutoPunchAction(
+      current,
+      today,
+      kioskConfig.checkout_repeat_policy,
+    );
   }
   const result = await recordSelfAttendance(
     match.employee.id,
@@ -2409,6 +2524,11 @@ export const kioskAttendance = async (
     log: result.log,
     shift: shiftWithAllowedLimit(result.shift),
     action: resolvedAction,
+    updated_checkout: Boolean(result.updated_checkout),
+    previous_check_out: result.previous_check_out || null,
+    ...(result.updated_checkout
+      ? { message: "Cập nhật giờ tan ca mới nhất thành công" }
+      : {}),
   };
 };
 
@@ -2460,26 +2580,36 @@ export const listAttendanceByDate = async (date, user) => {
                a.status AS raw_status, a.late_minutes, a.early_leave_minutes,
                a.note, ${withUser ? "a.user_id, u.username" : "NULL AS user_id, NULL AS username"},
               COALESCE(mt.status, 'OPEN') AS month_status,
-              (SELECT MAX(lr.paid_workday > 0) FROM leave_requests lr
-                WHERE lr.employee_id = e.id AND lr.status = 'APPROVED'
-                  AND lr.work_date = ?) AS leave_paid,
-              (SELECT COUNT(*) FROM attendance_logs al
-                WHERE al.employee_id = e.id
-                  AND DATE_FORMAT(al.scan_time, '%Y-%m-%d') = ?
-                  AND al.scan_type = 'CHECK_IN') AS face_scan_count
+              lr_agg.leave_paid,
+              COALESCE(al_agg.face_scan_count, 0) AS face_scan_count
          FROM employees e
          LEFT JOIN departments d ON d.id = e.department_id
-          LEFT JOIN attendances a ON a.employee_id = e.id AND a.work_date = ?
-          ${withUser ? "LEFT JOIN users u ON u.id = a.user_id" : ""}
-          LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id
-               AND mt.month_year = COALESCE(a.payroll_month_year, ?)
-          ${scope.clause || "WHERE 1 = 1"} AND e.work_status = 'WORKING'
+         LEFT JOIN attendances a ON a.employee_id = e.id AND a.work_date = ?
+         ${withUser ? "LEFT JOIN users u ON u.id = a.user_id" : ""}
+         LEFT JOIN monthly_timesheets mt ON mt.employee_id = e.id
+              AND mt.month_year = COALESCE(a.payroll_month_year, ?)
+         LEFT JOIN (
+           SELECT employee_id, MAX(paid_workday > 0) AS leave_paid
+             FROM leave_requests
+            WHERE status = 'APPROVED' AND work_date = ?
+            GROUP BY employee_id
+         ) lr_agg ON lr_agg.employee_id = e.id
+         LEFT JOIN (
+           SELECT employee_id, COUNT(*) AS face_scan_count
+             FROM attendance_logs
+            WHERE scan_time >= CONCAT(?, ' 00:00:00')
+              AND scan_time < DATE_ADD(CONCAT(?, ' 00:00:00'), INTERVAL 1 DAY)
+              AND scan_type = 'CHECK_IN'
+            GROUP BY employee_id
+         ) al_agg ON al_agg.employee_id = e.id
+         ${scope.clause || "WHERE 1 = 1"} AND e.work_status = 'WORKING'
         ORDER BY e.employee_code`,
       [
         targetDate,
-        targetDate,
-        targetDate,
         targetDate.slice(0, 7),
+        targetDate,
+        targetDate,
+        targetDate,
         ...scope.params,
       ],
     ),
@@ -2664,62 +2794,141 @@ const assertAttendanceEmployeeScope = async (
   if (!rows.length) throw attendanceError("Nhân viên ngoài phạm vi quản lý", 403);
   return rows[0];
 };
+export const getEmployeeMonthlyAttendanceDetail = async (
+  employeeId,
+  monthValue,
+  user,
+) => {
+  const month = String(monthValue || "").trim();
+  if (!HISTORY_MONTH_PATTERN.test(month)) {
+    throw attendanceError("Tháng không hợp lệ (YYYY-MM)");
+  }
+  if (!user) throw attendanceError("Không có quyền xem chấm công", 403);
+  const employee = await assertAttendanceEmployeeScope(db, employeeId, user);
+  const monthStart = `${month}-01`;
+  const [y, m] = month.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const monthEnd = `${month}-${String(lastDay).padStart(2, "0")}`;
+
+  const [[attendances], [leaves]] = await Promise.all([
+    db.query(
+      `SELECT DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date, a.payroll_month_year,
+              TIME_FORMAT(a.check_in, '%H:%i') AS check_in,
+              TIME_FORMAT(a.check_out, '%H:%i') AS check_out,
+              a.status, a.actual_work_hours, a.base_workday,
+              a.final_workday, a.penalty_amount, a.penalty_note,
+              a.paid_leave_workday, a.total_workday, a.late_minutes,
+              a.early_leave_minutes, a.raw_ot_minutes, a.approved_ot_hours,
+              a.ot_rate, a.note,
+              ws.code AS shift_code, ws.name AS shift_name,
+              ws.grace_period_minutes, ws.grace_period, ws.is_overnight,
+              TIME_FORMAT(ws.start_time, '%H:%i') AS start_time,
+              TIME_FORMAT(ws.end_time, '%H:%i') AS end_time
+         FROM attendances a
+         LEFT JOIN work_shifts ws ON ws.id = a.shift_id
+        WHERE a.employee_id = ?
+          AND (a.payroll_month_year = ? OR (a.payroll_month_year IS NULL AND a.work_date BETWEEN ? AND ?))
+        ORDER BY a.work_date ASC`,
+      [employee.id, month, monthStart, monthEnd],
+    ),
+    db.query(
+      `SELECT DATE_FORMAT(lr.work_date, '%Y-%m-%d') AS work_date,
+              lr.leave_type, lr.reason, lr.paid_workday, lr.exempt_minutes
+         FROM leave_requests lr
+        WHERE lr.employee_id = ? AND lr.status = 'APPROVED'
+          AND lr.work_date BETWEEN ? AND ?
+        ORDER BY lr.work_date ASC`,
+      [employee.id, monthStart, monthEnd],
+    ),
+  ]);
+
+  const enrichedAttendances = attendances.map((row) => {
+    const grace = toNumber(row.grace_period_minutes ?? row.grace_period, 0);
+    const punctuality = computeCheckInPunctuality({
+      checkIn: row.check_in,
+      shiftStart: row.start_time,
+      shiftEnd: row.end_time,
+      gracePeriod: grace,
+      isOvernight: Number(row.is_overnight) === 1,
+    });
+    const storedLate = toNumber(row.late_minutes, 0);
+    return {
+      ...row,
+      grace_period_minutes: grace,
+      early_in_minutes: punctuality.early_in_minutes,
+      grace_late_minutes: storedLate > 0 ? 0 : punctuality.grace_late_minutes,
+      check_in_diff_minutes: punctuality.check_in_diff_minutes,
+      punctuality_status: storedLate > 0 ? "LATE" : punctuality.punctuality_status,
+    };
+  });
+
+  return {
+    month,
+    employee,
+    rows: enrichedAttendances,
+    leaves,
+  };
+};
+
 export const getAttendanceDetail = async (employeeId, dateValue, user) => {
   await ensureWorkShiftSchema();
   const targetDate = validateDate(dateValue || (await serverDate()));
   if (!user) throw attendanceError("Không có quyền xem chấm công", 403);
   const employee = await assertAttendanceEmployeeScope(db, employeeId, user);
   await reconcileMissingCheckout(employee.id, targetDate);
-  const [attendanceRows] = await db.query(
-    `SELECT a.*, s.code AS shift_code, s.name AS shift_name,
-    s.start_time, s.end_time, s.checkin_start, s.checkin_end,
-    s.checkout_start, s.checkout_end, s.break_start, s.break_end,
-    s.grace_period_minutes, s.grace_period, s.standard_hours, s.workday_value
-       FROM attendances a
-       LEFT JOIN work_shifts s ON s.id = a.shift_id
-      WHERE a.employee_id = ? AND a.work_date = ?
-    LIMIT 1`,
-    [employee.id, targetDate],
-  );
+
+  const [[attendanceRows], [scans], [leaves], [overtimes], [monthlyRows]] =
+    await Promise.all([
+      db.query(
+        `SELECT a.*, s.code AS shift_code, s.name AS shift_name,
+        s.start_time, s.end_time, s.checkin_start, s.checkin_end,
+        s.checkout_start, s.checkout_end, s.break_start, s.break_end,
+        s.grace_period_minutes, s.grace_period, s.standard_hours, s.workday_value
+           FROM attendances a
+           LEFT JOIN work_shifts s ON s.id = a.shift_id
+          WHERE a.employee_id = ? AND a.work_date = ?
+        LIMIT 1`,
+        [employee.id, targetDate],
+      ),
+      db.query(
+        `SELECT id, DATE_FORMAT(scan_time, '%Y-%m-%d %H:%i:%s') AS scan_time,
+        scan_type, face_score, ip_address, device_info, is_valid,
+        reject_reason, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+           FROM attendance_logs
+          WHERE employee_id = ?
+            AND scan_time >= CONCAT(?, ' 00:00:00')
+            AND scan_time < DATE_ADD(CONCAT(?, ' 00:00:00'), INTERVAL 1 DAY)
+        ORDER BY scan_time, id`,
+        [employee.id, targetDate, targetDate],
+      ),
+      db.query(
+        `SELECT id, leave_type, paid_workday, exempt_minutes, reason, status,
+        DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
+           FROM leave_requests
+          WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
+          ORDER BY id`,
+        [employee.id, targetDate],
+      ),
+      db.query(
+        `SELECT id, start_time, end_time, ot_type, ot_rate, reason, status,
+        DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
+           FROM overtime_requests
+          WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
+          ORDER BY id`,
+        [employee.id, targetDate],
+      ),
+      db.query(
+        `SELECT id, month_year, standard_days, actual_work_days, paid_leave_days,
+        unpaid_leave_days, total_payable_days, late_count,
+        total_late_minutes, ot_hours_150, ot_hours_200, ot_hours_300,
+        status, locked_at
+           FROM monthly_timesheets
+           WHERE employee_id = ? AND month_year = ?
+        LIMIT 1`,
+        [employee.id, targetDate.slice(0, 7)],
+      ),
+    ]);
   const attendance = attendanceRows[0] || null;
-  const [scans] = await db.query(
-    `SELECT id, DATE_FORMAT(scan_time, '%Y-%m-%d %H:%i:%s') AS scan_time,
-    scan_type, face_score, ip_address, device_info, is_valid,
-    reject_reason, DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
-       FROM attendance_logs
-      WHERE employee_id = ? AND DATE(scan_time) = ?
-    ORDER BY scan_time, id`,
-    [employee.id, targetDate],
-  );
-  const [leaves] = await db.query(
-    `SELECT id, leave_type, paid_workday, exempt_minutes, reason, status,
-    DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
-       FROM leave_requests
-      WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
-      ORDER BY id`,
-    [employee.id, targetDate],
-  );
-  const [overtimes] = await db.query(
-    `SELECT id, start_time, end_time, ot_type, ot_rate, reason, status,
-    DATE_FORMAT(approved_at, '%Y-%m-%d %H:%i:%s') AS approved_at
-       FROM overtime_requests
-      WHERE employee_id = ? AND work_date = ? AND status = 'APPROVED'
-      ORDER BY id`,
-    [employee.id, targetDate],
-  );
-  const [monthlyRows] = await db.query(
-    `SELECT id, month_year, standard_days, actual_work_days, paid_leave_days,
-    unpaid_leave_days, total_payable_days, late_count,
-    total_late_minutes, ot_hours_150, ot_hours_200, ot_hours_300,
-    status, locked_at
-       FROM monthly_timesheets
-       WHERE employee_id = ? AND month_year = ?
-    LIMIT 1`,
-    [
-      employee.id,
-      attendance?.payroll_month_year || targetDate.slice(0, 7),
-    ],
-  );
   const shift = attendance?.shift_id
     ? await getShiftById(attendance.shift_id)
     : await getShiftForDate(employee.id, targetDate);
