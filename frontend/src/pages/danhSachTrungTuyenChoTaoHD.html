@@ -1,0 +1,445 @@
+<!DOCTYPE html><html lang="vi"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Danh sách Trúng tuyển - Chờ tạo Hợp đồng — PeopleCore HR</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        primary: '#4F46E5',
+        'primary-hover': '#4338CA',
+        'primary-container': '#EEF2FF',
+        'on-primary': '#FFFFFF',
+        'on-primary-container': '#3730A3',
+        surface: '#FFFFFF',
+        'surface-dim': '#F8FAFC',
+        'surface-container': '#F1F5F9',
+        'surface-container-high': '#E2E8F0',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'text-muted': '#64748B',
+        border: '#E2E8F0',
+        'border-subtle': '#F1F5F9',
+        outline: '#CBD5E1',
+        success: '#059669',
+        'success-container': '#ECFDF5',
+        'on-success-container': '#065F46',
+        'neutral-container': '#F1F5F9',
+        'on-neutral-container': '#475569',
+        warning: '#D97706',
+        'warning-container': '#FFFBEB',
+        'on-warning-container': '#92400E',
+        error: '#DC2626',
+        'error-container': '#FEF2F2',
+        'on-error-container': '#B91C1C',
+        scrim: 'rgba(15, 23, 42, 0.32)',
+      },
+      fontFamily: {
+        sans: ['"Inter"', 'sans-serif'],
+        headline: ['"Inter"', 'sans-serif'],
+        title: ['"Inter"', 'sans-serif'],
+        body: ['"Inter"', 'sans-serif'],
+        label: ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '600' }],
+      },
+      borderRadius: {
+        sm: '4px',
+        DEFAULT: '6px',
+        md: '8px',
+        lg: '10px',
+        xl: '12px',
+        full: '9999px',
+      },
+      spacing: {
+        xs: '4px',
+        sm: '8px',
+        md: '16px',
+        lg: '24px',
+        xl: '32px',
+      },
+    },
+  },
+};
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+    }
+  </style>
+</head>
+<body class="bg-surface-dim font-body text-body-md text-on-surface antialiased">
+  <div class="min-h-[1024px] flex bg-surface-dim" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Left Navigation Sidebar (Exact Shell Parity) -->
+    <aside class="w-60 shrink-0 min-h-[1024px] bg-surface border-r border-border flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col">
+        <!-- Brand Header -->
+        <div class="h-16 px-5 flex items-center gap-3 border-b border-border-subtle">
+          <div class="w-8 h-8 rounded-md bg-primary flex items-center justify-center text-on-primary shrink-0">
+            <span class="material-symbols-outlined text-headline-sm">hub</span>
+          </div>
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tracking-tight">PeopleCore HR</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-muted">Enterprise Suite</span>
+          </div>
+        </div>
+
+        <!-- Navigation Menu -->
+        <nav class="p-3 flex flex-col gap-1" aria-label="Điều hướng chính">
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">dashboard</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Tổng quan</span>
+          </a>
+
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">work</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Tuyển dụng</span>
+          </a>
+
+          <a href="#" aria-current="page" class="flex items-center gap-3 px-3 py-2.5 rounded-md bg-primary-container text-primary transition-colors">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;">description</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm">Hợp đồng</span>
+          </a>
+
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">devices</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Thiết bị &amp; Tài sản</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Bottom User Profile Strip -->
+      <div class="p-3 border-t border-border-subtle">
+        <div class="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-surface-dim transition-colors">
+          <div class="w-8 h-8 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0">
+            <span data-design-text-token="label-md" class="font-label text-label-md">MA</span>
+          </div>
+          <div class="flex flex-col min-w-0 flex-1">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Minh Anh</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-muted">HR Business Partner</span>
+          </div>
+          <span class="material-symbols-outlined text-text-muted text-headline-sm">unfold_more</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 min-w-0 min-h-[1024px] flex flex-col p-6 gap-5" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <!-- Page Header & Filter Tabs -->
+      <header class="flex flex-col gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex flex-col gap-1">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Danh sách Trúng tuyển</h1>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Dữ liệu tự động đồng bộ từ phân hệ Tuyển dụng &amp; AI</p>
+          </div>
+
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-surface border border-border text-on-surface-variant font-label text-label-md">
+            <span class="w-2 h-2 rounded-full bg-success"></span>
+            <span>Đồng bộ tự động • Vừa xong</span>
+          </div>
+        </div>
+
+        <!-- Filter Tabs -->
+        <div class="bg-surface border border-border rounded-lg px-3 py-2 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Trạng thái tạo hợp đồng">
+            <button type="button" role="tab" aria-selected="true" data-filter="all" class="queue-tab px-3.5 py-1.5 rounded-md bg-primary-container text-primary font-title text-title-sm transition-colors">
+              Tất cả
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-filter="Chờ tạo HĐ" class="queue-tab px-3.5 py-1.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface font-label text-label-lg transition-colors tabular-nums">
+              Chờ tạo hợp đồng (4)
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-filter="Đã tạo HĐ" class="queue-tab px-3.5 py-1.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface font-label text-label-lg transition-colors tabular-nums">
+              Đã tạo hợp đồng (12)
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Data Table -->
+      <section class="bg-surface border border-border rounded-lg overflow-hidden shadow-sm">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-surface-dim border-b border-border">
+                <th class="py-3 px-3 font-label text-label-md text-on-surface-variant uppercase tracking-wider">
+                  <span data-design-text-token="label-md">Ứng viên</span>
+                </th>
+                <th class="py-3 px-3 font-label text-label-md text-on-surface-variant uppercase tracking-wider">
+                  <span data-design-text-token="label-md">Vị trí &amp; Phòng ban</span>
+                </th>
+                <th class="py-3 px-3 font-label text-label-md text-on-surface-variant uppercase tracking-wider whitespace-nowrap">
+                  <span data-design-text-token="label-md">Mức lương chốt</span>
+                </th>
+                <th class="py-3 px-3 font-label text-label-md text-on-surface-variant uppercase tracking-wider whitespace-nowrap">
+                  <span data-design-text-token="label-md">Ngày nhận việc</span>
+                </th>
+                <th class="py-3 px-3 font-label text-label-md text-on-surface-variant uppercase tracking-wider whitespace-nowrap">
+                  <span data-design-text-token="label-md">Hồ sơ pháp lý</span>
+                </th>
+                <th class="py-3 px-3 font-label text-label-md text-on-surface-variant uppercase tracking-wider whitespace-nowrap">
+                  <span data-design-text-token="label-md">Trạng thái HĐ</span>
+                </th>
+                <th class="py-3 px-3 text-right font-label text-label-md text-on-surface-variant uppercase tracking-wider whitespace-nowrap">
+                  <span data-design-text-token="label-md">Thao tác</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="hiredTableBody" class="divide-y divide-border-subtle">
+              <!-- Row 1: Chờ tạo HĐ -->
+              <tr class="hover:bg-surface-dim transition-colors" data-status="Chờ tạo HĐ">
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Nguyễn Hoàng Nam</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">nam.nguyen@gmail.com</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface">Senior Frontend Developer</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Kỹ thuật (Engineering)</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">42.000.000 đ</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">21/12/2026</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                    <span class="material-symbols-outlined text-body-sm text-success">check_circle</span>
+                    <span data-design-text-token="label-md">Đủ CCCD &amp; STK</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-md whitespace-nowrap">
+                    <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>
+                    <span data-design-text-token="label-md">Chờ tạo HĐ</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 text-right whitespace-nowrap">
+                  <div class="inline-flex flex-col items-end gap-1">
+                    <button type="button" class="px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-on-primary font-title text-label-md transition-colors shadow-sm whitespace-nowrap">
+                      Tạo hợp đồng
+                    </button>
+                    <button type="button" class="px-1.5 py-0.5 rounded text-text-muted hover:text-error hover:bg-error-container font-label text-label-md transition-colors whitespace-nowrap">
+                      Hủy trúng tuyển
+                    </button>
+                  </div>
+                </td>
+              </tr>
+
+              <!-- Row 2: Chờ tạo HĐ -->
+              <tr class="hover:bg-surface-dim transition-colors" data-status="Chờ tạo HĐ">
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Lê Minh Quân</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">minhquan.le@gmail.com</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface">Senior Backend Engineer</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Kỹ thuật (Engineering)</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">45.000.000 đ</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">28/12/2026</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                    <span class="material-symbols-outlined text-body-sm text-success">check_circle</span>
+                    <span data-design-text-token="label-md">Đủ CCCD &amp; STK</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-md whitespace-nowrap">
+                    <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>
+                    <span data-design-text-token="label-md">Chờ tạo HĐ</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 text-right whitespace-nowrap">
+                  <div class="inline-flex flex-col items-end gap-1">
+                    <button type="button" class="px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-on-primary font-title text-label-md transition-colors shadow-sm whitespace-nowrap">
+                      Tạo hợp đồng
+                    </button>
+                    <button type="button" class="px-1.5 py-0.5 rounded text-text-muted hover:text-error hover:bg-error-container font-label text-label-md transition-colors whitespace-nowrap">
+                      Hủy trúng tuyển
+                    </button>
+                  </div>
+                </td>
+              </tr>
+
+              <!-- Row 3: Chờ tạo HĐ -->
+              <tr class="hover:bg-surface-dim transition-colors" data-status="Chờ tạo HĐ">
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Trần Thảo Vy</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">thaovy.tran@gmail.com</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface">Product Designer (UI/UX)</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Thiết kế (Design)</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">32.000.000 đ</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">04/01/2027</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                    <span class="material-symbols-outlined text-body-sm text-success">check_circle</span>
+                    <span data-design-text-token="label-md">Đủ CCCD &amp; STK</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-md whitespace-nowrap">
+                    <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>
+                    <span data-design-text-token="label-md">Chờ tạo HĐ</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 text-right whitespace-nowrap">
+                  <div class="inline-flex flex-col items-end gap-1">
+                    <button type="button" class="px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-on-primary font-title text-label-md transition-colors shadow-sm whitespace-nowrap">
+                      Tạo hợp đồng
+                    </button>
+                    <button type="button" class="px-1.5 py-0.5 rounded text-text-muted hover:text-error hover:bg-error-container font-label text-label-md transition-colors whitespace-nowrap">
+                      Hủy trúng tuyển
+                    </button>
+                  </div>
+                </td>
+              </tr>
+
+              <!-- Row 4: Đã tạo HĐ -->
+              <tr class="hover:bg-surface-dim transition-colors" data-status="Đã tạo HĐ">
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Đỗ Quang Huy</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">quanghuy.do@gmail.com</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface">Technical Product Manager</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Sản phẩm (Product)</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">55.000.000 đ</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">15/12/2026</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                    <span class="material-symbols-outlined text-body-sm text-success">check_circle</span>
+                    <span data-design-text-token="label-md">Đủ CCCD &amp; STK</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                    <span class="w-1.5 h-1.5 rounded-full bg-success"></span>
+                    <span data-design-text-token="label-md">Đã tạo HĐ</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 text-right whitespace-nowrap">
+                  <button type="button" class="px-3 py-1.5 rounded-md border border-border bg-surface hover:bg-surface-container text-on-surface-variant font-label text-label-md transition-colors whitespace-nowrap">
+                    Xem hợp đồng
+                  </button>
+                </td>
+              </tr>
+
+              <!-- Row 5: Đã tạo HĐ -->
+              <tr class="hover:bg-surface-dim transition-colors" data-status="Đã tạo HĐ">
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Vũ Thanh Hà</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">thanhha.vu@gmail.com</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3">
+                  <div class="flex flex-col gap-0.5">
+                    <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface">Talent Acquisition Specialist</span>
+                    <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Nhân sự (People Ops)</span>
+                  </div>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tabular-nums">24.000.000 đ</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">14/12/2026</span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                    <span class="material-symbols-outlined text-body-sm text-success">check_circle</span>
+                    <span data-design-text-token="label-md">Đủ CCCD &amp; STK</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 whitespace-nowrap">
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                    <span class="w-1.5 h-1.5 rounded-full bg-success"></span>
+                    <span data-design-text-token="label-md">Đã tạo HĐ</span>
+                  </span>
+                </td>
+                <td class="py-3.5 px-3 text-right whitespace-nowrap">
+                  <button type="button" class="px-3 py-1.5 rounded-md border border-border bg-surface hover:bg-surface-container text-on-surface-variant font-label text-label-md transition-colors whitespace-nowrap">
+                    Xem hợp đồng
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- Table Footer -->
+        <div class="px-4 py-3 border-t border-border-subtle bg-surface-dim flex items-center justify-between">
+          <span id="queueCountLabel" data-design-text-token="label-md" class="font-label text-label-md text-text-muted tabular-nums">Hiển thị 5 / 16 nhân sự trúng tuyển</span>
+          <div class="flex items-center gap-1">
+            <button type="button" class="px-2.5 py-1 rounded border border-border bg-surface text-label-md font-label text-text-muted hover:text-on-surface transition-colors">Trước</button>
+            <button type="button" class="px-2.5 py-1 rounded border border-primary bg-primary-container text-label-md font-label text-primary tabular-nums">1</button>
+            <button type="button" class="px-2.5 py-1 rounded border border-border bg-surface text-label-md font-label text-text-muted hover:text-on-surface transition-colors">Sau</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="../js/danhSachTrungTuyenChoTaoHD.js"></script>
+
+
+</body></html>

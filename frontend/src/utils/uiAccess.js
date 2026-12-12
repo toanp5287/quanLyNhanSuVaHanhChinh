@@ -68,6 +68,16 @@ export const getUiAccess = (rawUser) => {
     canViewContracts:
       isDeptOrAbove &&
       (canAny(UI_PERMISSIONS.contracts, user) || user?.role_id === "DIRECTOR"),
+    canManageRecruitment:
+      isDeptOrAbove &&
+      (["HR_ADMIN", "SUPER_ADMIN", "DIRECTOR", "MANAGER"].includes(user?.role_id) ||
+        can("REC.MANAGE", user) ||
+        canAny(UI_PERMISSIONS.contracts, user)),
+    canManageAssets:
+      isDeptOrAbove &&
+      (["HR_ADMIN", "OFFICE_ADMIN", "SUPER_ADMIN", "DIRECTOR"].includes(user?.role_id) ||
+        can("ASSET.ALLOCATE_MANAGE", user) ||
+        canAny(UI_PERMISSIONS.contracts, user)),
     canAccessRequests: canAny(UI_PERMISSIONS.requests, user),
     canApproveRequests:
       isDeptOrAbove && canAny(UI_PERMISSIONS.approvals, user),

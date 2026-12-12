@@ -1,0 +1,692 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tuyển dụng AI - HRM</title>
+  </head>
+  <body>
+    <main>
+      <div class="w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5">
+        <!-- Header -->
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-surface-container-lowest rounded-xl p-5 shadow-sm border border-outline-variant/40">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary text-[26px]">person_search</span>
+              <h1 class="text-xl font-bold text-on-surface">Quản lý Tuyển dụng &amp; Sàng lọc AI</h1>
+              <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary/10 text-primary">Gemini AI</span>
+            </div>
+            <p class="text-sm text-on-surface-variant mt-1">
+              Quy trình 1 chiều: Tin tuyển dụng (Đang mở) → Nộp CV &amp; Chấm AI (Sàng lọc) → Mời phỏng vấn → Tạo Offer → Xác nhận đồng ý &amp; CCCD → Tạo Hợp đồng → Cấp phát thiết bị.
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              id="btnRecNewJob"
+              type="button"
+              class="h-9 px-4 rounded-lg bg-primary text-on-primary hover:opacity-95 text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <span class="material-symbols-outlined text-[18px]">post_add</span>
+              <span>Tạo tin tuyển dụng</span>
+            </button>
+            <button
+              id="btnRecUploadCv"
+              type="button"
+              class="h-9 px-4 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm transition-all"
+            >
+              <span class="material-symbols-outlined text-[18px]">upload_file</span>
+              <span>Nộp / Upload CV (AI)</span>
+            </button>
+            <button
+              id="btnRecGoContracts"
+              type="button"
+              class="h-9 px-3.5 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-on-surface text-sm font-medium inline-flex items-center gap-1.5 transition-colors"
+            >
+              <span class="material-symbols-outlined text-[18px]">description</span>
+              <span>Phân hệ Hợp đồng</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- KPI Summary Strip -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Tin đang mở</div>
+            <div id="recKpiOpenJobs" class="text-2xl font-bold text-primary mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Hồ sơ ứng viên</div>
+            <div id="recKpiCandidates" class="text-2xl font-bold text-on-surface mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Offer đã tạo</div>
+            <div id="recKpiOffers" class="text-2xl font-bold text-indigo-600 mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Trúng tuyển chờ tạo HĐ</div>
+            <div id="recKpiWaitingContract" class="text-2xl font-bold text-emerald-600 mt-1">0</div>
+          </div>
+        </div>
+
+        <!-- Tabs Navigation -->
+        <div class="bg-surface-container-lowest rounded-xl border border-outline-variant/40 shadow-sm overflow-hidden">
+          <div class="flex flex-wrap border-b border-outline-variant/40 px-3 pt-2 gap-1 bg-surface-container-low/40">
+            <button
+              type="button"
+              data-rec-tab="jobs"
+              class="rec-tab-btn px-4 py-2.5 text-sm font-semibold rounded-t-lg border-b-2 border-primary text-primary inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">work</span>
+              <span>1. Tin tuyển dụng</span>
+            </button>
+            <button
+              type="button"
+              data-rec-tab="candidates"
+              class="rec-tab-btn px-4 py-2.5 text-sm font-semibold rounded-t-lg border-b-2 border-transparent text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">psychology</span>
+              <span>2. Ứng viên &amp; AI chấm điểm</span>
+            </button>
+            <button
+              type="button"
+              data-rec-tab="offers"
+              class="rec-tab-btn px-4 py-2.5 text-sm font-semibold rounded-t-lg border-b-2 border-transparent text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">badge</span>
+              <span>3. Chốt Offer &amp; Hồ sơ pháp lý</span>
+            </button>
+            <button
+              type="button"
+              data-rec-tab="shortlisted"
+              class="rec-tab-btn px-4 py-2.5 text-sm font-semibold rounded-t-lg border-b-2 border-transparent text-on-surface-variant hover:text-on-surface inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">how_to_reg</span>
+              <span>4. Danh sách trúng tuyển (Chờ tạo HĐ)</span>
+              <span id="recTabWaitingBadge" class="ml-1 px-2 py-0.5 text-xs rounded-full bg-emerald-100 text-emerald-700 font-bold">0</span>
+            </button>
+          </div>
+
+          <!-- TAB 1: JOB POSTS -->
+          <div id="recPanelJobs" class="p-4 space-y-4">
+            <div class="flex flex-wrap items-center gap-2 justify-between">
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  id="recJobSearch"
+                  type="text"
+                  placeholder="Tìm theo vị trí, phòng ban..."
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm w-64 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+                <select
+                  id="recJobStatusFilter"
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm"
+                >
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="open">Đang mở</option>
+                  <option value="draft">Bản nháp</option>
+                  <option value="closed">Đã đóng</option>
+                </select>
+              </div>
+              <button
+                id="btnRecRefreshJobs"
+                type="button"
+                class="h-9 px-3 rounded-lg border border-outline-variant text-sm hover:bg-surface-container-low inline-flex items-center gap-1"
+              >
+                <span class="material-symbols-outlined text-[16px]">refresh</span>
+                <span>Làm mới</span>
+              </button>
+            </div>
+            <div id="recJobsContainer"></div>
+          </div>
+
+          <!-- TAB 2: CANDIDATES -->
+          <div id="recPanelCandidates" class="p-4 space-y-4 hidden">
+            <div class="flex flex-wrap items-center gap-2 justify-between">
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  id="recCandSearch"
+                  type="text"
+                  placeholder="Tìm tên, SĐT, email ứng viên..."
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm w-60 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+                <select
+                  id="recCandJobFilter"
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm max-w-[240px]"
+                >
+                  <option value="">Tất cả tin tuyển dụng</option>
+                </select>
+                <select
+                  id="recCandStatusFilter"
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm"
+                >
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="new">Mới nộp</option>
+                  <option value="screening">Đang sàng lọc</option>
+                  <option value="interviewing">Đang phỏng vấn</option>
+                  <option value="offered">Đã gửi / Chốt Offer</option>
+                  <option value="hired">Đã tạo HĐ (Trúng tuyển)</option>
+                  <option value="rejected">Từ chối</option>
+                  <option value="cancelled">Đã hủy</option>
+                </select>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button
+                  id="btnRecEvalSelectedAi"
+                  type="button"
+                  class="hidden h-9 px-3.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <span class="material-symbols-outlined text-[17px]">checklist</span>
+                  <span id="recEvalSelectedAiLabel">Chấm lại đã chọn</span>
+                </button>
+                <button
+                  id="btnRecBatchEvalAi"
+                  type="button"
+                  class="hidden h-9 px-3.5 rounded-lg bg-primary text-on-primary hover:opacity-95 text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm"
+                >
+                  <span class="material-symbols-outlined text-[17px]">auto_awesome</span>
+                  <span id="recBatchEvalAiLabel">Chấm chưa chấm</span>
+                </button>
+                <button
+                  id="btnRecReEvalAllAi"
+                  type="button"
+                  class="hidden h-9 px-3.5 rounded-lg border border-primary/40 bg-primary/10 text-primary hover:bg-primary/20 text-sm font-semibold inline-flex items-center gap-1.5"
+                >
+                  <span class="material-symbols-outlined text-[17px]">sync</span>
+                  <span id="recReEvalAllAiLabel">Chấm lại toàn bộ</span>
+                </button>
+                <button
+                  id="btnRecRefreshCandidates"
+                  type="button"
+                  class="h-9 px-3 rounded-lg border border-outline-variant text-sm hover:bg-surface-container-low inline-flex items-center gap-1"
+                >
+                  <span class="material-symbols-outlined text-[16px]">refresh</span>
+                  <span>Làm mới</span>
+                </button>
+              </div>
+            </div>
+            <!-- Progress bar khi chấm điểm AI toàn bộ -->
+            <div id="recCandBatchProgress" class="hidden p-3.5 rounded-xl bg-primary/5 border border-primary/25 space-y-2">
+              <div class="flex items-center justify-between gap-2 text-xs font-semibold text-on-surface">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span id="recCandBatchSpinner" class="w-3.5 h-3.5 rounded-full border-2 border-primary border-t-transparent animate-spin shrink-0"></span>
+                  <span id="recCandBatchProgressText" class="truncate">Đang chuẩn bị chấm điểm AI hàng loạt...</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span id="recCandBatchProgressPct" class="text-primary font-bold">0%</span>
+                  <button id="btnCloseCandBatchProgress" type="button" class="hidden p-0.5 rounded hover:bg-surface-container-high text-on-surface-variant" title="Ẩn thanh tiến độ">
+                    <span class="material-symbols-outlined text-[16px]">close</span>
+                  </button>
+                </div>
+              </div>
+              <div class="w-full h-2.5 rounded-full bg-surface-container-high overflow-hidden">
+                <div id="recCandBatchProgressBar" class="h-full bg-primary rounded-full transition-all duration-300" style="width: 0%;"></div>
+              </div>
+              <div id="recCandBatchProgressStats" class="flex flex-wrap items-center gap-3 text-[11px] text-on-surface-variant"></div>
+            </div>
+            <div id="recCandidatesContainer"></div>
+          </div>
+
+          <!-- TAB 3: OFFERS -->
+          <div id="recPanelOffers" class="p-4 space-y-4 hidden">
+            <div class="flex flex-wrap items-center gap-2 justify-between">
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  id="recOfferSearch"
+                  type="text"
+                  placeholder="Tìm ứng viên, CCCD, vị trí..."
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm w-64 focus:outline-none focus:ring-2 focus:ring-primary/30"
+                />
+                <select
+                  id="recOfferStatusFilter"
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm"
+                >
+                  <option value="">Tất cả trạng thái Offer</option>
+                  <option value="pending">Chờ ứng viên xác nhận</option>
+                  <option value="accepted">Đã đồng ý Offer</option>
+                  <option value="rejected">Ứng viên từ chối</option>
+                  <option value="cancelled">Đã hủy</option>
+                </select>
+              </div>
+              <button
+                id="btnRecNewOffer"
+                type="button"
+                class="h-9 px-3.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 text-sm font-semibold inline-flex items-center gap-1.5"
+              >
+                <span class="material-symbols-outlined text-[17px]">add_card</span>
+                <span>Tạo Offer mới</span>
+              </button>
+            </div>
+            <div id="recOffersContainer"></div>
+          </div>
+
+          <!-- TAB 4: SHORTLISTED WAITING FOR CONTRACT -->
+          <div id="recPanelShortlisted" class="p-4 space-y-4 hidden">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <input
+                  id="recShortlistSearch"
+                  type="text"
+                  placeholder="Tìm ứng viên trúng tuyển..."
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm w-64"
+                />
+                <select
+                  id="recShortlistContractFilter"
+                  class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm"
+                >
+                  <option value="waiting">Chờ tạo hợp đồng</option>
+                  <option value="created">Đã tạo hợp đồng</option>
+                  <option value="">Tất cả đã đồng ý Offer</option>
+                </select>
+              </div>
+              <p class="text-xs text-on-surface-variant">
+                Bấm <strong>"Tạo hợp đồng"</strong> sẽ mở ngay Form Tạo Hợp đồng và tự động điền toàn bộ hồ sơ pháp lý.
+              </p>
+            </div>
+            <div id="recShortlistContainer"></div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- MODAL 1: CREATE/EDIT JOB POST -->
+    <div id="modal-rec-job" class="hidden fixed inset-0 z-[120] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-outline-variant/40 flex items-center justify-between">
+          <h2 id="recJobModalTitle" class="text-lg font-bold text-on-surface">Tạo tin tuyển dụng</h2>
+          <button type="button" data-close-modal="modal-rec-job" class="p-1 rounded hover:bg-surface-container-high">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <form id="recJobForm" class="p-5 overflow-y-auto space-y-4">
+          <input type="hidden" id="recJobId" />
+          <div id="recJobError" class="hidden p-3 rounded-lg bg-red-50 text-red-700 text-sm border border-red-200"></div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Vị trí / Tiêu đề tuyển dụng *</label>
+              <input id="recJobTitle" required type="text" placeholder="VD: Senior Backend Engineer (Node.js)" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Phòng ban *</label>
+              <select id="recJobDepartmentSelect" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm">
+                <option value="">-- Chọn phòng ban --</option>
+              </select>
+              <input id="recJobDepartmentText" type="text" placeholder="Hoặc nhập tên phòng ban..." class="w-full h-9 px-3 rounded-lg border border-outline-variant text-sm mt-1.5" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Chỉ tiêu (số người) *</label>
+              <input id="recJobHeadcount" required type="number" min="1" value="1" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Lương tối thiểu (VNĐ)</label>
+              <input id="recJobSalaryMin" type="number" min="0" step="500000" placeholder="VD: 15000000" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Lương tối đa (VNĐ)</label>
+              <input id="recJobSalaryMax" type="number" min="0" step="500000" placeholder="VD: 25000000" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Trạng thái khởi tạo</label>
+              <select id="recJobStatus" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm">
+                <option value="open">Đang mở (Open)</option>
+                <option value="draft">Bản nháp (Draft)</option>
+              </select>
+              <p id="recJobStatusHint" class="hidden text-[11px] text-on-surface-variant mt-1">
+                Trạng thái tuân thủ quy trình (Bản nháp → Đang mở → Đã đóng) bằng nút thao tác ngoài bảng.
+              </p>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Gói thiết bị cấp phát mặc định (mỗi dòng 1 thiết bị)</label>
+              <textarea id="recJobDeviceKit" rows="3" placeholder="Laptop MacBook Pro 14&#10;Màn hình Dell 24 inch&#10;Thẻ từ ra vào" class="w-full p-2.5 rounded-lg border border-outline-variant text-sm"></textarea>
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Mô tả công việc (JD) * — Dùng để Gemini AI chấm điểm CV</label>
+              <textarea id="recJobJd" required rows="5" placeholder="Nhập yêu cầu công việc, kỹ năng bắt buộc, kinh nghiệm..." class="w-full p-3 rounded-lg border border-outline-variant text-sm"></textarea>
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/40">
+            <button type="button" data-close-modal="modal-rec-job" class="h-9 px-4 rounded-lg border border-outline-variant text-sm">Hủy</button>
+            <button id="btnSaveRecJob" type="submit" class="h-9 px-5 rounded-lg bg-primary text-on-primary text-sm font-semibold">Lưu tin tuyển dụng</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 2: UPLOAD CV & AI SCORING -->
+    <div id="modal-rec-cv" class="hidden fixed inset-0 z-[120] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-outline-variant/40 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-emerald-600">psychology</span>
+            <h2 class="text-lg font-bold text-on-surface">Nộp hồ sơ / Upload CV &amp; Chấm điểm Gemini AI</h2>
+          </div>
+          <button type="button" data-close-modal="modal-rec-cv" class="p-1 rounded hover:bg-surface-container-high">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <form id="recCvForm" class="p-5 overflow-y-auto space-y-4">
+          <div id="recCvError" class="hidden p-3 rounded-lg bg-red-50 text-red-700 text-sm border border-red-200"></div>
+          <div>
+            <label class="block text-xs font-semibold text-on-surface-variant mb-1">Chọn tin tuyển dụng *</label>
+            <select id="recCvJobPost" required class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm">
+              <option value="">-- Chọn vị trí --</option>
+            </select>
+          </div>
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1">
+              <label class="block text-xs font-semibold text-on-surface-variant">File CV (hỗ trợ chọn nhiều file PDF, DOCX, TXT, ảnh cùng lúc)</label>
+              <div class="flex items-center gap-1.5">
+                <button
+                  id="btnRecReparseCv"
+                  type="button"
+                  class="hidden h-7 px-2.5 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold inline-flex items-center gap-1 hover:bg-emerald-100"
+                >
+                  <span class="material-symbols-outlined text-[14px]">auto_awesome</span>
+                  <span>AI đọc lại CV</span>
+                </button>
+                <button
+                  id="btnRecClearCvFiles"
+                  type="button"
+                  class="hidden h-7 px-2.5 rounded-lg border border-rose-200 text-rose-600 text-xs font-semibold hover:bg-rose-50"
+                >
+                  Xóa danh sách
+                </button>
+              </div>
+            </div>
+            <label
+              id="recCvDropzone"
+              for="recCvFile"
+              class="flex flex-col items-center justify-center gap-1.5 p-4 rounded-xl border-2 border-dashed border-outline-variant hover:border-primary/60 hover:bg-primary/5 transition-colors cursor-pointer text-center"
+            >
+              <span class="material-symbols-outlined text-3xl text-primary">cloud_upload</span>
+              <span class="text-sm font-semibold text-on-surface">Chọn 1 hoặc nhiều file CV (hoặc kéo thả vào đây)</span>
+              <span class="text-xs text-on-surface-variant">PDF, DOCX, TXT, PNG, JPG, WEBP · Tối đa 10MB/file</span>
+              <input id="recCvFile" type="file" multiple accept=".pdf,.docx,.txt,.png,.jpg,.jpeg,.webp" class="hidden" />
+            </label>
+            <div id="recCvFileList" class="hidden mt-2.5 space-y-2 max-h-[42vh] overflow-y-auto pr-1"></div>
+            <div id="recCvBatchProgress" class="hidden mt-2.5 p-3 rounded-lg bg-blue-50 border border-blue-200 space-y-1.5">
+              <div class="flex items-center justify-between text-xs font-semibold text-blue-800">
+                <span id="recCvBatchProgressText">Đang xử lý...</span>
+                <span id="recCvBatchProgressPct">0%</span>
+              </div>
+              <div class="w-full h-2 rounded-full bg-blue-100 overflow-hidden">
+                <div id="recCvBatchProgressBar" class="h-full bg-primary transition-all duration-300" style="width: 0%;"></div>
+              </div>
+            </div>
+            <div id="recCvParseStatus" class="hidden mt-2 p-2.5 rounded-lg text-xs font-medium border"></div>
+            <p id="recCvModeHint" class="text-xs text-on-surface-variant mt-1.5">
+              Chọn 1 file để AI tự điền thông tin xem trước, hoặc chọn nhiều file để AI tự động đọc hồ sơ và chấm điểm hàng loạt.
+            </p>
+          </div>
+
+          <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-surface-container-low/60 border border-outline-variant/40">
+            <label class="inline-flex items-center gap-2 text-sm font-medium cursor-pointer">
+              <input id="recCvAutoAi" type="checkbox" checked class="w-4 h-4 accent-primary" />
+              <span>Tự động đọc &amp; chấm điểm bằng Gemini AI</span>
+            </label>
+            <span id="recCvSelectedCountBadge" class="hidden px-2 py-0.5 rounded-full text-xs font-bold bg-primary/10 text-primary">0 file</span>
+          </div>
+
+          <div id="recCvSingleFields" class="space-y-3">
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-semibold text-on-surface-variant mb-1">Họ tên ứng viên</label>
+                <input id="recCvFullName" type="text" placeholder="Tự động điền từ CV (hoặc nhập tay)" class="w-full h-9 px-3 rounded-lg border border-outline-variant text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-on-surface-variant mb-1">Số điện thoại</label>
+                <input id="recCvPhone" type="text" placeholder="09xxxxxxxx" class="w-full h-9 px-3 rounded-lg border border-outline-variant text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-on-surface-variant mb-1">Email</label>
+                <input id="recCvEmail" type="email" placeholder="ungvien@email.com" class="w-full h-9 px-3 rounded-lg border border-outline-variant text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-semibold text-on-surface-variant mb-1">Mức lương mong muốn (VNĐ)</label>
+                <input id="recCvSalary" type="number" min="0" step="500000" placeholder="20000000" class="w-full h-9 px-3 rounded-lg border border-outline-variant text-sm" />
+              </div>
+              <div class="md:col-span-2">
+                <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ngày có thể nhận việc</label>
+                <input id="recCvAvailableDate" type="date" class="w-full h-9 px-3 rounded-lg border border-outline-variant text-sm" />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Hoặc dán nội dung tóm tắt CV (nếu không upload file)</label>
+              <textarea id="recCvText" rows="3" placeholder="Dán kinh nghiệm, kỹ năng, học vấn của ứng viên..." class="w-full p-2.5 rounded-lg border border-outline-variant text-sm"></textarea>
+            </div>
+          </div>
+          <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/40">
+            <button type="button" data-close-modal="modal-rec-cv" class="h-9 px-4 rounded-lg border border-outline-variant text-sm">Hủy</button>
+            <button id="btnSaveRecCv" type="submit" class="h-9 px-5 rounded-lg bg-emerald-600 text-white text-sm font-semibold inline-flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[17px]">auto_awesome</span>
+              <span>Lưu &amp; Phân tích AI</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 3: CANDIDATE CV & AI DETAIL -->
+    <div id="modal-rec-candidate-detail" class="hidden fixed inset-0 z-[120] bg-black/50 items-center justify-center p-3 md:p-5">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl w-full max-w-6xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-outline-variant/40 flex items-center justify-between shrink-0">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-primary">description</span>
+            <h2 class="text-lg font-bold text-on-surface">Thông tin CV chi tiết &amp; Đánh giá Gemini AI</h2>
+          </div>
+          <button type="button" data-close-modal="modal-rec-candidate-detail" class="p-1 rounded hover:bg-surface-container-high">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <div id="recCandidateDetailBody" class="p-5 overflow-y-auto space-y-4"></div>
+      </div>
+    </div>
+
+    <!-- MODAL 4: CREATE / EDIT OFFER + GEMINI VISION CCCD SCAN -->
+    <div id="modal-rec-offer" class="hidden fixed inset-0 z-[120] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-outline-variant/40 flex items-center justify-between">
+          <h2 id="recOfferModalTitle" class="text-lg font-bold text-on-surface">Chốt Offer &amp; Bổ sung hồ sơ pháp lý</h2>
+          <button type="button" data-close-modal="modal-rec-offer" class="p-1 rounded hover:bg-surface-container-high">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <form id="recOfferForm" class="p-5 overflow-y-auto space-y-4">
+          <input type="hidden" id="recOfferId" />
+          <div id="recOfferError" class="hidden p-3 rounded-lg bg-red-50 text-red-700 text-sm border border-red-200"></div>
+
+          <!-- Gemini Vision CCCD Scan Box (2 mặt: Mặt trước & Mặt sau) -->
+          <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-3">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2 text-indigo-800 font-semibold text-sm">
+                <span class="material-symbols-outlined text-[20px]">document_scanner</span>
+                <span>Quét ảnh CCCD 2 mặt bằng Gemini Vision</span>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <label class="h-8 px-3 rounded-lg border border-indigo-300 bg-white text-indigo-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer hover:bg-indigo-50">
+                  <span class="material-symbols-outlined text-[15px]">photo_library</span>
+                  <span>Chọn nhanh 1–2 ảnh</span>
+                  <input id="recCccdFileInput" type="file" accept="image/*" multiple class="hidden" />
+                </label>
+                <button
+                  id="btnRecRunScanCccd"
+                  type="button"
+                  class="hidden h-8 px-3 rounded-lg bg-indigo-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-indigo-700"
+                >
+                  <span class="material-symbols-outlined text-[15px]">auto_awesome</span>
+                  <span id="recCccdScanLabel">Quét CCCD bằng AI</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="relative flex flex-col items-center justify-center gap-1 p-2.5 rounded-lg border border-dashed border-indigo-300 bg-white/80 hover:bg-white cursor-pointer min-h-[96px] text-center overflow-hidden">
+                <input id="recCccdFrontInput" type="file" accept="image/*" class="hidden" />
+                <img id="recCccdFrontPreview" alt="Mặt trước CCCD" class="hidden max-h-24 w-auto rounded object-contain" />
+                <div id="recCccdFrontPlaceholder" class="flex flex-col items-center gap-1 text-indigo-700/80">
+                  <span class="material-symbols-outlined text-[22px]">credit_card</span>
+                  <span class="text-xs font-semibold">Ảnh mặt trước CCCD</span>
+                  <span class="text-[11px] text-on-surface-variant">Bấm để chọn ảnh</span>
+                </div>
+              </label>
+
+              <label class="relative flex flex-col items-center justify-center gap-1 p-2.5 rounded-lg border border-dashed border-indigo-300 bg-white/80 hover:bg-white cursor-pointer min-h-[96px] text-center overflow-hidden">
+                <input id="recCccdBackInput" type="file" accept="image/*" class="hidden" />
+                <img id="recCccdBackPreview" alt="Mặt sau CCCD" class="hidden max-h-24 w-auto rounded object-contain" />
+                <div id="recCccdBackPlaceholder" class="flex flex-col items-center gap-1 text-indigo-700/80">
+                  <span class="material-symbols-outlined text-[22px]">badge</span>
+                  <span class="text-xs font-semibold">Ảnh mặt sau CCCD</span>
+                  <span class="text-[11px] text-on-surface-variant">Bấm để chọn ảnh</span>
+                </div>
+              </label>
+            </div>
+
+            <p id="recCccdScanHint" class="text-xs text-indigo-700/80">
+              Chọn 2 ảnh mặt trước &amp; mặt sau CCCD (hoặc chọn nhanh 2 ảnh cùng lúc) để Gemini Vision tự động điền đầy đủ Số CCCD, Ngày cấp, Nơi cấp và Địa chỉ thường trú.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ứng viên *</label>
+              <select id="recOfferCandidate" required class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm">
+                <option value="">-- Chọn ứng viên --</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Mức lương chốt Offer (VNĐ) *</label>
+              <input id="recOfferSalary" required type="number" min="1" step="any" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ngày nhận việc *</label>
+              <input id="recOfferStartDate" required type="date" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Loại hợp đồng *</label>
+              <select id="recOfferContractType" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm">
+                <option value="PROBATION">HĐ Thử việc (PROBATION)</option>
+                <option value="FIXED_TERM_1Y">HĐ Xác định thời hạn 12 tháng</option>
+                <option value="FIXED_TERM_2Y">HĐ Xác định thời hạn 24 tháng</option>
+                <option value="FIXED_TERM_3Y">HĐ Xác định thời hạn 36 tháng</option>
+                <option value="INDEFINITE">HĐ Không xác định thời hạn</option>
+                <option value="INTERNSHIP">HĐ Thực tập</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Trạng thái Offer (theo quy trình)</label>
+              <div id="recOfferStatusDisplay" class="h-10 px-3 rounded-lg border border-outline-variant bg-surface-container-low/60 flex items-center text-sm font-semibold text-amber-800">
+                Chờ ứng viên xác nhận
+              </div>
+              <p class="text-[11px] text-on-surface-variant mt-1">
+                Trạng thái được cập nhật theo bước xử lý (Xác nhận đồng ý / Từ chối / Hủy Offer / Tạo HĐ).
+              </p>
+            </div>
+
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Số CCCD</label>
+              <input id="recOfferIdCard" type="text" placeholder="0012xxxxxxxx" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ngày cấp CCCD</label>
+              <input id="recOfferIdIssueDate" type="date" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Nơi cấp CCCD</label>
+              <input id="recOfferIdPlace" type="text" placeholder="Cục Cảnh sát QLHC về TTXH" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Địa chỉ thường trú</label>
+              <input id="recOfferAddress" type="text" placeholder="Số nhà, đường, phường/xã, quận/huyện, tỉnh/TP" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Số tài khoản ngân hàng</label>
+              <input id="recOfferBankAccount" type="text" placeholder="VD: 1903xxxxxxxx" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Tên ngân hàng</label>
+              <input id="recOfferBankName" type="text" placeholder="VD: Vietcombank / Techcombank" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Mã số thuế cá nhân</label>
+              <input id="recOfferTaxCode" type="text" placeholder="VD: 84xxxxxxxx" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/40">
+            <button type="button" data-close-modal="modal-rec-offer" class="h-9 px-4 rounded-lg border border-outline-variant text-sm">Hủy</button>
+            <button id="btnSaveRecOffer" type="submit" class="h-9 px-5 rounded-lg bg-primary text-on-primary text-sm font-semibold">Lưu Offer</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 5: INVITE TO INTERVIEW & SEND EMAIL -->
+    <div id="modal-rec-interview" class="hidden fixed inset-0 z-[120] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl w-full max-w-xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-outline-variant/40 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="material-symbols-outlined text-amber-600">mail</span>
+            <h2 class="text-lg font-bold text-on-surface">Mời phỏng vấn &amp; Gửi Email hẹn lịch</h2>
+          </div>
+          <button type="button" data-close-modal="modal-rec-interview" class="p-1 rounded hover:bg-surface-container-high">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <form id="recInterviewForm" novalidate class="p-5 overflow-y-auto space-y-4">
+          <input type="hidden" id="recIntCandidateId" />
+
+          <div class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-sm">
+            <div id="recIntCandidateName" class="font-bold text-on-surface">—</div>
+            <div id="recIntCandidateJob" class="text-xs text-on-surface-variant mt-0.5">—</div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Email ứng viên nhận thư mời *</label>
+              <input id="recIntEmail" required type="email" placeholder="ungvien@email.com" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ngày phỏng vấn *</label>
+              <input id="recIntDate" required type="date" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Giờ phỏng vấn *</label>
+              <input id="recIntTime" required type="time" value="09:00" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Hình thức phỏng vấn *</label>
+              <select id="recIntMode" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm">
+                <option value="offline">Trực tiếp tại văn phòng công ty</option>
+                <option value="online">Trực tuyến (Google Meet / Zoom / Teams)</option>
+              </select>
+            </div>
+            <div class="md:col-span-2">
+              <label id="recIntLocationLabel" class="block text-xs font-semibold text-on-surface-variant mb-1">Địa điểm đến phỏng vấn *</label>
+              <input id="recIntLocation" required type="text" placeholder="VD: Phòng họp tầng 5, Tòa nhà ABC, 123 Nguyễn Huệ, Q.1, TP.HCM" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Người phỏng vấn / Liên hệ khi đến</label>
+              <input id="recIntInterviewer" type="text" placeholder="VD: Chị Lan - Phòng Nhân sự (0909 xxx xxx)" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ghi chú / Tài liệu cần chuẩn bị</label>
+              <textarea id="recIntNote" rows="3" placeholder="VD: Vui lòng mang theo CV bản cứng, CCCD và đến trước 10 phút." class="w-full p-2.5 rounded-lg border border-outline-variant text-sm"></textarea>
+            </div>
+          </div>
+
+          <p class="text-xs text-on-surface-variant">
+            Hệ thống sẽ gửi email mời phỏng vấn từ email tuyển dụng của công ty tới ứng viên, sau đó tự động chuyển trạng thái sang <strong>Phỏng vấn</strong>.
+          </p>
+
+          <div id="recIntError" class="hidden p-3 rounded-lg bg-red-50 text-red-700 text-sm border border-red-200"></div>
+
+          <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/40">
+            <button type="button" data-close-modal="modal-rec-interview" class="h-9 px-4 rounded-lg border border-outline-variant text-sm">Hủy</button>
+            <button id="btnSendRecInterview" type="submit" class="h-9 px-5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold inline-flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[17px]">send</span>
+              <span>Gửi email &amp; Mời phỏng vấn</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </body>
+</html>

@@ -68,6 +68,11 @@ import {
   lockAndResolveCandidateEmployee,
   markCandidateContractCreated,
 } from "../hired-candidates/hiredCandidates.service.js";
+import {
+  lockAndResolveOfferEmployee,
+  markOfferContractCreated,
+} from "../recruitment/recruitment.service.js";
+import { createAssetRequestForSignedContract } from "../assets/assetRequests.service.js";
 
 const CONTRACT_STATUSES = [
   "ACTIVE",
@@ -616,8 +621,9 @@ export const validateContractFilters = (query = {}) => {
 
 export const validateContractPayload = (payload = {}) => {
   const candidateId = parsePositiveInt(payload.candidate_id);
+  const offerId = parsePositiveInt(payload.offer_id);
   const employeeId = parsePositiveInt(payload.employee_id);
-  if (!employeeId && !candidateId) {
+  if (!employeeId && !candidateId && !offerId) {
     return { error: "Vui lòng chọn nhân viên ký hợp đồng" };
   }
 
@@ -672,6 +678,7 @@ export const validateContractPayload = (payload = {}) => {
     payload: {
       employee_id: employeeId || null,
       candidate_id: candidateId || null,
+      offer_id: offerId || null,
       contract_code: contractCode,
       contract_type: contractType,
       start_date: startDate,
@@ -1442,8 +1449,9 @@ const generateFilledContractDocx = async (template, payload) => {
 
 export const validateDraftContractPayload = (payload = {}, file = null) => {
   const candidateId = parsePositiveInt(payload.candidate_id);
+  const offerId = parsePositiveInt(payload.offer_id);
   const employeeId = parsePositiveInt(payload.employee_id);
-  if (!employeeId && !candidateId) {
+  if (!employeeId && !candidateId && !offerId) {
     return { error: "Vui lòng chọn nhân viên ký hợp đồng" };
   }
 
@@ -1509,6 +1517,7 @@ export const validateDraftContractPayload = (payload = {}, file = null) => {
     payload: {
       employee_id: employeeId || null,
       candidate_id: candidateId || null,
+      offer_id: offerId || null,
       contract_code: contractCode,
       contract_type: contractType,
       start_date: startDate,
@@ -2333,7 +2342,7 @@ export const createDraftContract = async (user, payload, file = null) => {
   const internshipBlock = await getInternshipTemplateBlock(payload.contract_type);
   if (internshipBlock) return internshipBlock;
 
-  if (payload.candidate_id) {
+  if (payload.candidate_id || payload.offer_id) {
     const [duplicateRows] = await db.query(
       `SELECT contract_code FROM (
          SELECT contract_code FROM employment_contracts
@@ -2376,19 +2385,43 @@ export const createDraftContract = async (user, payload, file = null) => {
     try {
       const txResult = await runInTransactionWithCleanup(
         async (connection) => {
-          const resolved = await lockAndResolveCandidateEmployee(
-            connection,
-            payload.candidate_id,
-          );
-          if (resolved.candidateNotFound) {
-            throw Object.assign(new Error("CANDIDATE_NOT_FOUND"), {
-              earlyResult: { candidateNotFound: true },
-            });
-          }
-          if (resolved.candidateAlreadyContracted) {
-            throw Object.assign(new Error("CANDIDATE_ALREADY_CONTRACTED"), {
-              earlyResult: { candidateAlreadyContracted: true },
-            });
+          let resolved = null;
+          if (payload.offer_id) {
+            resolved = await lockAndResolveOfferEmployee(
+              connection,
+              payload.offer_id,
+              payload,
+            );
+            if (resolved.offerNotFound) {
+              throw Object.assign(new Error("OFFER_NOT_FOUND"), {
+                earlyResult: { offerNotFound: true },
+              });
+            }
+            if (resolved.offerNotAccepted) {
+              throw Object.assign(new Error("OFFER_NOT_ACCEPTED"), {
+                earlyResult: { offerNotAccepted: true },
+              });
+            }
+            if (resolved.offerAlreadyContracted) {
+              throw Object.assign(new Error("OFFER_ALREADY_CONTRACTED"), {
+                earlyResult: { offerAlreadyContracted: true },
+              });
+            }
+          } else {
+            resolved = await lockAndResolveCandidateEmployee(
+              connection,
+              payload.candidate_id,
+            );
+            if (resolved.candidateNotFound) {
+              throw Object.assign(new Error("CANDIDATE_NOT_FOUND"), {
+                earlyResult: { candidateNotFound: true },
+              });
+            }
+            if (resolved.candidateAlreadyContracted) {
+              throw Object.assign(new Error("CANDIDATE_ALREADY_CONTRACTED"), {
+                earlyResult: { candidateAlreadyContracted: true },
+              });
+            }
           }
 
           const employee = resolved.employee;
@@ -2444,12 +2477,13 @@ export const createDraftContract = async (user, payload, file = null) => {
 
           const [insertResult] = await connection.query(
             `INSERT INTO contracts
-              (contract_code, employee_id, contract_type, start_date, end_date,
+              (contract_code, employee_id, offer_id, contract_type, start_date, end_date,
                signed_salary, insurance_salary, status, note, approval_status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, 'DRAFT')`,
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'DRAFT', ?, 'DRAFT')`,
             [
               payload.contract_code,
               employee.id,
+              payload.offer_id || null,
               payload.contract_type,
               payload.start_date,
               payload.end_date,
@@ -2490,11 +2524,19 @@ export const createDraftContract = async (user, payload, file = null) => {
             ],
           );
 
-          await markCandidateContractCreated(connection, {
-            candidateId: payload.candidate_id,
-            contractId,
-            employeeId: employee.id,
-          });
+          if (payload.offer_id) {
+            await markOfferContractCreated(connection, {
+              offerId: payload.offer_id,
+              candidateId: resolved.offer?.candidate_id,
+              jobPostId: resolved.offer?.job_post_id,
+            });
+          } else {
+            await markCandidateContractCreated(connection, {
+              candidateId: payload.candidate_id,
+              contractId,
+              employeeId: employee.id,
+            });
+          }
 
           return { success: true, contract_id: contractId, employee_id: employee.id };
         },
@@ -5571,6 +5613,9 @@ export const signContract = async (user, contractId, payload = {}) => {
           ],
         );
 
+        // Tự động tạo phiếu cấp phát thiết bị khi hợp đồng chuyển sang trạng thái Đã ký
+        await createAssetRequestForSignedContract(connection, contractPk);
+
         await createContractSigningNotifications(connection, {
           contractId: contractPk,
           contractCode: context.contract.contract_code,
@@ -6960,7 +7005,7 @@ export const createContract = async (user, payload) => {
   }
 
   let employeeRows = [];
-  if (!payload.candidate_id) {
+  if (!payload.candidate_id && !payload.offer_id) {
     [employeeRows] = await db.query(
       `SELECT e.id, e.employee_code, e.full_name
        FROM employees e
@@ -6995,8 +7040,30 @@ export const createContract = async (user, payload) => {
 
     let resolvedEmployeeId = payload.employee_id;
     let resolvedEmployee = employeeRows[0] || null;
+    let resolvedOffer = null;
 
-    if (payload.candidate_id) {
+    if (payload.offer_id) {
+      const resolved = await lockAndResolveOfferEmployee(
+        connection,
+        payload.offer_id,
+        payload,
+      );
+      if (resolved.offerNotFound) {
+        await connection.rollback();
+        return { offerNotFound: true };
+      }
+      if (resolved.offerNotAccepted) {
+        await connection.rollback();
+        return { offerNotAccepted: true };
+      }
+      if (resolved.offerAlreadyContracted) {
+        await connection.rollback();
+        return { offerAlreadyContracted: true };
+      }
+      resolvedEmployeeId = resolved.employee.id;
+      resolvedEmployee = resolved.employee;
+      resolvedOffer = resolved.offer;
+    } else if (payload.candidate_id) {
       const resolved = await lockAndResolveCandidateEmployee(
         connection,
         payload.candidate_id,
@@ -7015,12 +7082,13 @@ export const createContract = async (user, payload) => {
 
     const [insertResult] = await connection.query(
       `INSERT INTO contracts
-        (contract_code, employee_id, contract_type, start_date, end_date,
+        (contract_code, employee_id, offer_id, contract_type, start_date, end_date,
          signed_salary, insurance_salary, status, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         payload.contract_code,
         resolvedEmployeeId,
+        payload.offer_id || null,
         payload.contract_type,
         payload.start_date,
         payload.end_date,
@@ -7050,7 +7118,13 @@ export const createContract = async (user, payload) => {
       );
     }
 
-    if (payload.candidate_id) {
+    if (payload.offer_id) {
+      await markOfferContractCreated(connection, {
+        offerId: payload.offer_id,
+        candidateId: resolvedOffer?.candidate_id,
+        jobPostId: resolvedOffer?.job_post_id,
+      });
+    } else if (payload.candidate_id) {
       await markCandidateContractCreated(connection, {
         candidateId: payload.candidate_id,
         contractId,
