@@ -6,7 +6,7 @@ import {
   ensureUserAccountForEmployee,
 } from "../hired-candidates/hiredCandidates.service.js";
 import { evaluateCvWithGemini } from "./gemini.service.js";
-import { sendInterviewInvitationEmail } from "./mail.service.js";
+import { createMailTransporter, sendInterviewInvitationEmail } from "./mail.service.js";
 import { ensureRecruitmentAssetSchema } from "./schema.js";
 
 const JOB_POST_STATUSES = new Set(["draft", "open", "closed"]);
@@ -795,6 +795,219 @@ export const inviteCandidateToInterview = async (id, payload = {}) => {
   return {
     data: await getCandidateById(candidate.id),
     sent_to: targetEmail,
+  };
+};
+
+export const bulkInviteCandidatesToInterview = async (payload = {}) => {
+  await ensureRecruitmentAssetSchema();
+
+  const minScore = 80;
+  const interviewDate = normalizeDate(payload.interview_date);
+  if (!interviewDate) {
+    return { error: "Vui lòng chọn ngày hẹn phỏng vấn hợp lệ (YYYY-MM-DD)." };
+  }
+
+  const interviewTime = normalizeText(payload.interview_time).slice(0, 5);
+  if (!/^\d{2}:\d{2}$/.test(interviewTime)) {
+    return { error: "Vui lòng chọn giờ hẹn phỏng vấn hợp lệ (HH:mm)." };
+  }
+
+  const interviewMode =
+    normalizeText(payload.interview_mode).toLowerCase() === "online" ? "online" : "offline";
+  const interviewLocation = normalizeText(payload.interview_location).slice(0, 500);
+  if (!interviewLocation) {
+    return {
+      error:
+        interviewMode === "online"
+          ? "Vui lòng nhập đường dẫn (Link) phỏng vấn trực tuyến."
+          : "Vui lòng nhập địa điểm đến phỏng vấn cụ thể.",
+    };
+  }
+
+  const interviewer = normalizeText(payload.interviewer).slice(0, 255) || null;
+  const note = normalizeText(payload.note).slice(0, 2000) || null;
+
+  const rawIds = Array.isArray(payload.candidate_ids) ? payload.candidate_ids : [];
+  const candidateIds = [...new Set(rawIds.map(parsePositiveInt).filter(Boolean))];
+  const jobPostId = parsePositiveInt(payload.job_post_id);
+  const mode = normalizeText(payload.mode).toLowerCase() === "saved" ? "saved" : "over80";
+  const enforceMinScore = !(
+    (mode === "saved" || payload.skip_score_filter === true) &&
+    candidateIds.length > 0
+  );
+
+  let rows = [];
+  if (candidateIds.length > 0) {
+    const placeholders = candidateIds.map(() => "?").join(", ");
+    const [fetched] = await db.query(
+      `SELECT c.id, c.job_post_id, c.full_name, c.email, c.ai_score, c.status,
+              jp.title AS job_title, jp.department AS job_department
+         FROM candidates c
+         INNER JOIN job_posts jp ON jp.id = c.job_post_id
+        WHERE c.id IN (${placeholders})
+        ORDER BY COALESCE(c.ai_score, -1) DESC, c.id ASC`,
+      candidateIds,
+    );
+    rows = fetched;
+  } else {
+    const conditions = ["c.status = 'screening'", "c.ai_score > ?"];
+    const params = [minScore];
+    if (jobPostId) {
+      conditions.push("c.job_post_id = ?");
+      params.push(jobPostId);
+    }
+    const [fetched] = await db.query(
+      `SELECT c.id, c.job_post_id, c.full_name, c.email, c.ai_score, c.status,
+              jp.title AS job_title, jp.department AS job_department
+         FROM candidates c
+         INNER JOIN job_posts jp ON jp.id = c.job_post_id
+        WHERE ${conditions.join(" AND ")}
+        ORDER BY c.ai_score DESC, c.id ASC`,
+      params,
+    );
+    rows = fetched;
+  }
+
+  if (!rows.length) {
+    return {
+      error: `Không tìm thấy ứng viên nào ở bước "Đang sàng lọc" có điểm AI trên ${minScore} để gửi email mời phỏng vấn.`,
+    };
+  }
+
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const eligible = [];
+  const skipped = [];
+
+  for (const row of rows) {
+    const id = Number(row.id);
+    const fullName = row.full_name || "Ứng viên";
+    const email = normalizeText(row.email).slice(0, 150);
+    const aiScore = row.ai_score !== null && row.ai_score !== undefined ? Number(row.ai_score) : null;
+
+    if (row.status !== "screening") {
+      skipped.push({
+        id,
+        full_name: fullName,
+        email: email || null,
+        ai_score: aiScore,
+        reason: `Trạng thái hiện tại là "${CANDIDATE_STATUS_LABELS[row.status] || row.status}", không phải "Đang sàng lọc".`,
+      });
+      continue;
+    }
+
+    if (enforceMinScore && (aiScore === null || !Number.isFinite(aiScore) || aiScore <= minScore)) {
+      skipped.push({
+        id,
+        full_name: fullName,
+        email: email || null,
+        ai_score: aiScore,
+        reason: `Điểm AI (${aiScore ?? "chưa chấm"}) không vượt trên ${minScore}.`,
+      });
+      continue;
+    }
+
+    if (!email || !emailRegex.test(email)) {
+      skipped.push({
+        id,
+        full_name: fullName,
+        email: email || null,
+        ai_score: aiScore,
+        reason: "Thiếu hoặc sai định dạng email ứng viên.",
+      });
+      continue;
+    }
+
+    eligible.push({
+      id,
+      full_name: fullName,
+      email,
+      ai_score: aiScore,
+      job_title: row.job_title,
+      job_department: row.job_department,
+    });
+  }
+
+  if (!eligible.length) {
+    return {
+      error: enforceMinScore
+        ? `Không có ứng viên nào đủ điều kiện gửi email (Đang sàng lọc, điểm AI > ${minScore} và có email hợp lệ).`
+        : "Không có ứng viên nào trong danh sách lưu tạm đủ điều kiện gửi email (Đang sàng lọc và có email hợp lệ).",
+      skipped,
+    };
+  }
+
+  const transporter = createMailTransporter();
+  const interviewAt = `${interviewDate} ${interviewTime}:00`;
+  const sent = [];
+  const failed = [];
+
+  for (const cand of eligible) {
+    try {
+      await sendInterviewInvitationEmail({
+        toEmail: cand.email,
+        candidateName: cand.full_name,
+        jobTitle: cand.job_title,
+        department: cand.job_department,
+        interviewDate,
+        interviewTime,
+        interviewMode,
+        interviewLocation,
+        interviewer,
+        note,
+        transporter,
+      });
+
+      await db.query(
+        `UPDATE candidates
+            SET status = 'interviewing',
+                interview_at = ?,
+                interview_mode = ?,
+                interview_location = ?,
+                interview_interviewer = ?,
+                interview_note = ?,
+                interview_invited_at = NOW()
+          WHERE id = ?`,
+        [
+          interviewAt,
+          interviewMode,
+          interviewLocation,
+          interviewer,
+          note,
+          cand.id,
+        ],
+      );
+
+      sent.push({
+        id: cand.id,
+        full_name: cand.full_name,
+        email: cand.email,
+        ai_score: cand.ai_score,
+      });
+    } catch (error) {
+      if (error?.isAuthError) {
+        throw error;
+      }
+      failed.push({
+        id: cand.id,
+        full_name: cand.full_name,
+        email: cand.email,
+        ai_score: cand.ai_score,
+        reason: error?.message || "Gửi email thất bại.",
+      });
+    }
+  }
+
+  return {
+    summary: {
+      total: rows.length,
+      eligible_count: eligible.length,
+      sent_count: sent.length,
+      skipped_count: skipped.length,
+      failed_count: failed.length,
+    },
+    sent,
+    skipped,
+    failed,
   };
 };
 

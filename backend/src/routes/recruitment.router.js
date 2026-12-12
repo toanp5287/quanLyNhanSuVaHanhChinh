@@ -6,6 +6,7 @@ import multer from "multer";
 import { verifyToken } from "../middlewares/auth.middleware.js";
 import { canManageContracts } from "../services/contracts/contracts.service.js";
 import {
+  bulkInviteCandidatesInterviewHandler,
   createCandidateHandler,
   createJobPostHandler,
   createOfferHandler,
@@ -129,6 +130,7 @@ routerRecruitment.post(
   handleMulterError(uploadCvMemory.single("cv_file")),
   parseCandidateCvHandler,
 );
+routerRecruitment.post("/candidates/bulk-invite-interview", bulkInviteCandidatesInterviewHandler);
 routerRecruitment.get("/candidates", listCandidatesHandler);
 routerRecruitment.get("/candidates/:id", getCandidateHandler);
 routerRecruitment.post("/candidates", handleMulterError(uploadCv.single("cv_file")), createCandidateHandler);

@@ -170,6 +170,15 @@
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <button
+                  id="btnRecBulkInviteOver80"
+                  type="button"
+                  class="h-9 px-3.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors"
+                  title="Gửi email mời phỏng vấn hàng loạt (mặc định gồm ứng viên Đang sàng lọc điểm AI > 80 và ứng viên đã thêm thủ công)"
+                >
+                  <span class="material-symbols-outlined text-[17px]">forward_to_inbox</span>
+                  <span id="recBulkInviteOver80Label">Gửi email hàng loạt (0)</span>
+                </button>
+                <button
                   id="btnRecEvalSelectedAi"
                   type="button"
                   class="hidden h-9 px-3.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm"
@@ -683,6 +692,80 @@
             <button id="btnSendRecInterview" type="submit" class="h-9 px-5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold inline-flex items-center gap-1.5">
               <span class="material-symbols-outlined text-[17px]">send</span>
               <span>Gửi email &amp; Mời phỏng vấn</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- MODAL 6: BULK INVITE TO INTERVIEW (AI SCORE > 80) -->
+    <div id="modal-rec-bulk-interview" class="hidden fixed inset-0 z-[120] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-outline-variant/40 flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span id="recBulkIntModalIcon" class="material-symbols-outlined text-amber-600">forward_to_inbox</span>
+            <h2 id="recBulkIntModalTitle" class="text-lg font-bold text-on-surface">Gửi Email Tuyển Dụng Hàng Loạt</h2>
+          </div>
+          <button type="button" data-close-modal="modal-rec-bulk-interview" class="p-1 rounded hover:bg-surface-container-high">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <form id="recBulkInterviewForm" novalidate class="p-5 overflow-y-auto space-y-4">
+          <div id="recBulkIntSummary" class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-sm text-on-surface"></div>
+
+          <div class="border border-outline-variant/50 rounded-xl overflow-hidden">
+            <div class="px-3.5 py-2.5 bg-surface-container-low/60 border-b border-outline-variant/40 flex flex-wrap items-center justify-between gap-2">
+              <label class="inline-flex items-center gap-2 text-xs font-semibold text-on-surface cursor-pointer">
+                <input id="recBulkIntSelectAll" type="checkbox" checked class="w-4 h-4 accent-amber-600 rounded cursor-pointer" />
+                <span>Chọn tất cả ứng viên có email hợp lệ</span>
+              </label>
+              <span id="recBulkIntSelectedCount" class="text-xs font-bold text-amber-700">0 ứng viên được chọn</span>
+            </div>
+            <div id="recBulkIntCandidateList" class="divide-y divide-outline-variant/30 max-h-52 overflow-y-auto"></div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ngày phỏng vấn *</label>
+              <input id="recBulkIntDate" required type="date" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Giờ phỏng vấn *</label>
+              <input id="recBulkIntTime" required type="time" value="09:00" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Hình thức phỏng vấn *</label>
+              <select id="recBulkIntMode" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm">
+                <option value="offline">Trực tiếp tại văn phòng công ty</option>
+                <option value="online">Trực tuyến (Google Meet / Zoom / Teams)</option>
+              </select>
+            </div>
+            <div class="md:col-span-2">
+              <label id="recBulkIntLocationLabel" class="block text-xs font-semibold text-on-surface-variant mb-1">Địa điểm đến phỏng vấn *</label>
+              <input id="recBulkIntLocation" required type="text" placeholder="VD: Phòng họp tầng 5, Tòa nhà ABC, 123 Nguyễn Huệ, Q.1, TP.HCM" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Người phỏng vấn / Liên hệ khi đến</label>
+              <input id="recBulkIntInterviewer" type="text" placeholder="VD: Chị Lan - Phòng Nhân sự (0909 xxx xxx)" class="w-full h-10 px-3 rounded-lg border border-outline-variant text-sm" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ghi chú / Tài liệu cần chuẩn bị</label>
+              <textarea id="recBulkIntNote" rows="3" placeholder="VD: Vui lòng mang theo CV bản cứng, CCCD và đến trước 10 phút." class="w-full p-2.5 rounded-lg border border-outline-variant text-sm"></textarea>
+            </div>
+          </div>
+
+          <p class="text-xs text-on-surface-variant">
+            Mỗi ứng viên được chọn sẽ nhận email mời phỏng vấn cá nhân hóa theo họ tên và vị trí ứng tuyển, sau đó tự động chuyển trạng thái sang <strong>Phỏng vấn</strong>.
+          </p>
+
+          <div id="recBulkIntError" class="hidden p-3 rounded-lg bg-red-50 text-red-700 text-sm border border-red-200"></div>
+          <div id="recBulkIntResult" class="hidden p-3 rounded-lg bg-emerald-50 text-emerald-800 text-xs border border-emerald-200 space-y-1"></div>
+
+          <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/40">
+            <button type="button" data-close-modal="modal-rec-bulk-interview" class="h-9 px-4 rounded-lg border border-outline-variant text-sm">Đóng</button>
+            <button id="btnSendRecBulkInterview" type="submit" class="h-9 px-5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold inline-flex items-center gap-1.5">
+              <span class="material-symbols-outlined text-[17px]">send</span>
+              <span id="recBulkIntSubmitLabel">Gửi email hàng loạt</span>
             </button>
           </div>
         </form>

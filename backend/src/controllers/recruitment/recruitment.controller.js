@@ -5,6 +5,7 @@ import {
   extractIdCardWithGemini,
 } from "../../services/recruitment/gemini.service.js";
 import {
+  bulkInviteCandidatesToInterview,
   createCandidate,
   createJobPost,
   createOrUpdateOffer,
@@ -233,6 +234,38 @@ export const inviteCandidateInterviewHandler = async (req, res) => {
     return res.status(status).json({
       success: false,
       message: error?.message || "Không thể gửi email mời phỏng vấn.",
+    });
+  }
+};
+
+export const bulkInviteCandidatesInterviewHandler = async (req, res) => {
+  try {
+    const result = await bulkInviteCandidatesToInterview(req.body || {});
+    if (result.error) {
+      return res.status(400).json({
+        success: false,
+        message: result.error,
+        skipped: result.skipped || [],
+      });
+    }
+    const { sent_count, eligible_count, skipped_count, failed_count } = result.summary;
+    const parts = [`Đã gửi email mời phỏng vấn hàng loạt cho ${sent_count}/${eligible_count} ứng viên`];
+    if (skipped_count > 0) parts.push(`bỏ qua ${skipped_count}`);
+    if (failed_count > 0) parts.push(`lỗi ${failed_count}`);
+    return res.status(200).json({
+      success: true,
+      summary: result.summary,
+      sent: result.sent,
+      skipped: result.skipped,
+      failed: result.failed,
+      message: `${parts.join(", ")}.`,
+    });
+  } catch (error) {
+    console.error("Lỗi gửi email mời phỏng vấn hàng loạt:", error);
+    const status = Number(error?.status) || 502;
+    return res.status(status).json({
+      success: false,
+      message: error?.message || "Không thể gửi email mời phỏng vấn hàng loạt.",
     });
   }
 };

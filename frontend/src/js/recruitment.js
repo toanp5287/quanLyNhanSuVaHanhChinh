@@ -3,6 +3,29 @@ import api from "../services/api.js";
 import { getCurrentUser, logout } from "../services/auth.service.js";
 import { setupShell } from "./home.js";
 
+const SAVED_BULK_STORAGE_KEY = "hrm_rec_saved_bulk_invite_ids";
+const EXCLUDED_BULK_STORAGE_KEY = "hrm_rec_excluded_bulk_invite_ids";
+
+const loadIdSetFromStorage = (storageKey) => {
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.map(Number).filter((n) => Number.isInteger(n) && n > 0));
+  } catch {
+    return new Set();
+  }
+};
+
+const persistIdSetToStorage = (storageKey, idSet) => {
+  try {
+    window.localStorage.setItem(storageKey, JSON.stringify([...idSet]));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+};
+
 const state = {
   user: null,
   activeTab: "jobs",
@@ -16,6 +39,10 @@ const state = {
   isAutoParsingQueue: false,
   selectedCandidateIds: new Set(),
   isBatchEvaluating: false,
+  savedBulkCandidateIds: loadIdSetFromStorage(SAVED_BULK_STORAGE_KEY),
+  excludedBulkCandidateIds: loadIdSetFromStorage(EXCLUDED_BULK_STORAGE_KEY),
+  bulkInviteSelectedIds: new Set(),
+  isBulkInviting: false,
   cccdFiles: { front: null, back: null },
   cccdPreviewUrls: { front: null, back: null },
 };
@@ -136,6 +163,7 @@ const ensureViewMounted = () => {
     "modal-rec-candidate-detail",
     "modal-rec-offer",
     "modal-rec-interview",
+    "modal-rec-bulk-interview",
   ];
   modalIds.forEach((id) => document.getElementById(id)?.remove());
   main.appendChild(document.importNode(view, true));
@@ -278,9 +306,70 @@ const loadCandidates = async () => {
   updateKpis();
 };
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const isValidEmail = (email) => EMAIL_REGEX.test(String(email || "").trim());
+
 const isEligibleForAiEval = (c) => c && (c.status === "new" || c.status === "screening");
 
 const getEligibleAiCandidates = () => state.candidates.filter(isEligibleForAiEval);
+
+const isAutoOver80Candidate = (c) =>
+  Boolean(
+    c &&
+      c.status === "screening" &&
+      c.ai_score !== null &&
+      c.ai_score !== undefined &&
+      Number(c.ai_score) > 80,
+  );
+
+const isCandidateInBulkEmailQueue = (c) => {
+  if (!c || c.status !== "screening") return false;
+  if (isAutoOver80Candidate(c)) {
+    return !state.excludedBulkCandidateIds.has(c.id);
+  }
+  return state.savedBulkCandidateIds.has(c.id);
+};
+
+const getBulkInviteQueueCandidates = () => state.candidates.filter(isCandidateInBulkEmailQueue);
+
+const cleanupBulkQueueIds = (ids = []) => {
+  let savedChanged = false;
+  let excludedChanged = false;
+  ids.forEach((rawId) => {
+    const id = Number(rawId);
+    if (state.savedBulkCandidateIds.delete(id)) savedChanged = true;
+    if (state.excludedBulkCandidateIds.delete(id)) excludedChanged = true;
+  });
+  if (savedChanged) persistIdSetToStorage(SAVED_BULK_STORAGE_KEY, state.savedBulkCandidateIds);
+  if (excludedChanged) persistIdSetToStorage(EXCLUDED_BULK_STORAGE_KEY, state.excludedBulkCandidateIds);
+};
+
+const toggleCandidateInBulkEmailQueue = (candidate) => {
+  if (!candidate || candidate.status !== "screening") return false;
+  const id = Number(candidate.id);
+  const currentlyInQueue = isCandidateInBulkEmailQueue(candidate);
+  const isOver80 = isAutoOver80Candidate(candidate);
+
+  if (currentlyInQueue) {
+    if (isOver80) {
+      state.excludedBulkCandidateIds.add(id);
+    }
+    state.savedBulkCandidateIds.delete(id);
+  } else {
+    if (isOver80) {
+      state.excludedBulkCandidateIds.delete(id);
+    } else {
+      state.savedBulkCandidateIds.add(id);
+    }
+  }
+
+  persistIdSetToStorage(SAVED_BULK_STORAGE_KEY, state.savedBulkCandidateIds);
+  persistIdSetToStorage(EXCLUDED_BULK_STORAGE_KEY, state.excludedBulkCandidateIds);
+  renderCandidates();
+  updateBatchEvalButtons();
+  return !currentlyInQueue;
+};
 
 const getUnscoredCandidates = () =>
   state.candidates.filter(
@@ -297,6 +386,16 @@ const updateBatchEvalButtons = () => {
   const selectedCount = state.selectedCandidateIds.size;
   const unscoredCount = getUnscoredCandidates().length;
   const eligibleCount = eligible.length;
+
+  const bulkQueue = getBulkInviteQueueCandidates();
+  const bulkValidCount = bulkQueue.filter((c) => isValidEmail(c.email)).length;
+  const bulkBtn = document.getElementById("btnRecBulkInviteOver80");
+  const bulkLabel = document.getElementById("recBulkInviteOver80Label");
+  if (bulkBtn && bulkLabel) {
+    bulkLabel.textContent = `Gửi email hàng loạt (${bulkValidCount})`;
+    bulkBtn.disabled = state.isBulkInviting;
+    bulkBtn.classList.toggle("opacity-60", bulkQueue.length === 0);
+  }
 
   const selBtn = document.getElementById("btnRecEvalSelectedAi");
   const selLabel = document.getElementById("recEvalSelectedAiLabel");
@@ -528,6 +627,10 @@ const renderCandidates = () => {
               const skills = Array.isArray(c.ai_skills_json) ? c.ai_skills_json : [];
               const canSelectForAi = isEligibleForAiEval(c);
               const isChecked = canSelectForAi && state.selectedCandidateIds.has(c.id);
+              const isManualAddedBulk =
+                c.status === "screening" && !isAutoOver80Candidate(c) && state.savedBulkCandidateIds.has(c.id);
+              const isExcludedFromBulk =
+                isAutoOver80Candidate(c) && state.excludedBulkCandidateIds.has(c.id);
               return `
                 <tr data-cand-row="${c.id}" class="hover:bg-primary/5 align-top cursor-pointer transition-colors ${isChecked ? "bg-indigo-50/40" : ""}">
                   <td class="py-3 px-3 text-center">
@@ -541,7 +644,22 @@ const renderCandidates = () => {
                     />
                   </td>
                   <td class="py-3 px-3">
-                    <div class="font-semibold text-on-surface hover:text-primary transition-colors">${esc(c.full_name)}</div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="font-semibold text-on-surface hover:text-primary transition-colors">${esc(c.full_name)}</span>
+                      ${
+                        isManualAddedBulk
+                          ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-teal-100 text-teal-800 text-[10px] font-bold" title="Đã thêm vào danh sách gửi email hàng loạt">
+                               <span class="material-symbols-outlined text-[12px]">playlist_add_check</span>
+                               <span>Đã thêm gửi email</span>
+                             </span>`
+                          : isExcludedFromBulk
+                            ? `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-bold" title="Đã loại bỏ khỏi danh sách gửi email hàng loạt">
+                                 <span class="material-symbols-outlined text-[12px]">playlist_remove</span>
+                                 <span>Loại khỏi gửi email</span>
+                               </span>`
+                            : ""
+                      }
+                    </div>
                     <div class="text-xs text-on-surface-variant">${esc(c.phone || "—")} · ${esc(c.email || "—")}</div>
                   </td>
                   <td class="py-3 px-3">
@@ -1358,11 +1476,29 @@ const openCandidateDetailModal = (c) => {
             : ""
         }
       </div>
-      <div class="flex gap-2">
+      <div class="flex flex-wrap gap-2">
         <button type="button" data-close-modal="modal-rec-candidate-detail" class="h-9 px-4 rounded-lg border border-outline-variant text-sm">Đóng</button>
         ${
           c.status === "screening"
-            ? `<button type="button" id="btnDetailInviteInterview" class="h-9 px-4 rounded-lg bg-amber-600 text-white text-sm font-semibold">Mời phỏng vấn</button>`
+            ? `<button
+                 type="button"
+                 id="btnDetailToggleSaveBulk"
+                 class="h-9 px-3.5 rounded-lg text-sm font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                   isCandidateInBulkEmailQueue(c)
+                     ? "border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                     : "border border-teal-500 bg-teal-50 text-teal-700 hover:bg-teal-100"
+                 }"
+               >
+                 <span class="material-symbols-outlined text-[17px]">${
+                   isCandidateInBulkEmailQueue(c) ? "playlist_remove" : "playlist_add"
+                 }</span>
+                 <span>${
+                   isCandidateInBulkEmailQueue(c)
+                     ? "Loại bỏ khỏi gửi email"
+                     : "Thêm vào gửi email hàng loạt"
+                 }</span>
+               </button>
+               <button type="button" id="btnDetailInviteInterview" class="h-9 px-4 rounded-lg bg-amber-600 text-white hover:bg-amber-700 text-sm font-semibold">Mời phỏng vấn</button>`
             : c.status === "interviewing"
               ? `<button type="button" id="btnDetailMakeOffer" class="h-9 px-4 rounded-lg bg-indigo-600 text-white text-sm font-semibold">Tạo Offer cho ứng viên này</button>`
               : ""
@@ -1386,6 +1522,26 @@ const openCandidateDetailModal = (c) => {
 
   body.querySelector("#btnDownloadCandCv")?.addEventListener("click", triggerDownloadCv);
   body.querySelector("#btnDownloadCandCvTop")?.addEventListener("click", triggerDownloadCv);
+
+  body.querySelector("#btnDetailToggleSaveBulk")?.addEventListener("click", (e) => {
+    const btn = e.currentTarget;
+    const isNowInQueue = toggleCandidateInBulkEmailQueue(c);
+    btn.className = `h-9 px-3.5 rounded-lg text-sm font-semibold inline-flex items-center gap-1.5 transition-colors ${
+      isNowInQueue
+        ? "border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
+        : "border border-teal-500 bg-teal-50 text-teal-700 hover:bg-teal-100"
+    }`;
+    btn.innerHTML = `<span class="material-symbols-outlined text-[17px]">${
+      isNowInQueue ? "playlist_remove" : "playlist_add"
+    }</span><span>${
+      isNowInQueue ? "Loại bỏ khỏi gửi email" : "Thêm vào gửi email hàng loạt"
+    }</span>`;
+    showToast(
+      isNowInQueue
+        ? `Đã thêm "${c.full_name}" vào danh sách gửi email hàng loạt.`
+        : `Đã loại bỏ "${c.full_name}" khỏi danh sách gửi email hàng loạt.`,
+    );
+  });
 
   body.querySelector("#btnDetailInviteInterview")?.addEventListener("click", () => {
     closeModal("modal-rec-candidate-detail");
@@ -1446,6 +1602,202 @@ const openInterviewModal = (candidate) => {
   updateInterviewLocationUi();
 
   openModal("modal-rec-interview");
+};
+
+const updateBulkInterviewLocationUi = () => {
+  const mode = document.getElementById("recBulkIntMode")?.value || "offline";
+  const label = document.getElementById("recBulkIntLocationLabel");
+  const input = document.getElementById("recBulkIntLocation");
+  if (!label || !input) return;
+  if (mode === "online") {
+    label.textContent = "Đường dẫn (Link) phỏng vấn trực tuyến *";
+    input.placeholder = "VD: https://meet.google.com/xxx-xxxx-xxx";
+  } else {
+    label.textContent = "Địa điểm đến phỏng vấn *";
+    input.placeholder = "VD: Phòng họp tầng 5, Tòa nhà ABC, 123 Nguyễn Huệ, Q.1, TP.HCM";
+  }
+};
+
+const updateBulkInterviewSelectionSummary = (candidates) => {
+  const validCandidates = candidates.filter((c) => isValidEmail(c.email));
+  const selectedCount = validCandidates.filter((c) => state.bulkInviteSelectedIds.has(c.id)).length;
+
+  const countEl = document.getElementById("recBulkIntSelectedCount");
+  if (countEl) {
+    countEl.textContent = `${selectedCount}/${validCandidates.length} ứng viên được chọn`;
+  }
+
+  const selectAllEl = document.getElementById("recBulkIntSelectAll");
+  if (selectAllEl) {
+    selectAllEl.checked = validCandidates.length > 0 && selectedCount === validCandidates.length;
+    selectAllEl.indeterminate = selectedCount > 0 && selectedCount < validCandidates.length;
+    selectAllEl.disabled = validCandidates.length === 0;
+  }
+
+  const submitLabel = document.getElementById("recBulkIntSubmitLabel");
+  if (submitLabel) {
+    submitLabel.textContent =
+      selectedCount > 0 ? `Gửi email hàng loạt (${selectedCount})` : "Gửi email hàng loạt";
+  }
+};
+
+const renderBulkInterviewCandidateList = (candidates) => {
+  const listEl = document.getElementById("recBulkIntCandidateList");
+  if (!listEl) return;
+
+  if (!candidates.length) {
+    listEl.innerHTML = `<div class="p-4 text-center text-xs text-on-surface-variant">Không có ứng viên nào trong danh sách gửi email.</div>`;
+    updateBulkInterviewSelectionSummary(candidates);
+    return;
+  }
+
+  listEl.innerHTML = candidates
+    .map((c) => {
+      const hasEmail = isValidEmail(c.email);
+      const checked = hasEmail && state.bulkInviteSelectedIds.has(c.id);
+      const isManualAdded = !isAutoOver80Candidate(c);
+      const scoreText =
+        c.ai_score !== null && c.ai_score !== undefined ? `${c.ai_score}/100` : "Chưa chấm";
+      return `
+        <div class="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm ${
+          hasEmail ? "hover:bg-amber-50/40" : "bg-slate-50/80 opacity-75"
+        }">
+          <label class="flex items-center gap-2.5 min-w-0 flex-1 ${
+            hasEmail ? "cursor-pointer" : "cursor-not-allowed"
+          }">
+            <input
+              type="checkbox"
+              data-bulk-int-check="${c.id}"
+              ${checked ? "checked" : ""}
+              ${hasEmail ? "" : "disabled"}
+              class="w-4 h-4 accent-amber-600 rounded shrink-0 ${hasEmail ? "cursor-pointer" : "cursor-not-allowed"}"
+            />
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="font-semibold text-on-surface truncate">${esc(c.full_name)}</span>
+                ${
+                  isManualAdded
+                    ? `<span class="px-1.5 py-0.5 rounded bg-teal-100 text-teal-800 text-[10px] font-bold shrink-0">Thêm thủ công</span>`
+                    : ""
+                }
+              </div>
+              <div class="text-xs text-on-surface-variant truncate">
+                ${esc(c.job_title || "—")} · ${
+                  hasEmail
+                    ? `<span class="text-on-surface">${esc(c.email)}</span>`
+                    : `<span class="text-rose-600 font-medium">Thiếu hoặc sai định dạng email (bỏ qua)</span>`
+                }
+              </div>
+            </div>
+          </label>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="px-2 py-0.5 rounded-full text-xs font-bold ${scoreBadgeClass(c.ai_score)}">
+              ${scoreText}
+            </span>
+            <button
+              type="button"
+              data-bulk-remove-item="${c.id}"
+              class="p-1 rounded hover:bg-rose-50 text-on-surface-variant hover:text-rose-600 transition-colors"
+              title="Loại bỏ khỏi danh sách gửi email"
+            >
+              <span class="material-symbols-outlined text-[16px]">close</span>
+            </button>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll("[data-bulk-int-check]").forEach((cb) => {
+    cb.addEventListener("change", () => {
+      const id = Number(cb.dataset.bulkIntCheck);
+      if (cb.checked) {
+        state.bulkInviteSelectedIds.add(id);
+      } else {
+        state.bulkInviteSelectedIds.delete(id);
+      }
+      updateBulkInterviewSelectionSummary(candidates);
+    });
+  });
+
+  listEl.querySelectorAll("[data-bulk-remove-item]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = Number(btn.dataset.bulkRemoveItem);
+      const cand = candidates.find((x) => x.id === id);
+      if (cand) {
+        toggleCandidateInBulkEmailQueue(cand);
+      }
+      state.bulkInviteSelectedIds.delete(id);
+      const remaining = getBulkInviteQueueCandidates();
+      updateBulkInterviewSummaryBanner(remaining);
+      renderBulkInterviewCandidateList(remaining);
+    });
+  });
+
+  updateBulkInterviewSelectionSummary(candidates);
+};
+
+const updateBulkInterviewSummaryBanner = (candidates) => {
+  const validCandidates = candidates.filter((c) => isValidEmail(c.email));
+  const missingEmailCount = candidates.length - validCandidates.length;
+  const over80Count = candidates.filter(isAutoOver80Candidate).length;
+  const manualCount = candidates.length - over80Count;
+
+  const summaryEl = document.getElementById("recBulkIntSummary");
+  if (!summaryEl) return;
+
+  summaryEl.className = "p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-sm text-on-surface";
+  const breakdownParts = [];
+  if (over80Count) breakdownParts.push(`${over80Count} ứng viên điểm AI > 80`);
+  if (manualCount) breakdownParts.push(`${manualCount} ứng viên thêm thủ công`);
+
+  summaryEl.innerHTML = `
+    <div class="font-bold text-on-surface">
+      Danh sách gửi email hàng loạt: ${candidates.length} ứng viên${
+        breakdownParts.length ? ` (${breakdownParts.join(" + ")})` : ""
+      }
+    </div>
+    <div class="text-xs text-on-surface-variant mt-0.5">
+      Có <strong>${validCandidates.length}</strong> ứng viên có email hợp lệ sẵn sàng nhận thư mời${
+        missingEmailCount
+          ? ` · <span class="text-rose-600 font-semibold">${missingEmailCount} ứng viên thiếu email sẽ bị bỏ qua</span>`
+          : ""
+      }.
+    </div>`;
+};
+
+const openBulkInterviewModal = () => {
+  const candidates = getBulkInviteQueueCandidates();
+
+  if (!candidates.length) {
+    showToast(
+      'Chưa có ứng viên nào trong danh sách gửi email (mặc định gồm ứng viên Đang sàng lọc có điểm AI > 80 hoặc được thêm thủ công).',
+      true,
+    );
+    return;
+  }
+
+  document.getElementById("recBulkIntError")?.classList.add("hidden");
+  document.getElementById("recBulkIntResult")?.classList.add("hidden");
+  document.getElementById("recBulkInterviewForm")?.reset();
+
+  const validCandidates = candidates.filter((c) => isValidEmail(c.email));
+  state.bulkInviteSelectedIds = new Set(validCandidates.map((c) => c.id));
+  updateBulkInterviewSummaryBanner(candidates);
+
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const tomorrowIso = tomorrow.toISOString().slice(0, 10);
+
+  document.getElementById("recBulkIntDate").value = tomorrowIso;
+  document.getElementById("recBulkIntTime").value = "09:00";
+  document.getElementById("recBulkIntMode").value = "offline";
+  document.getElementById("recBulkIntLocation").value = "";
+  document.getElementById("recBulkIntInterviewer").value = state.user?.full_name || "";
+  document.getElementById("recBulkIntNote").value = "";
+  updateBulkInterviewLocationUi();
+  renderBulkInterviewCandidateList(candidates);
+
+  openModal("modal-rec-bulk-interview");
 };
 
 const resetCccdScanSlots = () => {
@@ -2382,6 +2734,7 @@ const bindEvents = () => {
     }
     try {
       const res = await api.post(`/api/recruitment/candidates/${candidateId}/invite-interview`, payload);
+      cleanupBulkQueueIds([Number(candidateId)]);
       closeModal("modal-rec-interview");
       showToast(res.data?.message || "Đã gửi email mời phỏng vấn thành công.");
       await loadCandidates();
@@ -2403,6 +2756,147 @@ const bindEvents = () => {
   };
 
   document.getElementById("recInterviewForm")?.addEventListener("submit", handleInterviewSubmit);
+
+  // Bulk Interview Invitation (Unified Queue: AI > 80 + manual additions - exclusions)
+  document.getElementById("btnRecBulkInviteOver80")?.addEventListener("click", openBulkInterviewModal);
+  document.getElementById("recBulkIntMode")?.addEventListener("change", updateBulkInterviewLocationUi);
+
+  document.getElementById("recBulkIntSelectAll")?.addEventListener("change", (e) => {
+    const candidates = getBulkInviteQueueCandidates();
+    const validCandidates = candidates.filter((c) => isValidEmail(c.email));
+    if (e.target.checked) {
+      validCandidates.forEach((c) => state.bulkInviteSelectedIds.add(c.id));
+    } else {
+      state.bulkInviteSelectedIds.clear();
+    }
+    renderBulkInterviewCandidateList(candidates);
+  });
+
+  document.getElementById("recBulkInterviewForm")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (state.isBulkInviting) return;
+
+    const errBox = document.getElementById("recBulkIntError");
+    const resBox = document.getElementById("recBulkIntResult");
+    const showBulkError = (msg) => {
+      if (errBox) {
+        errBox.textContent = msg;
+        errBox.classList.remove("hidden");
+        errBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      showToast(msg, true);
+    };
+
+    errBox?.classList.add("hidden");
+    resBox?.classList.add("hidden");
+
+    const selectedIds = [...state.bulkInviteSelectedIds];
+    if (!selectedIds.length) {
+      showBulkError("Vui lòng chọn ít nhất 1 ứng viên có email hợp lệ để gửi thư mời phỏng vấn.");
+      return;
+    }
+
+    const payload = {
+      skip_score_filter: true,
+      candidate_ids: selectedIds,
+      interview_date: document.getElementById("recBulkIntDate")?.value || "",
+      interview_time: document.getElementById("recBulkIntTime")?.value || "",
+      interview_mode: document.getElementById("recBulkIntMode")?.value || "offline",
+      interview_location: document.getElementById("recBulkIntLocation")?.value.trim() || "",
+      interviewer: document.getElementById("recBulkIntInterviewer")?.value.trim() || "",
+      note: document.getElementById("recBulkIntNote")?.value.trim() || "",
+    };
+
+    if (!payload.interview_date || !payload.interview_time) {
+      showBulkError("Vui lòng chọn đầy đủ Ngày và Giờ phỏng vấn.");
+      return;
+    }
+    if (!payload.interview_location) {
+      showBulkError(
+        payload.interview_mode === "online"
+          ? "Vui lòng nhập Link phỏng vấn trực tuyến."
+          : "Vui lòng nhập Địa điểm đến phỏng vấn.",
+      );
+      return;
+    }
+
+    state.isBulkInviting = true;
+    updateBatchEvalButtons();
+    const btn = document.getElementById("btnSendRecBulkInterview");
+    if (btn) btn.disabled = true;
+    const oldHtml = btn ? btn.innerHTML : "";
+    if (btn) {
+      btn.innerHTML = `<span class="w-4 h-4 rounded-full border-2 border-white border-t-transparent animate-spin"></span><span>Đang gửi ${selectedIds.length} email...</span>`;
+    }
+
+    try {
+      const res = await api.post("/api/recruitment/candidates/bulk-invite-interview", payload, {
+        timeout: 180000,
+      });
+      const summary = res.data?.summary || {};
+      const sent = Array.isArray(res.data?.sent) ? res.data.sent : [];
+      const skipped = Array.isArray(res.data?.skipped) ? res.data.skipped : [];
+      const failed = Array.isArray(res.data?.failed) ? res.data.failed : [];
+
+      if (sent.length) {
+        cleanupBulkQueueIds(sent.map((x) => x.id));
+      }
+
+      showToast(
+        res.data?.message || `Đã gửi email mời phỏng vấn cho ${sent.length} ứng viên.`,
+        failed.length > 0 && sent.length === 0,
+      );
+
+      await loadCandidates();
+
+      if (failed.length === 0 && skipped.length === 0) {
+        closeModal("modal-rec-bulk-interview");
+      } else if (resBox) {
+        const lines = [
+          `<div class="font-bold">Kết quả gửi email hàng loạt: Thành công ${summary.sent_count || sent.length}/${summary.eligible_count || selectedIds.length}</div>`,
+        ];
+        if (skipped.length) {
+          lines.push(
+            `<div class="text-amber-800"><strong>Bỏ qua (${skipped.length}):</strong> ${skipped
+              .map((x) => `${esc(x.full_name)} (${esc(x.reason)})`)
+              .join("; ")}</div>`,
+          );
+        }
+        if (failed.length) {
+          lines.push(
+            `<div class="text-rose-700"><strong>Gửi lỗi (${failed.length}):</strong> ${failed
+              .map((x) => `${esc(x.full_name)}: ${esc(x.reason)}`)
+              .join("; ")}</div>`,
+          );
+        }
+        resBox.innerHTML = lines.join("");
+        resBox.classList.remove("hidden");
+
+        const remaining = getBulkInviteQueueCandidates();
+        state.bulkInviteSelectedIds = new Set(
+          remaining.filter((c) => isValidEmail(c.email)).map((c) => c.id),
+        );
+        updateBulkInterviewSummaryBanner(remaining);
+        renderBulkInterviewCandidateList(remaining);
+      }
+    } catch (err) {
+      console.error("Lỗi gửi email mời phỏng vấn hàng loạt:", err);
+      const status = err?.response?.status;
+      const msg =
+        err?.response?.data?.message ||
+        (status === 404
+          ? "Không tìm thấy API gửi email hàng loạt (404). Vui lòng khởi động lại server backend."
+          : err?.message || "Không thể gửi email mời phỏng vấn hàng loạt.");
+      showBulkError(msg);
+    } finally {
+      state.isBulkInviting = false;
+      updateBatchEvalButtons();
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+      }
+    }
+  });
 };
 
 export const initRecruitment = async (user = getCurrentUser(), initialTab = "jobs") => {

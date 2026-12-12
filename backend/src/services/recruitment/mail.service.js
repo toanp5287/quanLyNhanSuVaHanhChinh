@@ -13,7 +13,7 @@ const formatDateVi = (isoDate) => {
   return y && m && d ? `${d}/${m}/${y}` : String(isoDate || "");
 };
 
-const createTransporter = () => {
+export const createMailTransporter = () => {
   const mailUser = String(process.env.MAIL_USER || "").trim();
   const mailPass = String(process.env.MAIL_PASS || "").trim();
 
@@ -55,13 +55,14 @@ export const sendInterviewInvitationEmail = async ({
   interviewLocation,
   interviewer,
   note,
+  transporter: existingTransporter = null,
 }) => {
   const mailUser = String(process.env.MAIL_USER || "").trim();
   const companyName = String(
     process.env.MAIL_FROM_NAME || process.env.COMPANY_NAME || "Bộ phận Tuyển dụng",
   ).trim();
 
-  const transporter = createTransporter();
+  const transporter = existingTransporter || createMailTransporter();
   const dateDisplay = formatDateVi(interviewDate);
   const timeDisplay = String(interviewTime || "").slice(0, 5);
   const modeLabel =
@@ -171,6 +172,7 @@ export const sendInterviewInvitationEmail = async ({
         : `Gửi email mời phỏng vấn thất bại: ${error?.message || "Lỗi kết nối máy chủ SMTP."}`,
     );
     err.status = 502;
+    err.isAuthError = isAuthError;
     throw err;
   }
 };
