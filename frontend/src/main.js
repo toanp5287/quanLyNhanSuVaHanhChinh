@@ -48,6 +48,8 @@ import {
 import { initDocumentEditor } from "./js/document-editor.js";
 import { initGiaiTrinhDiMuon } from "./js/giai-trinh-di-muon.js";
 import { initDanhGiaNhanSu } from "./js/danh-gia-nhan-su.js";
+import { initRecruitment } from "./js/recruitment.js";
+import { initAssetRequests } from "./js/asset-requests.js";
 import {
   clearSession,
   getCurrentUser,
@@ -359,6 +361,30 @@ function showContracts(user, status = "ALL") {
   initContracts(user, status);
 }
 
+function showRecruitment(user, tab = "jobs") {
+  if (!user || !getUiAccess(user).canManageRecruitment) {
+    denyAndRedirect(user, "Bạn không có quyền truy cập phân hệ Tuyển dụng.");
+    return;
+  }
+
+  mountPage(homeHtml);
+  app.classList.add("hrm-fade-in");
+  setupShell(user);
+  initRecruitment(user, tab);
+}
+
+function showAssetRequests(user) {
+  if (!user || !getUiAccess(user).canManageAssets) {
+    denyAndRedirect(user, "Bạn không có quyền truy cập phân hệ Cấp phát thiết bị.");
+    return;
+  }
+
+  mountPage(homeHtml);
+  app.classList.add("hrm-fade-in");
+  setupShell(user);
+  initAssetRequests(user);
+}
+
 function showEmployeeRequests(user, type = "ALL") {
   if (!user || !getUiAccess(user).canAccessRequests) {
     denyAndRedirect(user, "Bạn không có quyền truy cập Đơn từ trực tuyến.");
@@ -508,6 +534,15 @@ function renderRouteView(rawUser) {
     hash.startsWith("#/hop-dong?")
   ) {
     showContracts(user, getContractStatusFromHash(hash));
+  } else if (hash === "#/tuyen-dung" || hash.startsWith("#/tuyen-dung/")) {
+    const tabMap = {
+      "#/tuyen-dung/ung-vien": "candidates",
+      "#/tuyen-dung/offer": "offers",
+      "#/tuyen-dung/trung-tuyen": "shortlisted",
+    };
+    showRecruitment(user, tabMap[hash] || "jobs");
+  } else if (hash === "#/cap-phat-thiet-bi" || hash.startsWith("#/cap-phat-thiet-bi/")) {
+    showAssetRequests(user);
   } else if (hash === "#/duyet-don" || hash.startsWith("#/duyet-don/")) {
     showRequestApprovals(user, getApprovalStatusFromHash(hash));
   } else if (
@@ -607,6 +642,12 @@ document.addEventListener("click", (event) => {
       "Nhân viên đang làm": "#/nhan-vien/dang-lam",
       "Nhân viên đã nghỉ": "#/nhan-vien/da-nghi",
       "Hợp đồng lao động": "#/hop-dong",
+      "Yêu cầu tuyển dụng": "#/tuyen-dung",
+      "Kho ứng viên (CV)": "#/tuyen-dung/ung-vien",
+      "Lịch phỏng vấn & Đánh giá": "#/tuyen-dung/ung-vien",
+      "Tiếp nhận Onboarding": "#/tuyen-dung/trung-tuyen",
+      "Danh mục trang thiết bị": "#/cap-phat-thiet-bi",
+      "Cấp phát & Bàn giao": "#/cap-phat-thiet-bi",
       "Tạo đơn từ trực tuyến": "#/don-tu",
       "Đề xuất thanh lý hợp đồng": "#/thanh-ly-hop-dong",
       "Trung tâm Phê duyệt": "#/duyet-don",

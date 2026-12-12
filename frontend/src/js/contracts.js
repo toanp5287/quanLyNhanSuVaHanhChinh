@@ -266,10 +266,13 @@ const state = {
   templatePreview: null,
   selectedEmployee: null,
   hiredCandidates: [],
+  recruitmentOffers: [],
   hiredCandidatesLoading: false,
   hiredCandidatesSearch: "",
   selectedCandidateId: null,
   selectedCandidate: null,
+  selectedOfferId: null,
+  selectedOffer: null,
   creationMethod: "FROM_TEMPLATE",
   templateUploadReplace: false,
   templateUploadStatus: null,
@@ -2602,6 +2605,8 @@ const fillCreateForm = () => {
   document.getElementById("contractCreationWrap")?.classList.remove("hidden");
   state.selectedCandidateId = null;
   state.selectedCandidate = null;
+  state.selectedOfferId = null;
+  state.selectedOffer = null;
   document.getElementById("contractHiredCandidatesSection")?.classList.remove("hidden");
   document.getElementById("contractSelectedCandidateBanner")?.classList.add("hidden");
   document.getElementById("contractSelectedCandidateBanner")?.classList.remove("flex");
@@ -2654,6 +2659,8 @@ const fillRenewFields = (contract, { showBase = false } = {}) => {
   state.selectedEmployee = null;
   state.selectedCandidateId = null;
   state.selectedCandidate = null;
+  state.selectedOfferId = null;
+  state.selectedOffer = null;
 
   document.getElementById("contractHiredCandidatesSection")?.classList.add("hidden");
   document.getElementById("contractSelectedCandidateBanner")?.classList.add("hidden");
@@ -2738,9 +2745,11 @@ const renderHiredCandidatesTable = () => {
   const badge = document.getElementById("hiredCandidateCountBadge");
   if (!tbody) return;
 
+  const offers = Array.isArray(state.recruitmentOffers) ? state.recruitmentOffers : [];
   const list = Array.isArray(state.hiredCandidates) ? state.hiredCandidates : [];
+  const totalWaiting = offers.length + list.length;
   if (badge) {
-    badge.textContent = `${list.length} người chờ`;
+    badge.textContent = `${totalWaiting} người chờ`;
   }
 
   if (state.hiredCandidatesLoading) {
@@ -2748,7 +2757,7 @@ const renderHiredCandidatesTable = () => {
     return;
   }
 
-  if (!list.length) {
+  if (!totalWaiting) {
     tbody.innerHTML = `<tr><td class="px-3 py-6 text-center text-on-surface-variant" colspan="7">
       ${
         state.hiredCandidatesSearch
@@ -2759,7 +2768,55 @@ const renderHiredCandidatesTable = () => {
     return;
   }
 
-  tbody.innerHTML = list
+  const offerRowsHtml = offers
+    .map((o) => {
+      const typeLabel =
+        CANDIDATE_CONTRACT_TYPE_LABELS[String(o.contract_type || "").toUpperCase()] ||
+        o.contract_type ||
+        "—";
+      return `
+        <tr class="hover:bg-primary/5 transition-colors align-top bg-emerald-50/30">
+          <td class="px-3 py-2.5 font-mono font-semibold text-emerald-700 whitespace-nowrap">
+            <div>OFFER-${Number(o.id)}</div>
+            <span class="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-sans font-semibold">Tuyển dụng</span>
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="font-semibold text-on-surface">${escapeHtml(o.full_name)}</div>
+            <div class="text-label-sm text-on-surface-variant">${escapeHtml(o.phone || "—")} · ${escapeHtml(o.email || "—")}</div>
+            ${o.id_card_number ? `<div class="text-[11px] font-mono text-on-surface-variant">CCCD: ${escapeHtml(o.id_card_number)}</div>` : ""}
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="font-medium text-on-surface">${escapeHtml(o.department_name || "—")}</div>
+            <div class="text-label-sm text-on-surface-variant">${escapeHtml(o.position_name || "—")}</div>
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="font-medium text-on-surface">${escapeHtml(typeLabel)}</div>
+            <div class="text-label-sm text-on-surface-variant">Nhận việc: ${escapeHtml(formatDate(o.start_date))}</div>
+          </td>
+          <td class="px-3 py-2.5 font-semibold text-on-surface whitespace-nowrap">${escapeHtml(formatCurrency(o.salary))}</td>
+          <td class="px-3 py-2.5 whitespace-nowrap">${escapeHtml(formatDate(o.start_date))}</td>
+          <td class="px-3 py-2.5 text-right whitespace-nowrap space-x-1">
+            <button
+              type="button"
+              data-select-recruitment-offer="${Number(o.id)}"
+              class="h-8 px-3 rounded-lg bg-primary text-on-primary hover:bg-primary-container transition-colors font-label-sm text-label-sm font-semibold inline-flex items-center gap-1"
+            >
+              <span class="material-symbols-outlined text-[15px]">description</span>
+              <span>Tạo hợp đồng</span>
+            </button>
+            <button
+              type="button"
+              data-cancel-recruitment-offer="${Number(o.id)}"
+              class="h-8 px-2.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 transition-colors font-label-sm text-label-sm font-semibold inline-flex items-center"
+            >
+              Hủy
+            </button>
+          </td>
+        </tr>`;
+    })
+    .join("");
+
+  const legacyRowsHtml = list
     .map((c) => {
       const typeLabel =
         CANDIDATE_CONTRACT_TYPE_LABELS[String(c.contract_type || "").toUpperCase()] ||
@@ -2798,26 +2855,131 @@ const renderHiredCandidatesTable = () => {
         </tr>`;
     })
     .join("");
+
+  tbody.innerHTML = offerRowsHtml + legacyRowsHtml;
 };
 
 const loadPendingHiredCandidates = async (search = state.hiredCandidatesSearch) => {
   state.hiredCandidatesLoading = true;
   renderHiredCandidatesTable();
-  try {
-    const params = { status: "PENDING" };
-    if (String(search || "").trim()) params.search = String(search).trim();
-    const res = await api.get("/api/hired-candidates", { params });
+  const trimmed = String(search || "").trim();
+  const [offersResult, hiredResult] = await Promise.allSettled([
+    api.get("/api/recruitment/offers", {
+      params: {
+        offer_status: "accepted",
+        contract_status: "waiting",
+        ...(trimmed ? { search: trimmed } : {}),
+      },
+    }),
+    api.get("/api/hired-candidates", {
+      params: {
+        status: "PENDING",
+        ...(trimmed ? { search: trimmed } : {}),
+      },
+    }),
+  ]);
+
+  state.recruitmentOffers =
+    offersResult.status === "fulfilled" && Array.isArray(offersResult.value?.data?.data)
+      ? offersResult.value.data.data
+      : [];
+
+  if (hiredResult.status === "fulfilled") {
+    const res = hiredResult.value;
     state.hiredCandidates = Array.isArray(res.data?.data)
       ? res.data.data
       : Array.isArray(res.data?.candidates)
         ? res.data.candidates
         : [];
-  } catch {
+  } else {
     state.hiredCandidates = [];
-  } finally {
-    state.hiredCandidatesLoading = false;
-    renderHiredCandidatesTable();
   }
+
+  state.hiredCandidatesLoading = false;
+  renderHiredCandidatesTable();
+};
+
+const mapOfferToContractForm = (offer) => {
+  if (!offer) return;
+  state.selectedOfferId = Number(offer.id);
+  state.selectedOffer = offer;
+  state.selectedCandidateId = null;
+  state.selectedCandidate = null;
+  state.selectedEmployee = null;
+  setFormError("");
+
+  const setVal = (id, val) => {
+    const el = document.getElementById(id);
+    if (el) el.value = val ?? "";
+  };
+
+  const deptSelect = document.getElementById("contractFormDepartment");
+  if (deptSelect && offer.department_id) {
+    deptSelect.value = String(offer.department_id);
+  }
+  const empSelect = document.getElementById("contractEmployee");
+  if (empSelect) empSelect.value = "";
+
+  setVal("contractEmployeeCode", `OFFER-${offer.id}`);
+  setVal("contractEmployeeName", offer.full_name || "");
+  setVal("contractDob", offer.dob || "1998-01-01");
+  setVal("contractGender", "MALE");
+  setVal("contractAddress", offer.permanent_address || "");
+  setVal("contractPhone", offer.phone || "");
+  setVal("contractEmail", offer.email || "");
+  setVal("contractDepartmentName", offer.department_name || "");
+  setVal("contractPositionName", offer.position_name || "");
+
+  const contractType = String(offer.contract_type || "PROBATION").toUpperCase();
+  setVal("contractTemplateType", contractType);
+  setVal("contractType", contractType);
+  setVal("contractStart", offer.start_date || todayIso());
+  syncSelectedTemplateType();
+  syncEndDateState();
+
+  setVal("contractSalary", offer.salary ?? "");
+  setVal("contractInsurance", offer.salary ?? "");
+
+  const noteParts = [];
+  if (offer.id_card_number) {
+    noteParts.push(
+      `CCCD: ${offer.id_card_number}${offer.id_card_issue_date ? ` (cấp ${formatDate(offer.id_card_issue_date)})` : ""}${offer.id_card_place ? ` tại ${offer.id_card_place}` : ""}`,
+    );
+  }
+  if (offer.bank_account) {
+    noteParts.push(`TK: ${offer.bank_account}${offer.bank_name ? ` - ${offer.bank_name}` : ""}`);
+  }
+  if (offer.tax_code) {
+    noteParts.push(`MST: ${offer.tax_code}`);
+  }
+  setVal("contractNote", noteParts.join(" | ").slice(0, 500));
+
+  const infoHint = document.getElementById("contractEmployeeInfoHint");
+  if (infoHint) {
+    infoHint.textContent = `Tự động điền từ Offer trúng tuyển (OFFER-${offer.id}) — HR có thể chỉnh sửa trước khi lưu`;
+  }
+
+  const banner = document.getElementById("contractSelectedCandidateBanner");
+  const bannerText = document.getElementById("contractSelectedCandidateText");
+  const bannerMeta = document.getElementById("contractSelectedCandidateMeta");
+  if (banner && bannerText) {
+    bannerText.innerHTML = `Đang tạo hợp đồng từ Offer trúng tuyển: <strong>${escapeHtml(offer.full_name)}</strong> (<span class="font-mono font-semibold">OFFER-${Number(offer.id)}</span>) — ${escapeHtml(offer.position_name || "—")} / ${escapeHtml(offer.department_name || "—")}`;
+    if (bannerMeta) {
+      const metaItems = [
+        offer.id_card_number ? `CCCD: ${offer.id_card_number}` : "",
+        offer.bank_account
+          ? `TK: ${offer.bank_account}${offer.bank_name ? ` (${offer.bank_name})` : ""}`
+          : "",
+        offer.tax_code ? `MST: ${offer.tax_code}` : "",
+      ].filter(Boolean);
+      bannerMeta.textContent = metaItems.join(" · ");
+    }
+    banner.classList.remove("hidden");
+    banner.classList.add("flex");
+  }
+
+  document.getElementById("contractHiredCandidatesSection")?.classList.add("hidden");
+  document.getElementById("contractPickerWrap")?.classList.add("hidden");
 };
 
 const mapCandidateToContractForm = (candidate) => {
@@ -2961,6 +3123,8 @@ const openRenewPicker = () => {
   state.selectedEmployee = null;
   state.selectedCandidateId = null;
   state.selectedCandidate = null;
+  state.selectedOfferId = null;
+  state.selectedOffer = null;
 
   document.getElementById("contractHiredCandidatesSection")?.classList.add("hidden");
   document.getElementById("contractSelectedCandidateBanner")?.classList.add("hidden");
@@ -6232,7 +6396,7 @@ const submitDraftForm = async (user, { submitForApproval = false } = {}) => {
   const templateId = selectedTemplate?.id ? String(selectedTemplate.id) : "";
   const file = getActiveUploadedFile();
 
-  if (!employeeId && !state.selectedCandidateId) {
+  if (!employeeId && !state.selectedCandidateId && !state.selectedOfferId) {
     return setFormError("Vui lòng chọn người trúng tuyển hoặc nhân viên ký hợp đồng.", "contractEmployee");
   }
   if (!valueOf("contractEmployeeCode")) {
@@ -6292,6 +6456,9 @@ const submitDraftForm = async (user, { submitForApproval = false } = {}) => {
     ...(state.selectedCandidateId
       ? { candidate_id: String(state.selectedCandidateId) }
       : {}),
+    ...(state.selectedOfferId
+      ? { offer_id: String(state.selectedOfferId) }
+      : {}),
     contract_code: contractCode,
     contract_type: contractType,
     start_date: startDate,
@@ -6334,9 +6501,11 @@ const submitDraftForm = async (user, { submitForApproval = false } = {}) => {
       headers: { "Content-Type": undefined },
     });
 
-    if (state.selectedCandidateId) {
+    if (state.selectedCandidateId || state.selectedOfferId) {
       state.selectedCandidateId = null;
       state.selectedCandidate = null;
+      state.selectedOfferId = null;
+      state.selectedOffer = null;
       void loadPendingHiredCandidates();
     }
 
@@ -6779,7 +6948,31 @@ const bindEvents = (user) => {
 
   document
     .getElementById("hiredCandidatesTableBody")
-    ?.addEventListener("click", (event) => {
+    ?.addEventListener("click", async (event) => {
+      const offerBtn = event.target.closest("[data-select-recruitment-offer]");
+      if (offerBtn) {
+        const offerId = Number(offerBtn.getAttribute("data-select-recruitment-offer"));
+        const offer = (state.recruitmentOffers || []).find(
+          (item) => Number(item.id) === offerId,
+        );
+        if (offer) mapOfferToContractForm(offer);
+        return;
+      }
+
+      const cancelOfferBtn = event.target.closest("[data-cancel-recruitment-offer]");
+      if (cancelOfferBtn) {
+        const offerId = Number(cancelOfferBtn.getAttribute("data-cancel-recruitment-offer"));
+        if (!window.confirm("Xác nhận hủy trúng tuyển ứng viên này trước khi tạo hợp đồng?")) return;
+        try {
+          await api.patch(`/api/recruitment/offers/${offerId}/status`, { offer_status: "cancelled" });
+          showToast("Đã hủy trúng tuyển ứng viên.");
+          void loadPendingHiredCandidates(state.hiredCandidatesSearch);
+        } catch (err) {
+          showToast(err?.response?.data?.message || "Không thể hủy trúng tuyển.");
+        }
+        return;
+      }
+
       const btn = event.target.closest("[data-select-hired-candidate]");
       if (!btn) return;
       const candId = Number(btn.getAttribute("data-select-hired-candidate"));
@@ -7292,7 +7485,25 @@ export const initContracts = (user = getCurrentUser(), status = "ALL") => {
   renderHeaderBadges(user, 0);
   renderPermissionControls();
   bindEvents(user);
-  loadContracts(user);
+  loadContracts(user).then(async () => {
+    const queryStr = String(window.location.hash || "").split("?")[1] || "";
+    const params = new URLSearchParams(queryStr);
+    const offerIdParam = Number(params.get("offer_id"));
+    if (offerIdParam > 0) {
+      try {
+        const res = await api.get(`/api/recruitment/offers/${offerIdParam}`);
+        const offer = res.data?.data;
+        if (offer && offer.offer_status === "accepted" && offer.contract_status === "waiting") {
+          openCreateForm();
+          mapOfferToContractForm(offer);
+        } else if (offer?.contract_status === "created") {
+          showToast("Offer này đã được tạo hợp đồng trước đó.");
+        }
+      } catch {
+        showToast("Không thể tải thông tin Offer để điền vào form hợp đồng.");
+      }
+    }
+  });
 
   if (!contractOpenHandlerBound) {
     contractOpenHandlerBound = true;

@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Cấp phát thiết bị - HRM</title>
+  </head>
+  <body>
+    <main>
+      <div class="w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5">
+        <!-- Header -->
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-surface-container-lowest rounded-xl p-5 shadow-sm border border-outline-variant/40">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary text-[26px]">inventory_2</span>
+              <h1 class="text-xl font-bold text-on-surface">Cấp phát &amp; Bàn giao Thiết bị</h1>
+            </div>
+            <p class="text-sm text-on-surface-variant mt-1">
+              Phiếu cấp phát tự động sinh ra khi Hợp đồng lao động chuyển sang trạng thái <strong>Đã ký</strong>, kèm gói thiết bị mặc định từ Tin tuyển dụng.
+            </p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button
+              id="btnAssetRefresh"
+              type="button"
+              class="h-9 px-3.5 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-sm font-medium inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">refresh</span>
+              <span>Làm mới</span>
+            </button>
+            <button
+              id="btnAssetGoContracts"
+              type="button"
+              class="h-9 px-3.5 rounded-lg bg-primary text-on-primary text-sm font-semibold inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">description</span>
+              <span>Xem Hợp đồng</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- KPIs -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Chờ bàn giao</div>
+            <div id="assetKpiPending" class="text-2xl font-bold text-amber-600 mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Đã bàn giao</div>
+            <div id="assetKpiHandedOver" class="text-2xl font-bold text-emerald-600 mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Tổng phiếu cấp phát</div>
+            <div id="assetKpiTotal" class="text-2xl font-bold text-on-surface mt-1">0</div>
+          </div>
+        </div>
+
+        <!-- Filters & Table -->
+        <div class="bg-surface-container-lowest rounded-xl border border-outline-variant/40 shadow-sm p-4 space-y-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              id="assetSearchInput"
+              type="text"
+              placeholder="Tìm tên nhân viên, mã HĐ, phòng ban..."
+              class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm w-72 focus:outline-none focus:ring-2 focus:ring-primary/30"
+            />
+            <select
+              id="assetStatusFilter"
+              class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm"
+            >
+              <option value="">Tất cả trạng thái</option>
+              <option value="pending">Chờ bàn giao</option>
+              <option value="handed_over">Đã bàn giao</option>
+              <option value="cancelled">Đã hủy</option>
+            </select>
+          </div>
+
+          <div id="assetRequestsContainer"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- MODAL: HANDOVER ASSETS -->
+    <div id="modal-asset-handover" class="hidden fixed inset-0 z-[120] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-outline-variant/40 flex items-center justify-between">
+          <h2 class="text-lg font-bold text-on-surface">Bàn giao thiết bị cho nhân viên mới</h2>
+          <button type="button" data-close-asset-modal class="p-1 rounded hover:bg-surface-container-high">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <form id="assetHandoverForm" class="p-5 overflow-y-auto space-y-4">
+          <input type="hidden" id="handoverRequestId" />
+          <div id="handoverError" class="hidden p-3 rounded-lg bg-red-50 text-red-700 text-sm border border-red-200"></div>
+
+          <div id="handoverEmployeeSummary" class="p-3.5 rounded-xl bg-surface-container-low/60 text-sm space-y-1"></div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-bold uppercase text-on-surface-variant">Danh sách thiết bị bàn giao thực tế *</label>
+              <button
+                id="btnAddAssetRow"
+                type="button"
+                class="h-7 px-2.5 rounded-lg bg-primary/10 text-primary text-xs font-semibold inline-flex items-center gap-1 hover:bg-primary/20"
+              >
+                <span class="material-symbols-outlined text-[15px]">add</span>
+                <span>Thêm thiết bị</span>
+              </button>
+            </div>
+            <div id="handoverAssetRows" class="space-y-2"></div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-semibold text-on-surface-variant mb-1">Ghi chú bàn giao</label>
+            <textarea
+              id="handoverNoteInput"
+              rows="3"
+              placeholder="Ghi chú tình trạng thiết bị, phụ kiện đi kèm (sạc, chuột, túi chống sốc)..."
+              class="w-full p-2.5 rounded-lg border border-outline-variant text-sm"
+            ></textarea>
+          </div>
+
+          <div class="flex justify-end gap-2 pt-3 border-t border-outline-variant/40">
+            <button type="button" data-close-asset-modal class="h-9 px-4 rounded-lg border border-outline-variant text-sm">Hủy</button>
+            <button
+              id="btnConfirmHandover"
+              type="submit"
+              class="h-9 px-5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-sm font-semibold inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">check_circle</span>
+              <span>Hoàn tất bàn giao</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </body>
+</html>

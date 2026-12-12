@@ -1,0 +1,379 @@
+<!DOCTYPE html><html lang="vi"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Cấp phát Thiết bị Nhân viên Mới — PeopleCore HR</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        primary: '#4F46E5',
+        'primary-hover': '#4338CA',
+        'primary-container': '#EEF2FF',
+        'on-primary': '#FFFFFF',
+        'on-primary-container': '#3730A3',
+        surface: '#FFFFFF',
+        'surface-dim': '#F8FAFC',
+        'surface-container': '#F1F5F9',
+        'surface-container-high': '#E2E8F0',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'text-muted': '#64748B',
+        border: '#E2E8F0',
+        'border-subtle': '#F1F5F9',
+        outline: '#CBD5E1',
+        success: '#059669',
+        'success-container': '#ECFDF5',
+        'on-success-container': '#065F46',
+        'neutral-container': '#F1F5F9',
+        'on-neutral-container': '#475569',
+        warning: '#D97706',
+        'warning-container': '#FFFBEB',
+        'on-warning-container': '#92400E',
+        error: '#DC2626',
+        'error-container': '#FEF2F2',
+        'on-error-container': '#B91C1C',
+        scrim: 'rgba(15, 23, 42, 0.32)',
+      },
+      fontFamily: {
+        sans: ['"Inter"', 'sans-serif'],
+        headline: ['"Inter"', 'sans-serif'],
+        title: ['"Inter"', 'sans-serif'],
+        body: ['"Inter"', 'sans-serif'],
+        label: ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '600' }],
+      },
+      borderRadius: {
+        sm: '4px',
+        DEFAULT: '6px',
+        md: '8px',
+        lg: '10px',
+        xl: '12px',
+        full: '9999px',
+      },
+      spacing: {
+        xs: '4px',
+        sm: '8px',
+        md: '16px',
+        lg: '24px',
+        xl: '32px',
+      },
+    },
+  },
+};
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+    }
+  </style>
+</head>
+<body class="bg-surface-dim font-body text-body-md text-on-surface antialiased">
+  <div class="min-h-[1024px] flex bg-surface-dim" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Left Navigation Sidebar (Exact Shell Parity) -->
+    <aside class="w-60 shrink-0 min-h-[1024px] bg-surface border-r border-border flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col">
+        <!-- Brand Header -->
+        <div class="h-16 px-5 flex items-center gap-3 border-b border-border-subtle">
+          <div class="w-8 h-8 rounded-md bg-primary flex items-center justify-center text-on-primary shrink-0">
+            <span class="material-symbols-outlined text-headline-sm">hub</span>
+          </div>
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tracking-tight">PeopleCore HR</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-muted">Enterprise Suite</span>
+          </div>
+        </div>
+
+        <!-- Navigation Menu -->
+        <nav class="p-3 flex flex-col gap-1" aria-label="Điều hướng chính">
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">dashboard</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Tổng quan</span>
+          </a>
+
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">work</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Tuyển dụng</span>
+          </a>
+
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">description</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Hợp đồng</span>
+          </a>
+
+          <a href="#" aria-current="page" class="flex items-center gap-3 px-3 py-2.5 rounded-md bg-primary-container text-primary transition-colors">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;">devices</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm">Thiết bị &amp; Tài sản</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Bottom User Profile Strip -->
+      <div class="p-3 border-t border-border-subtle">
+        <div class="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-surface-dim transition-colors">
+          <div class="w-8 h-8 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0">
+            <span data-design-text-token="label-md" class="font-label text-label-md">MA</span>
+          </div>
+          <div class="flex flex-col min-w-0 flex-1">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Minh Anh</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-muted">HR Business Partner</span>
+          </div>
+          <span class="material-symbols-outlined text-text-muted text-headline-sm">unfold_more</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 min-w-0 min-h-[1024px] flex flex-col p-6 gap-5" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <!-- Page Header & Alert Banner -->
+      <header class="flex flex-col gap-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div class="flex flex-col gap-1">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Yêu cầu Cấp phát Thiết bị</h1>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Chuẩn bị tài sản IT, gán mã Serial từ kho và xuất biên bản bàn giao trước ngày nhận việc.</p>
+          </div>
+          <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-surface border border-border text-on-surface-variant font-label text-label-md tabular-nums">
+            <span class="material-symbols-outlined text-headline-sm text-primary">inventory_2</span>
+            <span>Kho HCM: 18 máy sẵn sàng</span>
+          </div>
+        </div>
+
+        <!-- Alert Banner -->
+        <div class="px-4 py-3 rounded-lg bg-primary-container border border-border flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2.5 text-primary">
+            <span class="material-symbols-outlined text-headline-sm" style="font-variation-settings: &#39;FILL&#39; 1;">verified</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm">Tự động tạo từ Hợp đồng đã ký</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-primary-container">— Hệ thống tự động gợi ý cấu hình thiết bị theo chức danh và phòng ban.</span>
+          </div>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-primary tabular-nums">3 yêu cầu chờ xử lý</span>
+        </div>
+      </header>
+
+      <!-- Split Layout: Left 40% (2 cols) / Right 60% (3 cols) -->
+      <section class="grid grid-cols-5 gap-5 items-start flex-1">
+        <!-- Left Side: Queue List of New Hires Waiting for Devices -->
+        <div id="assetQueueList" class="col-span-2 flex flex-col gap-3">
+          <!-- Card 1 (Selected) -->
+          <button type="button" data-emp-index="0" class="queue-card w-full text-left p-4 rounded-lg bg-surface border-2 border-primary shadow-sm flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Nguyễn Hoàng Nam</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Kỹ thuật (Engineering) • Senior Frontend Dev</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-md whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>
+                <span>Chờ cấp phát</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted tabular-nums">Nhận việc: 21/12/2026</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-error-container text-on-error-container font-label text-label-md tabular-nums whitespace-nowrap">
+                <span class="material-symbols-outlined text-body-sm">schedule</span>
+                <span>Còn 2 ngày nhận việc</span>
+              </span>
+            </div>
+          </button>
+
+          <!-- Card 2 -->
+          <button type="button" data-emp-index="1" class="queue-card w-full text-left p-4 rounded-lg bg-surface border border-border hover:border-outline flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Lê Minh Quân</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Kỹ thuật (Engineering) • Senior Backend</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-md whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>
+                <span>Chờ cấp phát</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted tabular-nums">Nhận việc: 28/12/2026</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-warning-container text-on-warning-container font-label text-label-md tabular-nums whitespace-nowrap">
+                <span class="material-symbols-outlined text-body-sm">schedule</span>
+                <span>Còn 5 ngày nhận việc</span>
+              </span>
+            </div>
+          </button>
+
+          <!-- Card 3 -->
+          <button type="button" data-emp-index="2" class="queue-card w-full text-left p-4 rounded-lg bg-surface border border-border hover:border-outline flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Trần Thảo Vy</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Thiết kế (Design) • Product Designer</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-md whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-warning"></span>
+                <span>Chờ cấp phát</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted tabular-nums">Nhận việc: 04/01/2027</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-surface-container text-on-surface-variant font-label text-label-md tabular-nums whitespace-nowrap">
+                <span class="material-symbols-outlined text-body-sm">schedule</span>
+                <span>Còn 10 ngày nhận việc</span>
+              </span>
+            </div>
+          </button>
+
+          <!-- Card 4 -->
+          <button type="button" data-emp-index="3" class="queue-card w-full text-left p-4 rounded-lg bg-surface border border-border hover:border-outline flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Đỗ Quang Huy</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Sản phẩm (Product) • Technical PM</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                <span class="w-1.5 h-1.5 rounded-full bg-success"></span>
+                <span>Đã bàn giao</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-2 border-t border-border-subtle">
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted tabular-nums">Nhận việc: 15/12/2026</span>
+              <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-success-container text-on-success-container font-label text-label-md whitespace-nowrap">
+                <span class="material-symbols-outlined text-body-sm text-success">check_circle</span>
+                <span>Đã ký biên bản</span>
+              </span>
+            </div>
+          </button>
+        </div>
+
+        <!-- Right Side: Asset Assignment & Handover Form -->
+        <div class="col-span-3 bg-surface border border-border rounded-lg shadow-sm flex flex-col overflow-hidden">
+          <!-- Selected Employee Header -->
+          <div class="p-5 border-b border-border flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-3.5">
+              <div id="assetAvatar" class="w-11 h-11 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0">
+                <span data-design-text-token="headline-sm" class="font-headline text-headline-sm">HN</span>
+              </div>
+              <div class="flex flex-col gap-0.5">
+                <h2 id="assetEmpName" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Nguyễn Hoàng Nam</h2>
+                <span id="assetEmpMeta" data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">Kỹ thuật (Engineering) • Hợp đồng thử việc đã ký • Nhận việc 21/12/2026</span>
+              </div>
+            </div>
+
+            <button id="aiScanBtn" type="button" class="inline-flex items-center gap-2 px-3.5 py-2 rounded-md border border-primary bg-primary-container hover:bg-surface-container text-primary font-title text-title-sm transition-colors">
+              <span class="material-symbols-outlined text-headline-sm">photo_camera</span>
+              <span>AI Quét Serial &amp; Tình trạng máy</span>
+            </button>
+          </div>
+
+          <!-- Form Content -->
+          <div class="p-5 flex flex-col gap-5">
+            <!-- Recommended Kit Banner -->
+            <div class="p-4 rounded-lg bg-surface-dim border border-border flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-9 h-9 rounded-md bg-primary-container text-primary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-headline-sm">devices_other</span>
+                </div>
+                <div class="flex flex-col gap-0.5">
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Gói thiết bị tiêu chuẩn: MacBook Pro + Màn hình + Thẻ từ</span>
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Định mức cấp phát tự động cho khối Kỹ thuật &amp; Phát triển sản phẩm</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- AI Scan Verification Result -->
+            <div id="aiScanResult" class="px-4 py-3 rounded-lg bg-success-container border border-success flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 text-on-success-container">
+                <span class="material-symbols-outlined text-headline-sm text-success" style="font-variation-settings: &#39;FILL&#39; 1;">auto_awesome</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm">AI Camera đã đối chiếu tem máy: Ngoại quan 100% • Pin 100% (2 chu kỳ sạc) • Khớp Serial kho HCM.</span>
+              </div>
+              <span class="px-2 py-0.5 rounded-full bg-on-success-container text-on-primary font-label text-label-md whitespace-nowrap">Đã kiểm định</span>
+            </div>
+
+            <!-- Serial Number Dropdown Selectors from Inventory -->
+            <div class="flex flex-col gap-4">
+              <!-- Item 1: Laptop -->
+              <div class="p-4 rounded-lg border border-border bg-surface flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <label for="laptopSerialSelect" class="inline-flex items-center gap-2 font-title text-title-sm text-on-surface">
+                    <span class="material-symbols-outlined text-headline-sm text-primary">laptop_mac</span>
+                    <span>1. Máy tính xách tay (MacBook Pro 14&#34; M3 Pro)</span>
+                  </label>
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-success-container whitespace-nowrap">Sẵn sàng trong kho</span>
+                </div>
+                <select id="laptopSerialSelect" class="w-full px-3 py-2 rounded-md border border-border bg-surface-dim text-body-sm font-body text-on-surface tabular-nums focus:bg-surface focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-colors">
+                  <option value="C02Y91X8MD6R" selected>SN: C02Y91X8MD6R — MacBook Pro 14&#34; M3 Pro (16GB / 512GB) • Kho HCM</option>
+                  <option value="C02Z14K9MD6R">SN: C02Z14K9MD6R — MacBook Pro 14&#34; M3 Pro (16GB / 512GB) • Kho HCM</option>
+                  <option value="C02X77P2MD6R">SN: C02X77P2MD6R — MacBook Pro 14&#34; M3 Pro (32GB / 1TB) • Kho HCM</option>
+                </select>
+              </div>
+
+              <!-- Item 2: Monitor -->
+              <div class="p-4 rounded-lg border border-border bg-surface flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <label for="monitorSerialSelect" class="inline-flex items-center gap-2 font-title text-title-sm text-on-surface">
+                    <span class="material-symbols-outlined text-headline-sm text-primary">desktop_windows</span>
+                    <span>2. Màn hình rời (Dell UltraSharp 27&#34; 4K USB-C)</span>
+                  </label>
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-success-container whitespace-nowrap">Sẵn sàng trong kho</span>
+                </div>
+                <select id="monitorSerialSelect" class="w-full px-3 py-2 rounded-md border border-border bg-surface-dim text-body-sm font-body text-on-surface tabular-nums focus:bg-surface focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-colors">
+                  <option value="CN-0X82K1-74261" selected>SN: CN-0X82K1-74261 — Dell U2723QE 27&#34; 4K • Kho HCM</option>
+                  <option value="CN-0X82K1-74298">SN: CN-0X82K1-74298 — Dell U2723QE 27&#34; 4K • Kho HCM</option>
+                </select>
+              </div>
+
+              <!-- Item 3: Access Card -->
+              <div class="p-4 rounded-lg border border-border bg-surface flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                  <label for="cardSerialSelect" class="inline-flex items-center gap-2 font-title text-title-sm text-on-surface">
+                    <span class="material-symbols-outlined text-headline-sm text-primary">badge</span>
+                    <span>3. Thẻ từ ra vào văn phòng &amp; Thang máy (NFC)</span>
+                  </label>
+                  <span data-design-text-token="label-md" class="font-label text-label-md text-on-surface-variant">Chờ kích hoạt</span>
+                </div>
+                <select id="cardSerialSelect" class="w-full px-3 py-2 rounded-md border border-border bg-surface-dim text-body-sm font-body text-on-surface tabular-nums focus:bg-surface focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-colors">
+                  <option value="NFC-2026-0842" selected>Mã thẻ: NFC-2026-0842 — Quyền truy cập Tầng 8, 9 &amp; Bãi xe</option>
+                  <option value="NFC-2026-0843">Mã thẻ: NFC-2026-0843 — Quyền truy cập Tầng 8, 9 &amp; Bãi xe</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Sticky Action Bar -->
+          <div class="mt-auto px-5 py-4 border-t border-border bg-surface-dim flex flex-wrap items-center justify-between gap-3">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Biên bản PDF sẽ được gửi email cho nhân viên &amp; lưu hồ sơ 360</span>
+            <button id="completeHandoverBtn" type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-primary hover:bg-primary-hover text-on-primary font-title text-title-sm transition-colors shadow-sm">
+              <span class="material-symbols-outlined text-headline-sm">task_alt</span>
+              <span>Xuất Biên bản bàn giao &amp; Hoàn tất Onboarding</span>
+            </button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+<script type="module" src="../js/capPhatThietBiNhanVienMoi.js"></script>
+
+
+</body></html>

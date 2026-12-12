@@ -28,6 +28,9 @@ import routerLateExplanation, {
 import routerEvaluation from "./src/routes/evaluation.router.js";
 import routerWorkProjects from "./src/routes/work-projects.router.js";
 import routerHiredCandidates from "./src/routes/hired-candidates.router.js";
+import routerRecruitment from "./src/routes/recruitment.router.js";
+import routerAssetRequests from "./src/routes/asset-requests.router.js";
+import { ensureRecruitmentAssetSchema } from "./src/services/recruitment/schema.js";
 import { startLateExplanationSlaJobs } from "./src/jobs/lateExplanationSla.job.js";
 import connectMysql from "./src/config/database.js";
 import { ensureAttendancePayrollMonthSchema } from "./src/utils/monthLock.js";
@@ -108,6 +111,10 @@ app.use("/work-projects", routerWorkProjects);
 app.use("/api/work-projects", routerWorkProjects);
 app.use("/hired-candidates", routerHiredCandidates);
 app.use("/api/hired-candidates", routerHiredCandidates);
+app.use("/recruitment", routerRecruitment);
+app.use("/api/recruitment", routerRecruitment);
+app.use("/asset-requests", routerAssetRequests);
+app.use("/api/asset-requests", routerAssetRequests);
 
 let server;
 let shuttingDown = false;
@@ -144,6 +151,11 @@ const startServer = async () => {
     await ensureContractWorkflowSchema();
   } catch (error) {
     console.warn("Cảnh báo ensureContractWorkflowSchema:", error?.message || error);
+  }
+  try {
+    await ensureRecruitmentAssetSchema();
+  } catch (error) {
+    console.warn("Cảnh báo ensureRecruitmentAssetSchema:", error?.message || error);
   }
   try {
     startLateExplanationSlaJobs();

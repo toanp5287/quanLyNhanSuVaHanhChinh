@@ -1,0 +1,489 @@
+<!DOCTYPE html><html lang="vi"><head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Danh sách Ứng viên &amp; AI Sàng lọc — PeopleCore HR</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        primary: '#4F46E5',
+        'primary-hover': '#4338CA',
+        'primary-container': '#EEF2FF',
+        'on-primary': '#FFFFFF',
+        'on-primary-container': '#3730A3',
+        surface: '#FFFFFF',
+        'surface-dim': '#F8FAFC',
+        'surface-container': '#F1F5F9',
+        'surface-container-high': '#E2E8F0',
+        'on-surface': '#0F172A',
+        'on-surface-variant': '#475569',
+        'text-muted': '#64748B',
+        border: '#E2E8F0',
+        'border-subtle': '#F1F5F9',
+        outline: '#CBD5E1',
+        success: '#059669',
+        'success-container': '#ECFDF5',
+        'on-success-container': '#065F46',
+        'neutral-container': '#F1F5F9',
+        'on-neutral-container': '#475569',
+        warning: '#D97706',
+        'warning-container': '#FFFBEB',
+        'on-warning-container': '#92400E',
+        error: '#DC2626',
+        'error-container': '#FEF2F2',
+        'on-error-container': '#B91C1C',
+        scrim: 'rgba(15, 23, 42, 0.32)',
+      },
+      fontFamily: {
+        sans: ['"Inter"', 'sans-serif'],
+        headline: ['"Inter"', 'sans-serif'],
+        title: ['"Inter"', 'sans-serif'],
+        body: ['"Inter"', 'sans-serif'],
+        label: ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['22px', { lineHeight: '30px', letterSpacing: '-0.02em', fontWeight: '700' }],
+        'headline-md': ['18px', { lineHeight: '26px', letterSpacing: '-0.015em', fontWeight: '600' }],
+        'headline-sm': ['16px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-md': ['15px', { lineHeight: '22px', fontWeight: '600' }],
+        'title-sm': ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        'body-md': ['14px', { lineHeight: '20px', fontWeight: '400' }],
+        'body-sm': ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', fontWeight: '500' }],
+        'label-md': ['12px', { lineHeight: '16px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', fontWeight: '600' }],
+      },
+      borderRadius: {
+        sm: '4px',
+        DEFAULT: '6px',
+        md: '8px',
+        lg: '10px',
+        xl: '12px',
+        full: '9999px',
+      },
+      spacing: {
+        xs: '4px',
+        sm: '8px',
+        md: '16px',
+        lg: '24px',
+        xl: '32px',
+      },
+    },
+  },
+};
+</script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+    }
+  </style>
+</head>
+<body class="bg-surface-dim font-body text-body-md text-on-surface antialiased">
+  <div class="min-h-[1024px] flex bg-surface-dim" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Left Navigation Sidebar (Exact Shell Parity) -->
+    <aside class="w-60 shrink-0 min-h-[1024px] bg-surface border-r border-border flex flex-col justify-between" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <div class="flex flex-col">
+        <!-- Brand Header -->
+        <div class="h-16 px-5 flex items-center gap-3 border-b border-border-subtle">
+          <div class="w-8 h-8 rounded-md bg-primary flex items-center justify-center text-on-primary shrink-0">
+            <span class="material-symbols-outlined text-headline-sm">hub</span>
+          </div>
+          <div class="flex flex-col min-w-0">
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface tracking-tight">PeopleCore HR</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-muted">Enterprise Suite</span>
+          </div>
+        </div>
+
+        <!-- Navigation Menu -->
+        <nav class="p-3 flex flex-col gap-1" aria-label="Điều hướng chính">
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">dashboard</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Tổng quan</span>
+          </a>
+
+          <a href="#" aria-current="page" class="flex items-center gap-3 px-3 py-2.5 rounded-md bg-primary-container text-primary transition-colors">
+            <span class="material-symbols-outlined text-headline-md" style="font-variation-settings: &#39;FILL&#39; 1;">work</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm">Tuyển dụng</span>
+          </a>
+
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">description</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Hợp đồng</span>
+          </a>
+
+          <a href="#" class="flex items-center gap-3 px-3 py-2.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface transition-colors">
+            <span class="material-symbols-outlined text-headline-md">devices</span>
+            <span data-design-text-token="label-lg" class="font-label text-label-lg">Thiết bị &amp; Tài sản</span>
+          </a>
+        </nav>
+      </div>
+
+      <!-- Bottom User Profile Strip -->
+      <div class="p-3 border-t border-border-subtle">
+        <div class="flex items-center gap-3 px-2 py-2 rounded-md hover:bg-surface-dim transition-colors">
+          <div class="w-8 h-8 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0">
+            <span data-design-text-token="label-md" class="font-label text-label-md">MA</span>
+          </div>
+          <div class="flex flex-col min-w-0 flex-1">
+            <span data-design-text-token="label-lg" class="font-label text-label-lg text-on-surface">Minh Anh</span>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-muted">HR Business Partner</span>
+          </div>
+          <span class="material-symbols-outlined text-text-muted text-headline-sm">unfold_more</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Area -->
+    <main class="flex-1 min-w-0 min-h-[1024px] flex flex-col p-6 gap-5" data-stitch-vh="min-h-[1024px]===min-h-screen">
+      <!-- Page Header & Top Filter Bar -->
+      <header class="flex flex-col gap-4">
+        <div class="flex items-center justify-between gap-4">
+          <div class="flex flex-col gap-1">
+            <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-on-surface">Danh sách Ứng viên &amp; AI Sàng lọc</h1>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant">Chấm điểm hồ sơ tự động, phân tích mức độ phù hợp JD và gợi ý câu hỏi phỏng vấn.</p>
+          </div>
+          <button type="button" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-md bg-primary hover:bg-primary-hover text-on-primary transition-colors shrink-0 shadow-sm">
+            <span class="material-symbols-outlined text-headline-sm">upload_file</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm">+ Upload CV</span>
+          </button>
+        </div>
+
+        <!-- Top Filter Bar -->
+        <div class="bg-surface border border-border rounded-lg p-3 flex flex-col gap-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <!-- Left Filters: Job Selector + AI Score Filter -->
+            <div class="flex flex-wrap items-center gap-3">
+              <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-text-muted text-headline-sm">work_outline</span>
+                <select aria-label="Chọn vị trí tuyển dụng" class="pl-3 pr-8 py-2 rounded-md border border-border bg-surface-dim text-body-sm font-title text-on-surface focus:bg-surface focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-colors">
+                  <option value="Senior Frontend Developer" selected>Senior Frontend Developer</option>
+                  <option value="Senior Backend Engineer">Senior Backend Engineer (Go / Node.js)</option>
+                  <option value="Product Designer">Product Designer (UI/UX)</option>
+                </select>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-primary text-headline-sm">auto_awesome</span>
+                <select id="aiScoreFilter" aria-label="Lọc theo điểm AI" class="pl-3 pr-8 py-2 rounded-md border border-border bg-primary-container text-body-sm font-label text-primary focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-colors">
+                  <option value="75" selected>Điểm AI ≥ 75</option>
+                  <option value="0">Tất cả điểm AI</option>
+                  <option value="85">Điểm AI ≥ 85</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Quick Search -->
+            <div class="relative min-w-[220px]">
+              <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-text-muted text-headline-sm pointer-events-none">search</span>
+              <input id="candidateSearch" type="text" placeholder="Tìm tên hoặc kỹ năng..." class="w-full pl-9 pr-3 py-2 rounded-md border border-border bg-surface-dim text-body-sm font-body text-on-surface placeholder:text-text-muted focus:bg-surface focus:border-primary focus:ring-1 focus:ring-primary outline-none transition-colors">
+            </div>
+          </div>
+
+          <!-- Stage Tabs -->
+          <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border-subtle" role="tablist" aria-label="Giai đoạn tuyển dụng">
+            <button type="button" role="tab" aria-selected="true" data-stage="all" class="stage-tab px-3 py-1.5 rounded-md bg-primary-container text-primary font-title text-title-sm transition-colors tabular-nums">
+              Tất cả (42)
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-stage="Mới nộp" class="stage-tab px-3 py-1.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface font-label text-label-lg transition-colors tabular-nums">
+              Mới nộp (15)
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-stage="Phỏng vấn" class="stage-tab px-3 py-1.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface font-label text-label-lg transition-colors tabular-nums">
+              Phỏng vấn (8)
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-stage="Gửi Offer" class="stage-tab px-3 py-1.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface font-label text-label-lg transition-colors tabular-nums">
+              Gửi Offer (3)
+            </button>
+            <button type="button" role="tab" aria-selected="false" data-stage="Trúng tuyển" class="stage-tab px-3 py-1.5 rounded-md text-on-surface-variant hover:bg-surface-dim hover:text-on-surface font-label text-label-lg transition-colors tabular-nums">
+              Trúng tuyển (2)
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Split-View Layout: Left 40% (2 cols) / Right 60% (3 cols) -->
+      <section class="grid grid-cols-5 gap-5 items-start flex-1">
+        <!-- Left Side (40%): Candidate List Cards -->
+        <div id="candidateList" class="col-span-2 flex flex-col gap-3">
+          <!-- Card 1 (Selected) -->
+          <button type="button" data-candidate-id="0" data-stage="Phỏng vấn" data-score="92" data-name="Nguyễn Hoàng Nam React TypeScript Next.js" class="candidate-card w-full text-left p-4 rounded-lg bg-surface border-2 border-primary shadow-sm flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Nguyễn Hoàng Nam</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">0912 345 678 • 5 năm kinh nghiệm</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md tabular-nums">
+                <span class="material-symbols-outlined text-body-sm">auto_awesome</span>
+                <span data-design-text-token="label-md">92/100 Phù hợp cao</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-border-subtle">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-primary-container text-primary font-label text-label-md">
+                <span data-design-text-token="label-md">Phỏng vấn</span>
+              </span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">React, TypeScript, Next.js</span>
+            </div>
+          </button>
+
+          <!-- Card 2 -->
+          <button type="button" data-candidate-id="1" data-stage="Mới nộp" data-score="88" data-name="Trần Thảo Vy React Tailwind Redux" class="candidate-card w-full text-left p-4 rounded-lg bg-surface border border-border hover:border-outline flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Trần Thảo Vy</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">0987 654 321 • 4 năm kinh nghiệm</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md tabular-nums">
+                <span class="material-symbols-outlined text-body-sm">auto_awesome</span>
+                <span data-design-text-token="label-md">88/100 Phù hợp cao</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-border-subtle">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-neutral-container text-on-neutral-container font-label text-label-md">
+                <span data-design-text-token="label-md">Mới nộp</span>
+              </span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">React, Tailwind CSS, Redux</span>
+            </div>
+          </button>
+
+          <!-- Card 3 -->
+          <button type="button" data-candidate-id="2" data-stage="Gửi Offer" data-score="85" data-name="Lê Minh Quân TypeScript Vue React" class="candidate-card w-full text-left p-4 rounded-lg bg-surface border border-border hover:border-outline flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Lê Minh Quân</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">0903 112 233 • 3.5 năm kinh nghiệm</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md tabular-nums">
+                <span class="material-symbols-outlined text-body-sm">auto_awesome</span>
+                <span data-design-text-token="label-md">85/100 Phù hợp cao</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-border-subtle">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-warning-container text-on-warning-container font-label text-label-md">
+                <span data-design-text-token="label-md">Gửi Offer</span>
+              </span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">TypeScript, React, GraphQL</span>
+            </div>
+          </button>
+
+          <!-- Card 4 -->
+          <button type="button" data-candidate-id="3" data-stage="Mới nộp" data-score="78" data-name="Phạm Ngọc Hân JavaScript React" class="candidate-card w-full text-left p-4 rounded-lg bg-surface border border-border hover:border-outline flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Phạm Ngọc Hân</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">0938 776 554 • 3 năm kinh nghiệm</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-warning-container text-on-warning-container font-label text-label-md tabular-nums">
+                <span class="material-symbols-outlined text-body-sm">auto_awesome</span>
+                <span data-design-text-token="label-md">78/100 Khá phù hợp</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-border-subtle">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-neutral-container text-on-neutral-container font-label text-label-md">
+                <span data-design-text-token="label-md">Mới nộp</span>
+              </span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">React, JavaScript, REST API</span>
+            </div>
+          </button>
+
+          <!-- Card 5 -->
+          <button type="button" data-candidate-id="4" data-stage="Trúng tuyển" data-score="90" data-name="Đỗ Quang Huy React Next.js Design System" class="candidate-card w-full text-left p-4 rounded-lg bg-surface border border-border hover:border-outline flex flex-col gap-2.5 transition-colors">
+            <div class="flex items-start justify-between gap-2">
+              <div class="flex flex-col gap-0.5 min-w-0">
+                <span data-design-text-token="title-md" class="font-title text-title-md text-on-surface">Đỗ Quang Huy</span>
+                <span data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface-variant tabular-nums">0979 445 889 • 4.5 năm kinh nghiệm</span>
+              </div>
+              <span class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-success-container text-on-success-container font-label text-label-md tabular-nums">
+                <span class="material-symbols-outlined text-body-sm">auto_awesome</span>
+                <span data-design-text-token="label-md">90/100 Phù hợp cao</span>
+              </span>
+            </div>
+            <div class="flex items-center justify-between gap-2 pt-1 border-t border-border-subtle">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-success-container text-on-success-container font-label text-label-md">
+                <span data-design-text-token="label-md">Trúng tuyển</span>
+              </span>
+              <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">React, Next.js, Design System</span>
+            </div>
+          </button>
+        </div>
+
+        <!-- Right Side (60%): Selected Candidate Detail Panel -->
+        <div class="col-span-3 bg-surface border border-border rounded-lg shadow-sm flex flex-col overflow-hidden">
+          <!-- Candidate Header -->
+          <div class="p-5 border-b border-border flex flex-col gap-4">
+            <div class="flex items-start justify-between gap-4">
+              <div class="flex items-center gap-3.5">
+                <div id="detailAvatar" class="w-12 h-12 rounded-full bg-primary-container text-primary flex items-center justify-center shrink-0">
+                  <span data-design-text-token="headline-sm" class="font-headline text-headline-sm">HN</span>
+                </div>
+                <div class="flex flex-col gap-0.5">
+                  <h2 id="detailName" data-design-text-token="headline-md" class="font-headline text-headline-md text-on-surface">Nguyễn Hoàng Nam</h2>
+                  <div class="flex flex-wrap items-center gap-3 text-body-sm font-body text-on-surface-variant">
+                    <span id="detailMeta" class="tabular-nums">0912 345 678 • nam.nguyen@gmail.com • 5 năm kinh nghiệm</span>
+                  </div>
+                </div>
+              </div>
+
+              <span id="detailScoreBadge" class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-success-container text-on-success-container font-title text-title-sm tabular-nums">
+                <span class="material-symbols-outlined text-headline-sm">auto_awesome</span>
+                <span>92/100 Phù hợp cao</span>
+              </span>
+            </div>
+
+            <!-- Detail Tabs -->
+            <div class="flex items-center gap-6 border-b border-border-subtle -mb-5" role="tablist">
+              <button id="tabAiBtn" type="button" role="tab" aria-selected="true" class="pb-3 border-b-2 border-primary text-primary font-title text-title-sm transition-colors">
+                Đánh giá của AI
+              </button>
+              <button id="tabCvBtn" type="button" role="tab" aria-selected="false" class="pb-3 border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg transition-colors">
+                Xem file CV
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab Panel 1: Đánh giá của AI -->
+          <div id="panelAi" class="p-5 flex flex-col gap-5">
+            <!-- AI Summary Box: Strengths & Gaps -->
+            <div class="p-4 rounded-lg bg-primary-container border border-border flex flex-col gap-3.5">
+              <div class="flex items-center gap-2 text-primary">
+                <span class="material-symbols-outlined text-headline-sm" style="font-variation-settings: &#39;FILL&#39; 1;">auto_awesome</span>
+                <span data-design-text-token="title-sm" class="font-title text-title-sm">Tóm tắt phân tích AI theo JD Senior Frontend Developer</span>
+              </div>
+
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <!-- Strengths -->
+                <div class="bg-surface rounded-md p-3.5 border border-border-subtle flex flex-col gap-2">
+                  <div class="flex items-center gap-1.5 text-on-success-container">
+                    <span class="material-symbols-outlined text-headline-sm text-success">check_circle</span>
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm">Điểm mạnh nổi bật</span>
+                  </div>
+                  <ul id="detailStrengths" class="flex flex-col gap-1.5 text-body-sm font-body text-on-surface-variant list-disc pl-4 text-pretty">
+                    <li>5 năm kinh nghiệm chuyên sâu React 18, TypeScript và kiến trúc Next.js App Router.</li>
+                    <li>Từng dẫn dắt nhóm 4 Frontend Engineer xây dựng nền tảng SaaS B2B có 80.000+ người dùng.</li>
+                    <li>Tối ưu Core Web Vitals giúp giảm 42% thời gian tải trang tại dự án gần nhất.</li>
+                  </ul>
+                </div>
+
+                <!-- Gaps -->
+                <div class="bg-surface rounded-md p-3.5 border border-border-subtle flex flex-col gap-2">
+                  <div class="flex items-center gap-1.5 text-on-warning-container">
+                    <span class="material-symbols-outlined text-headline-sm text-warning">info</span>
+                    <span data-design-text-token="title-sm" class="font-title text-title-sm">Điểm cần làm rõ (Gaps)</span>
+                  </div>
+                  <ul id="detailGaps" class="flex flex-col gap-1.5 text-body-sm font-body text-on-surface-variant list-disc pl-4 text-pretty">
+                    <li>Chưa thể hiện rõ kinh nghiệm triển khai Micro-frontends trong hệ thống đa sản phẩm.</li>
+                    <li>Cần kiểm tra thêm mức độ thành thạo viết Unit/Integration Test với Vitest &amp; Playwright.</li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <!-- Extracted Skills Tags -->
+            <div class="flex flex-col gap-2.5">
+              <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Kỹ năng trích xuất từ CV</h3>
+              <div id="detailSkills" class="flex flex-wrap gap-2">
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">React 18</span>
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">TypeScript</span>
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">Next.js</span>
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">Tailwind CSS</span>
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">Redux Toolkit</span>
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">RESTful API</span>
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">CI/CD</span>
+                <span class="px-2.5 py-1 rounded-md bg-surface-container text-on-surface font-label text-label-md">Web Performance</span>
+              </div>
+            </div>
+
+            <!-- Câu hỏi phỏng vấn AI gợi ý -->
+            <div class="flex flex-col gap-2.5">
+              <div class="flex items-center justify-between">
+                <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">Câu hỏi phỏng vấn AI gợi ý</h3>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Cá nhân hóa theo CV</span>
+              </div>
+              <div id="detailQuestions" class="flex flex-col gap-2">
+                <div class="p-3 rounded-md bg-surface-dim border border-border-subtle flex items-start gap-2.5">
+                  <span class="material-symbols-outlined text-primary text-headline-sm shrink-0 mt-0.5">help_outline</span>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface text-pretty">Bạn đã áp dụng chiến lược caching và code-splitting nào để giảm 42% thời gian tải trang trên ứng dụng React/Next.js?</p>
+                </div>
+                <div class="p-3 rounded-md bg-surface-dim border border-border-subtle flex items-start gap-2.5">
+                  <span class="material-symbols-outlined text-primary text-headline-sm shrink-0 mt-0.5">help_outline</span>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface text-pretty">Khi thiết kế Component Library dùng chung cho nhiều squad, bạn xử lý versioning và breaking changes như thế nào?</p>
+                </div>
+                <div class="p-3 rounded-md bg-surface-dim border border-border-subtle flex items-start gap-2.5">
+                  <span class="material-symbols-outlined text-primary text-headline-sm shrink-0 mt-0.5">help_outline</span>
+                  <p data-design-text-token="body-sm" class="font-body text-body-sm text-on-surface text-pretty">Kinh nghiệm của bạn với E2E testing (Playwright/Cypress) trong quy trình CI/CD trước khi deploy production?</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab Panel 2: Xem file CV (Hidden by default) -->
+          <div id="panelCv" class="p-5 hidden flex-col gap-4">
+            <div class="p-5 rounded-lg border border-border bg-surface-dim flex flex-col gap-4">
+              <div class="flex items-center justify-between border-b border-border pb-3">
+                <div class="flex items-center gap-2">
+                  <span class="material-symbols-outlined text-primary text-headline-sm">picture_as_pdf</span>
+                  <span data-design-text-token="title-sm" class="font-title text-title-sm text-on-surface">CV_NguyenHoangNam_SeniorFrontend.pdf</span>
+                </div>
+                <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted tabular-nums">2 trang • 420 KB</span>
+              </div>
+              <div class="bg-surface p-5 rounded border border-border-subtle flex flex-col gap-3 text-body-sm font-body text-on-surface-variant">
+                <div class="flex flex-col gap-0.5 border-b border-border-subtle pb-3">
+                  <span class="font-headline text-headline-md text-on-surface">NGUYỄN HOÀNG NAM</span>
+                  <span>Senior Frontend Engineer • TP. Hồ Chí Minh • 0912 345 678</span>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <span class="font-title text-title-sm text-on-surface">KINH NGHIỆM LÀM VIỆC</span>
+                  <span class="font-title text-label-lg text-on-surface">TechLead Frontend — CloudSync Vietnam (2022 – Hiện tại)</span>
+                  <p class="text-pretty">Phụ trách kiến trúc giao diện cho nền tảng quản trị doanh nghiệp với React 18, TypeScript, Tailwind CSS và Next.js.</p>
+                </div>
+                <div class="flex flex-col gap-1">
+                  <span class="font-title text-label-lg text-on-surface">Frontend Developer — FinPay JSC (2020 – 2022)</span>
+                  <p class="text-pretty">Phát triển hệ thống dashboard thanh toán thời gian thực, tối ưu bundle size và hiệu năng render bảng dữ liệu lớn.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Sticky Action Bar -->
+          <div class="mt-auto px-5 py-3.5 border-t border-border bg-surface-dim flex flex-wrap items-center justify-between gap-3">
+            <span data-design-text-token="label-md" class="font-label text-label-md text-text-muted">Phân tích bởi AI • Cập nhật 2 phút trước</span>
+            <div class="flex items-center gap-2.5">
+              <button type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-error bg-surface hover:bg-error-container text-error font-title text-title-sm transition-colors">
+                <span class="material-symbols-outlined text-headline-sm">close</span>
+                <span data-design-text-token="title-sm">Đánh trượt</span>
+              </button>
+              <button type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-border bg-surface hover:bg-surface-container text-on-surface font-title text-title-sm transition-colors">
+                <span class="material-symbols-outlined text-headline-sm">calendar_today</span>
+                <span data-design-text-token="title-sm">Mời phỏng vấn</span>
+              </button>
+              <button type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-primary hover:bg-primary-hover text-on-primary font-title text-title-sm transition-colors shadow-sm">
+                <span class="material-symbols-outlined text-headline-sm">send</span>
+                <span data-design-text-token="title-sm">Tạo Offer</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+ <script type="module" src="../js/listOfCandidates.js"></script>
+
+
+</body></html>
