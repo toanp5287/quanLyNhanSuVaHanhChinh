@@ -181,23 +181,8 @@ const countdownInfo = (deadline) => {
   return { text: `Còn ${hours}g ${mins}p`, cls: "text-primary font-medium" };
 };
 
-let toastTimer = null;
-const showToast = (message, type = "info") => {
-  document.getElementById("lateExplainToast")?.remove();
-  window.clearTimeout(toastTimer);
-  const el = document.createElement("div");
-  el.id = "lateExplainToast";
-  const tone =
-    type === "error"
-      ? "border-error/30 bg-error-container text-on-error-container"
-      : type === "success"
-        ? "border-emerald-200 bg-emerald-50 text-emerald-900"
-        : "border-outline-variant bg-inverse-surface text-inverse-on-surface";
-  el.className = `fixed bottom-5 right-5 z-[280] max-w-sm rounded-xl border px-4 py-3 text-sm font-medium shadow-xl flex items-center gap-2 ${tone}`;
-  el.innerHTML = `${icon(type === "error" ? "error" : type === "success" ? "check_circle" : "info", "text-[18px] shrink-0")}<span>${escapeHtml(message)}</span>`;
-  document.body.appendChild(el);
-  toastTimer = window.setTimeout(() => el.remove(), 3600);
-};
+const showToast = (message, type = "info") =>
+  window.showToast?.(message, type);
 
 const activeReceivedDelegation = () => {
   const now = Date.now();

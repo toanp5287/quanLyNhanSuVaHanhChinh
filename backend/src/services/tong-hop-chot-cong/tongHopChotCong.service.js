@@ -86,12 +86,18 @@ const buildSalaryBreakdown = async (
   }));
 
   const [penaltyRows] = await connection.query(
-    `SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS date, late_minutes,
-            penalty_amount, penalty_note
-       FROM attendances
-      WHERE employee_id = ? AND work_date >= CONCAT(?, '-01')
-        AND work_date <= LAST_DAY(CONCAT(?, '-01')) AND penalty_amount > 0
-      ORDER BY work_date`,
+    `SELECT DATE_FORMAT(a.work_date, '%Y-%m-%d') AS date, a.late_minutes,
+            a.penalty_amount, a.penalty_note
+       FROM attendances a
+      WHERE a.employee_id = ? AND a.work_date >= CONCAT(?, '-01')
+        AND a.work_date <= LAST_DAY(CONCAT(?, '-01')) AND a.penalty_amount > 0
+        AND NOT EXISTS (
+          SELECT 1 FROM attendance_late_explanations le
+           WHERE le.employee_id = a.employee_id
+             AND (le.attendance_id = a.id OR le.work_date = a.work_date)
+             AND le.approval_status = 'APPROVED'
+        )
+      ORDER BY a.work_date`,
     [employeeId, month, month],
   );
   const penaltyItems = penaltyRows.map((row) => ({
@@ -187,10 +193,20 @@ export const recalculateEmployeeMonth = async (
   if (["LOCKED", "PAID"].includes(existing[0]?.status))
     throw fail("Bảng công tháng này đã khóa", 403, "MONTH_LOCKED");
   const [logs] = await connection.query(
-    `SELECT DATE_FORMAT(work_date, '%Y-%m-%d') AS work_date,
-      base_workday, final_workday, penalty_amount, total_workday, paid_leave_workday, late_minutes,
-      COALESCE(night_hours, 0) AS night_hours
-      FROM attendances WHERE employee_id = ? AND payroll_month_year = ?`,
+    `SELECT DATE_FORMAT(a.work_date, '%Y-%m-%d') AS work_date,
+      a.base_workday, a.final_workday,
+      CASE
+        WHEN EXISTS (
+          SELECT 1 FROM attendance_late_explanations le
+           WHERE le.employee_id = a.employee_id
+             AND (le.attendance_id = a.id OR le.work_date = a.work_date)
+             AND le.approval_status = 'APPROVED'
+        ) THEN 0
+        ELSE a.penalty_amount
+      END AS penalty_amount,
+      a.total_workday, a.paid_leave_workday, a.late_minutes,
+      COALESCE(a.night_hours, 0) AS night_hours
+      FROM attendances a WHERE a.employee_id = ? AND a.payroll_month_year = ?`,
     [employeeId, month],
   );
   const [leaves] = await connection.query(
@@ -498,43 +514,60 @@ export const preCheckTimesheets = async (month, user = null) => {
 export const calculateTimesheets = async (month, user) => {
   validateMonth(month);
   requirePayrollRole(user);
-  const connection = await db.getConnection();
-  try {
-    await connection.beginTransaction();
-    const [employees] = await connection.query(
-      `SELECT DISTINCT e.id FROM employees e
-        JOIN attendances a ON a.employee_id = e.id
-       WHERE a.work_date >= CONCAT(?, '-01') AND a.work_date <= LAST_DAY(CONCAT(?, '-01'))
-       ORDER BY e.id`,
-      [month, month],
+  await ensureAttendancePolicySchema();
+  const [employees] = await db.query(
+    `SELECT DISTINCT e.id
+       FROM employees e
+       JOIN attendances a ON a.employee_id = e.id
+       LEFT JOIN monthly_timesheets mt
+         ON mt.employee_id = e.id AND mt.month_year = ?
+      WHERE a.work_date >= CONCAT(?, '-01')
+        AND a.work_date <= LAST_DAY(CONCAT(?, '-01'))
+        AND (mt.status IS NULL OR mt.status NOT IN ('LOCKED', 'PAID'))
+      ORDER BY e.id`,
+    [month, month, month],
+  );
+
+  let count = 0;
+  const BATCH_SIZE = 8;
+  for (let i = 0; i < employees.length; i += BATCH_SIZE) {
+    const batch = employees.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async (employee) => {
+        const connection = await db.getConnection();
+        try {
+          await connection.beginTransaction();
+          const [current] = await connection.query(
+            "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? FOR UPDATE",
+            [employee.id, month],
+          );
+          if (["LOCKED", "PAID"].includes(current[0]?.status)) {
+            await connection.commit();
+            return 0;
+          }
+          await recalculateEmployeeMonth(connection, employee.id, month, {
+            computeSalary: true,
+            status: "DRAFT",
+          });
+          await connection.query(
+            `UPDATE monthly_timesheets
+                SET confirm_status = 'PENDING', confirmed_at = NULL, dispute_note = NULL
+              WHERE employee_id = ? AND month_year = ?`,
+            [employee.id, month],
+          );
+          await connection.commit();
+          return 1;
+        } catch (error) {
+          await connection.rollback();
+          throw error;
+        } finally {
+          connection.release();
+        }
+      }),
     );
-    let count = 0;
-    for (const employee of employees) {
-      const [current] = await connection.query(
-        "SELECT status FROM monthly_timesheets WHERE employee_id = ? AND month_year = ? FOR UPDATE",
-        [employee.id, month],
-      );
-      if (["LOCKED", "PAID"].includes(current[0]?.status)) continue;
-      await recalculateEmployeeMonth(connection, employee.id, month, {
-        computeSalary: true,
-        status: "DRAFT",
-      });
-      await connection.query(
-        `UPDATE monthly_timesheets
-            SET confirm_status = 'PENDING', confirmed_at = NULL, dispute_note = NULL
-          WHERE employee_id = ? AND month_year = ?`,
-        [employee.id, month],
-      );
-      count++;
-    }
-    await connection.commit();
-    return { count, month };
-  } catch (error) {
-    await connection.rollback();
-    throw error;
-  } finally {
-    connection.release();
+    count += results.reduce((sum, n) => sum + n, 0);
   }
+  return { count, month };
 };
 
 export const sendTimesheetsForReview = async (month, hours = 48, user = null) => {

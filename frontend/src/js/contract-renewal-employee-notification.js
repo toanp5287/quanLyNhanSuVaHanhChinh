@@ -30,11 +30,18 @@ const ensureContainer = () => {
     "hidden fixed inset-0 z-[250] items-center justify-center bg-black/50 backdrop-blur-sm";
   node.style.zIndex = "250";
   document.body.appendChild(node);
+  let backdropPointerDown = false;
+  node.addEventListener("pointerdown", (event) => {
+    backdropPointerDown = event.target === node;
+  });
   node.addEventListener("click", (event) => {
-    if (event.target === node) closeModal();
+    const shouldClose = backdropPointerDown && event.target === node && !state.busy;
+    backdropPointerDown = false;
+    if (shouldClose) closeModal();
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !node.classList.contains("hidden")) {
+    const confirmOpen = Boolean(document.getElementById("hrmConfirmDialog")?.open);
+    if (event.key === "Escape" && !node.classList.contains("hidden") && !confirmOpen && !state.busy) {
       closeModal();
     }
   });
@@ -222,23 +229,30 @@ const render = () => {
       state.message = "";
     }
   });
-  node.querySelector("[data-crp-submit]")?.addEventListener("click", submitResponse);
+  node.querySelector("[data-crp-submit]")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void submitResponse();
+  });
 };
 
 const loadRequest = async () => {
+  const targetCaseId = state.caseId;
   try {
     const res = await api.get("/contract-renewals/me/requests");
+    if (state.caseId !== targetCaseId || state.busy) return;
     const requests = Array.isArray(res.data?.requests) ? res.data.requests : [];
     state.request =
-      requests.find((row) => String(row.case_id) === String(state.caseId)) ||
+      requests.find((row) => String(row.case_id) === String(targetCaseId)) ||
       state.request;
   } catch (error) {
+    if (state.caseId !== targetCaseId || state.busy) return;
     setMessage(
       error.response?.data?.message || "Không thể tải chi tiết yêu cầu.",
       true,
     );
   }
-  render();
+  if (state.caseId === targetCaseId && !state.busy) render();
 };
 
 const submitResponse = async () => {
@@ -260,14 +274,21 @@ const submitResponse = async () => {
     await api.post(
       `/contract-renewals/me/requests/${encodeURIComponent(state.caseId)}/response`,
       { employee_intent: state.intent, note: state.note.trim() },
+      { timeout: 25000 },
     );
-    if (state.item?.id) {
-      await api
-        .patch(`/api/v1/notifications/${encodeURIComponent(state.item.id)}/resolve`)
+    const notifId = state.item?.id;
+    if (notifId) {
+      void api
+        .patch(`/v1/notifications/${encodeURIComponent(notifId)}/resolve`)
         .catch(() => null);
     }
     const caseId = state.caseId;
+    const intentLabel = state.intent;
     closeModal();
+    window.showToast?.(
+      `Đã gửi phản hồi “${intentLabel}” về HR thành công.`,
+      "success",
+    );
     window.dispatchEvent(
       new CustomEvent("hrm:renewal-response", {
         detail: { case_id: Number(caseId) },
@@ -275,7 +296,12 @@ const submitResponse = async () => {
     );
   } catch (error) {
     state.busy = false;
-    setMessage(error.response?.data?.message || "Không thể gửi phản hồi.", true);
+    const errMsg =
+      error?.code === "ECONNABORTED"
+        ? "Hết thời gian chờ phản hồi từ máy chủ. Vui lòng thử lại."
+        : error?.response?.data?.message || "Không thể gửi phản hồi.";
+    setMessage(errMsg, true);
+    window.showToast?.(errMsg, "error");
     render();
   }
 };
@@ -287,7 +313,7 @@ export const openRenewalIntentRequest = (item) => {
   if (!caseId) return false;
   state.caseId = caseId;
   state.item = item;
-  state.request = null;
+  state.request = item?.request || null;
   state.intent = "";
   state.note = "";
   state.busy = false;

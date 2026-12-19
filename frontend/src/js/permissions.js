@@ -96,21 +96,8 @@ const unwrap = (response) => response?.data?.data ?? response?.data ?? {};
 const getErrorMessage = (error) =>
   error?.response?.data?.message || error?.message || "Không thể kết nối máy chủ";
 
-let toastTimer = null;
-
-const showToast = (message, type = "success") => {
-  document.getElementById("rbacToast")?.remove();
-  window.clearTimeout(toastTimer);
-  const toast = document.createElement("div");
-  toast.id = "rbacToast";
-  toast.className = `fixed bottom-20 right-5 z-[290] max-w-sm rounded-xl border px-4 py-3 text-xs font-medium shadow-2xl backdrop-blur-md ${type === "error"
-    ? "border-rose-400/40 bg-rose-950/90 text-rose-100"
-    : "border-emerald-400/40 bg-slate-900/95 text-emerald-100"
-    }`;
-  toast.textContent = message;
-  document.body.appendChild(toast);
-  toastTimer = window.setTimeout(() => toast.remove(), 3800);
-};
+const showToast = (message, type = "success") =>
+  window.showToast?.(message, type);
 
 const isLocked = (role) => Boolean(role?.is_locked) || role?.id === "SUPER_ADMIN";
 

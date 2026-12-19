@@ -94,6 +94,18 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
   const state = { tab: initialTab, rows: [], shifts: [], page: 1, loading: false, busy: false, request: 0, failed: false, detailRequest: 0, detailEmployeeId: null };
   const canManage = hasPermission("ATT.SHIFT_OT_MANAGE", user) && ["ALL", "DEPARTMENT"].includes(user?.data_scope);
   const canMark = canManage && ["MANAGER", "CB_PAYROLL", "HR_ADMIN", "SUPER_ADMIN"].includes(user?.role_id);
+  const canViewMonthly =
+    hasPermission("PAY.RUN_PAYROLL", user) ||
+    ["HR_ADMIN", "CB_PAYROLL", "SUPER_ADMIN", "DIRECTOR"].includes(
+      String(user?.role_id || "").toUpperCase(),
+    );
+  const monthlyTabBtn = root.querySelector('[data-tab="monthly"]');
+  if (monthlyTabBtn && !canViewMonthly) {
+    monthlyTabBtn.remove();
+  }
+  if (!canViewMonthly && state.tab === "monthly") {
+    state.tab = "daily";
+  }
   el("Date").value = today();
   el("Month").value = today().slice(0, 7);
   el("Scope").textContent = ({ ALL: "Phạm vi dữ liệu: Toàn công ty", DEPARTMENT: "Phạm vi dữ liệu: Phòng ban của bạn", SELF: "Phạm vi dữ liệu: Cá nhân" })[user?.data_scope] || "";
@@ -616,6 +628,7 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
   }
   function setTab(tab) {
     if (state.busy) return;
+    if (tab === "monthly" && !canViewMonthly) tab = "daily";
     state.tab = tab; state.page = 1;
     const values = tab === "daily" ? ["UNMARKED", "IN_PROGRESS", "VALID", "LATE", "ABSENT", "LEAVE", "MISSING_CHECKOUT", "EXPLAINED"] : ["OPEN", "LOCKED"];
     el("Status").innerHTML = '<option value="">Tất cả trạng thái</option>' + values.map(value => `<option value="${value}">${labels[value]}</option>`).join("");
@@ -754,5 +767,5 @@ export function initChamCong(user = getCurrentUser(), initialTab = "daily") {
   for (const id of ["Search", "Department", "Status", "PageSize"]) el(id).addEventListener(id === "Search" ? "input" : "change", () => { state.page = 1; render(); });
   for (const id of ["Date", "Month"]) el(id).addEventListener("change", () => { state.page = 1; notice(""); load(); });
   void loadShifts();
-  setTab(initialTab);
+  setTab(canViewMonthly ? initialTab : "daily");
 }

@@ -4,6 +4,8 @@ import {
 } from "./contract-renewals-draft-common.js";
 import { insertDraftLog } from "./contract-renewals-draft-access.js";
 import {
+  CONDITION_CONFIRM_STAGE_CODE,
+  CONDITION_DISPUTED_STAGE_CODE,
   fail,
   isContinueEvaluationResult,
   isStopEvaluationResult,
@@ -14,8 +16,9 @@ import { schemaFailure } from "./contract-renewals-proposals-common.js";
 const CASE_SQL = `
   SELECT cr.id AS case_id, cr.case_code, cr.employee_id,
          cr.old_contract_id, cr.new_contract_id,
-         cr.status, cr.result_code,
+         cr.status, cr.current_stage, cr.result_code,
          cr.approval_status, cr.employee_intent, cr.manager_recommendation,
+         cr.evaluation_snapshot,
          cr.proposed_contract_type,
          DATE_FORMAT(cr.proposed_start_date, '%Y-%m-%d') AS proposed_start_date,
          DATE_FORMAT(cr.proposed_end_date, '%Y-%m-%d') AS proposed_end_date,
@@ -29,6 +32,26 @@ const CASE_SQL = `
    WHERE cr.id = ? AND cr.is_open = 1
    LIMIT 1 FOR UPDATE
 `;
+
+const extractConditionalGoals = (snapshotRaw) => {
+  if (!snapshotRaw) return "";
+  try {
+    const obj = typeof snapshotRaw === "object" ? snapshotRaw : JSON.parse(snapshotRaw);
+    return normalizeText(obj?.conditional_goals);
+  } catch {
+    return "";
+  }
+};
+
+const composeRenewalContractNote = (row) => {
+  const baseNote = normalizeText(row.proposal_note || row.proposal_reason || row.old_note);
+  const conditionalGoals = extractConditionalGoals(row.evaluation_snapshot);
+  if (conditionalGoals && !baseNote.includes(conditionalGoals)) {
+    const prefix = `[Tái ký có điều kiện - Mục tiêu KPI]: ${conditionalGoals}`;
+    return (baseNote ? `${prefix}\n\n${baseNote}` : prefix).slice(0, 20000);
+  }
+  return baseNote.slice(0, 20000) || null;
+};
 
 const requiredProposalFields = (row) => {
   const missing = [];
@@ -70,7 +93,7 @@ const promoteDraftValues = (row) => {
     row.proposed_end_date,
     row.proposed_signed_salary,
     insuranceSalary,
-    normalizeText(row.proposal_reason || row.proposal_note || row.old_note).slice(0, 20000) || null,
+    composeRenewalContractNote(row),
   ];
 };
 
@@ -80,7 +103,12 @@ const promoteDraftContract = async (connection, row, contract, actorUserId) => {
     `UPDATE contracts
         SET contract_type = ?, start_date = ?, end_date = ?,
             signed_salary = ?, insurance_salary = ?, note = ?,
-            status = 'PENDING_SIGN', approval_status = 'APPROVED',
+            status = CASE WHEN status IN ('ACTIVE', 'SIGNED') THEN status ELSE 'DRAFT' END,
+            approval_status = CASE
+              WHEN approval_status IN ('PENDING_EMPLOYEE_SIGN', 'EMPLOYEE_SIGNED', 'PENDING_APPROVAL', 'APPROVED', 'SIGNED')
+                THEN approval_status
+              ELSE 'DRAFT'
+            END,
             renewal_case_id = ?, previous_contract_id = ?
       WHERE id = ?`,
     [...promoteDraftValues(row), row.case_id, row.old_contract_id, contractId],
@@ -96,7 +124,7 @@ const promoteDraftContract = async (connection, row, contract, actorUserId) => {
     contract_code: contract.contract_code,
     old_contract_id: Number(row.old_contract_id),
     case_id: Number(row.case_id),
-    status: "PENDING_SIGN",
+    status: "DRAFT",
     effective_date: null,
     created: false,
     prepared_from_draft: true,
@@ -201,11 +229,15 @@ export const ensureRenewalContract = async (connection, caseId, actorUserId) => 
         409,
       );
     }
-    const managerApproved =
-      normalizeText(row.employee_intent) === "Đồng ý" &&
-      isContinueEvaluationResult(row.manager_recommendation);
-    if (approval !== "APPROVED" && !managerApproved) {
-      throw fail("Hồ sơ chưa đủ điều kiện phê duyệt để tạo hợp đồng mới.", 409);
+    const currentStage = normalizeText(row.current_stage).toUpperCase();
+    if (
+      currentStage === CONDITION_CONFIRM_STAGE_CODE ||
+      currentStage === CONDITION_DISPUTED_STAGE_CODE
+    ) {
+      throw fail(
+        "Đang chờ nhân viên xác nhận đồng ý điều kiện tái ký trước khi tạo hợp đồng mới.",
+        409,
+      );
     }
     if (row.new_contract_id) {
       const [existingRows] = await connection.query(
@@ -236,7 +268,7 @@ export const ensureRenewalContract = async (connection, caseId, actorUserId) => 
       row.case_id,
       row.proposed_start_date,
     );
-    const note = normalizeText(row.proposal_reason || row.proposal_note || row.old_note).slice(0, 20000) || null;
+    const note = composeRenewalContractNote(row);
     const insuranceSalary =
       row.proposed_insurance_salary ?? row.old_insurance_salary ?? null;
     const [result] = await connection.query(
@@ -244,7 +276,7 @@ export const ensureRenewalContract = async (connection, caseId, actorUserId) => 
          (contract_code, employee_id, contract_type, start_date, end_date,
           signed_salary, insurance_salary, status, approval_status, note,
           renewal_case_id, previous_contract_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING_SIGN', 'APPROVED', ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'DRAFT', 'DRAFT', ?, ?, ?)`,
       [
         contractCode,
         Number(row.employee_id),

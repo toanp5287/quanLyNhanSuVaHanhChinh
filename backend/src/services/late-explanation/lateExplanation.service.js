@@ -1010,6 +1010,7 @@ export const getPendingApprovalExplanations = async (user, filters = {}) => {
        LEFT JOIN employees emp ON emp.id = e.employee_id
        LEFT JOIN departments dep ON dep.id = emp.department_id
       WHERE e.submission_status = 'SUBMITTED'
+        AND e.approval_status = 'PENDING'
         AND (e.approver_id = ? OR e.delegated_approver_id = ?
              OR EXISTS (SELECT 1 FROM approval_delegations d
                          WHERE d.delegator_id = e.approver_id
@@ -1111,7 +1112,6 @@ export const hrVerifyLateExplanation = async (id, payload, user) => {
       [counters.monthlyCount, counters.consecutiveDays, counters.level, id],
     );
     const legitimate =
-      row.reason_category === "LEGITIMATE" &&
       ["APPROVED", "AUTO_SELF_DECLARED"].includes(row.approval_status) &&
       payload.hr_status === "RECORDED";
     await syncViolationToPayroll(connection, verified, legitimate);

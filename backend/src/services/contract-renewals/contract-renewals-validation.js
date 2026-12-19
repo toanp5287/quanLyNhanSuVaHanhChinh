@@ -47,7 +47,7 @@ export const validateCandidateFilters = (query = {}) => {
   }
 
   const statusRaw = normalizeText(query.status).toUpperCase();
-  const allowedStatuses = ALLOWED_CONTRACT_STATUSES;
+  const allowedStatuses = [...ALLOWED_CONTRACT_STATUSES, "EMPLOYEE_DECLINED"];
   const status = statusRaw || "ALL";
   if (status !== "ALL" && !allowedStatuses.includes(status)) {
     return { error: "Trạng thái hợp đồng không hợp lệ" };

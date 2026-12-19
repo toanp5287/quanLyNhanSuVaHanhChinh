@@ -24,6 +24,7 @@ import {
   getContractStatusFromHash,
   initContracts,
 } from "./js/contracts.js";
+import { initDirectorSigning } from "./js/director-signing.js";
 import {
   getOrganizationTabFromHash,
   initOrganization,
@@ -40,7 +41,10 @@ import {
   getApprovalStatusFromHash,
   initRequestApprovals,
 } from "./js/request-approvals.js";
+import "./shared/toast.js";
 import { initLiquidation } from "./js/liquidation.js";
+import { initContractAudit } from "./js/contract-audit.js";
+import { initContractLifecycle } from "./js/contract-lifecycle.js";
 import {
   getLiquidationDetailIdFromHash,
   initLiquidationDetail,
@@ -50,6 +54,7 @@ import { initGiaiTrinhDiMuon } from "./js/giai-trinh-di-muon.js";
 import { initDanhGiaNhanSu } from "./js/danh-gia-nhan-su.js";
 import { initRecruitment } from "./js/recruitment.js";
 import { initAssetRequests } from "./js/asset-requests.js";
+import { initWorkHandovers } from "./js/work-handovers.js";
 import {
   clearSession,
   getCurrentUser,
@@ -110,7 +115,7 @@ function showLogin() {
   initLogin();
   const link = document.createElement("a");
   link.href = "#/face-id";
-  link.className = "fixed bottom-6 right-6 z-50 rounded-xl bg-primary text-white px-5 py-3 shadow-lg font-semibold";
+  link.className = "fixed bottom-4 left-4 z-50 rounded-xl bg-primary text-white px-4 py-2.5 text-sm shadow-lg font-semibold hover:opacity-95 transition-opacity";
   link.textContent = "Điểm danh FaceID - Không cần đăng nhập";
   app.appendChild(link);
 }
@@ -361,6 +366,18 @@ function showContracts(user, status = "ALL") {
   initContracts(user, status);
 }
 
+function showDirectorSigning(user, tab = "contracts") {
+  if (!user || !getUiAccess(user).canAccessDirectorSigning) {
+    denyAndRedirect(user, "Trang Trình ký & Đề xuất chỉ dành cho Giám đốc.");
+    return;
+  }
+
+  mountPage(homeHtml);
+  app.classList.add("hrm-fade-in");
+  setupShell(user);
+  initDirectorSigning(user, tab);
+}
+
 function showRecruitment(user, tab = "jobs") {
   if (!user || !getUiAccess(user).canManageRecruitment) {
     denyAndRedirect(user, "Bạn không có quyền truy cập phân hệ Tuyển dụng.");
@@ -373,8 +390,16 @@ function showRecruitment(user, tab = "jobs") {
   initRecruitment(user, tab);
 }
 
-function showAssetRequests(user) {
-  if (!user || !getUiAccess(user).canManageAssets) {
+function showAssetRequests(user, options = {}) {
+  const hash = window.location.hash || "";
+  const qIdx = hash.indexOf("?");
+  const params = qIdx >= 0 ? new URLSearchParams(hash.slice(qIdx + 1)) : new URLSearchParams();
+  const isReturnsDeepLink =
+    options?.initialTab === "returns" ||
+    params.get("tab") === "returns" ||
+    Boolean(params.get("assetHandoverId"));
+
+  if (!user || (!getUiAccess(user).canManageAssets && !(isReturnsDeepLink && Number(user.employee_id) > 0))) {
     denyAndRedirect(user, "Bạn không có quyền truy cập phân hệ Cấp phát thiết bị.");
     return;
   }
@@ -382,7 +407,20 @@ function showAssetRequests(user) {
   mountPage(homeHtml);
   app.classList.add("hrm-fade-in");
   setupShell(user);
-  initAssetRequests(user);
+  initAssetRequests(user, options);
+}
+
+function showWorkHandovers(user) {
+  if (!user) {
+    clearHash();
+    showLogin();
+    return;
+  }
+
+  mountPage(homeHtml);
+  app.classList.add("hrm-fade-in");
+  setupShell(user);
+  initWorkHandovers(user);
 }
 
 function showEmployeeRequests(user, type = "ALL") {
@@ -448,6 +486,38 @@ function showLiquidationDetail(user, id) {
   mountPage(homeHtml);
   setupShell(user);
   initLiquidationDetail(user, id);
+}
+
+function showContractAudit(user) {
+  const role = String(user?.role_id || "").trim().toUpperCase();
+  const scope = String(user?.data_scope || "").trim().toUpperCase();
+  const allowed =
+    Boolean(user) &&
+    ["HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"].includes(role) &&
+    (scope === "ALL" || !scope);
+  if (!allowed) {
+    denyAndRedirect(
+      user,
+      "Chỉ HR, Admin hoặc Giám đốc mới có quyền truy cập Rà soát hợp đồng (AI).",
+    );
+    return;
+  }
+  mountPage(homeHtml);
+  app.classList.add("hrm-fade-in");
+  setupShell(user);
+  void initContractAudit(user);
+}
+
+function showContractLifecycle(user, tab = "appendices") {
+  if (!user) {
+    clearHash();
+    showHome(user);
+    return;
+  }
+
+  mountPage(homeHtml);
+  setupShell(user);
+  initContractLifecycle(user, tab);
 }
 
 function showDocumentEditor(user, inRequestFlow = false) {
@@ -529,6 +599,14 @@ function renderRouteView(rawUser) {
   ) {
     showOrganization(user, getOrganizationTabFromHash(hash));
   } else if (
+    hash === "#/trinh-ky-giam-doc" ||
+    hash.startsWith("#/trinh-ky-giam-doc/") ||
+    hash.startsWith("#/trinh-ky-giam-doc?")
+  ) {
+    const queryStr = hash.split("?")[1] || "";
+    const tabParam = new URLSearchParams(queryStr).get("tab") || "contracts";
+    showDirectorSigning(user, tabParam);
+  } else if (
     hash === "#/hop-dong" ||
     hash.startsWith("#/hop-dong/") ||
     hash.startsWith("#/hop-dong?")
@@ -541,7 +619,16 @@ function renderRouteView(rawUser) {
       "#/tuyen-dung/trung-tuyen": "shortlisted",
     };
     showRecruitment(user, tabMap[hash] || "jobs");
-  } else if (hash === "#/cap-phat-thiet-bi" || hash.startsWith("#/cap-phat-thiet-bi/")) {
+  } else if (
+    hash === "#/ban-giao-cong-viec" ||
+    hash.startsWith("#/ban-giao-cong-viec?")
+  ) {
+    showWorkHandovers(user);
+  } else if (
+    hash === "#/cap-phat-thiet-bi" ||
+    hash.startsWith("#/cap-phat-thiet-bi/") ||
+    hash.startsWith("#/cap-phat-thiet-bi?")
+  ) {
     showAssetRequests(user);
   } else if (hash === "#/duyet-don" || hash.startsWith("#/duyet-don/")) {
     showRequestApprovals(user, getApprovalStatusFromHash(hash));
@@ -550,6 +637,25 @@ function renderRouteView(rawUser) {
     hash.startsWith("#/thanh-ly-hop-dong?")
   ) {
     showLiquidation(user);
+  } else if (
+    hash === "#/contract-audit" ||
+    hash.startsWith("#/contract-audit?")
+  ) {
+    showContractAudit(user);
+  } else if (
+    hash === "#/phu-luc-hop-dong" ||
+    hash.startsWith("#/phu-luc-hop-dong?")
+  ) {
+    showContractLifecycle(user, "appendices");
+  } else if (
+    hash === "#/cham-dut-hop-dong" ||
+    hash.startsWith("#/cham-dut-hop-dong?")
+  ) {
+    if (hash.includes("workHandoverId=")) {
+      showWorkHandovers(user);
+    } else {
+      showContractLifecycle(user, "terminations");
+    }
   } else if (hash === "#/hr-don-tu" || hash.startsWith("#/hr-don-tu/")) {
     const approvalHash = hash.replace("#/hr-don-tu", "#/duyet-don");
     showRequestApprovals(user, getApprovalStatusFromHash(approvalHash));
@@ -575,7 +681,15 @@ function renderRouteView(rawUser) {
     hash === "#/ho-so-ca-nhan" ||
     hash.startsWith("#/ho-so-ca-nhan?")
   ) {
-    showMyProfile(user);
+    if (hash.includes("tab=handover")) {
+      if (hash.includes("assetHandoverId=")) {
+        showAssetRequests(user, { initialTab: "returns" });
+      } else {
+        showWorkHandovers(user);
+      }
+    } else {
+      showMyProfile(user);
+    }
   } else if (hash === "#/diem-danh") {
     showDiemDanh(user);
   } else if (hash === "#/quan-ly-ca-lam") {
@@ -760,7 +874,30 @@ const isHardAuthFailure = (error) => {
   return false;
 };
 
+const cleanupStaleRouteModals = () => {
+  [
+    "contractRenewalModal",
+    "crDirectorSignModal",
+    "crDraftReviewModal",
+    "crRenewalHistoryModal",
+    "hrmSalaryDetailDrawer",
+    "hrmPayrollBreakdownModal",
+    "hrmDeviceBlocked",
+  ].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    if (el.id === "contractRenewalModal") {
+      el.classList.add("hidden");
+      el.classList.remove("flex");
+    } else {
+      el.remove();
+    }
+  });
+  document.body.classList.remove("overflow-hidden");
+};
+
 window.addEventListener("hashchange", async () => {
+  cleanupStaleRouteModals();
   const nextHash = window.location.hash || "";
   recordRouteTransition(lastRouteHash, nextHash);
   lastRouteHash = nextHash;

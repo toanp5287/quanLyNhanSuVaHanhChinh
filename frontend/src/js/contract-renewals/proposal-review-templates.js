@@ -17,12 +17,26 @@ const reviewForm = (id, title, options, actionClass) => `
       <label class="text-label-sm text-on-surface-variant">Lý do / nhận xét
         <textarea data-review-reason rows="3" maxlength="5000" class="mt-1 w-full px-2 py-2 rounded border border-surface-variant bg-surface-container-lowest" placeholder="Bắt buộc khi trả bổ sung, không thể xác nhận hoặc từ chối"></textarea>
       </label>
+      <div id="${id}SignatureHost" class="hidden"></div>
     </div>
     <div id="${id}Message" class="hidden mt-3 font-label-sm text-label-sm"></div>
     <div class="flex justify-end mt-3">
       <button type="button" class="${actionClass}-submit h-9 px-4 rounded bg-primary text-on-primary disabled:opacity-50">Ghi nhận</button>
     </div>
   </div>`;
+
+export const renderDirectorSignPanel = () => `
+  <section id="crDirectorSignSection" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-sky-50">
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+      <div>
+        <div class="font-label-md text-label-md text-on-surface">Hợp đồng tái ký chờ Giám đốc duyệt &amp; ký chốt</div>
+        <div class="text-label-sm text-on-surface-variant">Các hợp đồng tái ký đã có chữ ký Nhân viên và được HR trình lên Giám đốc duyệt &amp; ký chính thức.</div>
+      </div>
+      <button id="crDirectorSignRefresh" type="button" class="h-9 px-3 rounded border border-surface-variant bg-surface-container-lowest">Làm mới</button>
+    </div>
+    <div id="crDirectorSignMessage" class="hidden mt-2 font-label-sm text-label-sm"></div>
+    <div id="crDirectorSignBody" class="mt-3 font-body-sm text-body-sm text-on-surface"></div>
+  </section>`;
 
 export const renderProposalReviewPanels = () => `
   <section id="crCbProposalSection" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-surface-container-low">
@@ -40,11 +54,12 @@ export const renderProposalReviewPanels = () => `
       ["CANNOT_CONFIRM", "Không thể xác nhận"],
     ], "cb-review")}
   </section>
+  ${renderDirectorSignPanel()}
   <section id="crApprovalProposalSection" class="hidden px-space-md py-space-sm border-b border-surface-variant bg-emerald-50">
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
       <div>
-        <div class="font-label-md text-label-md text-on-surface">Phê duyệt đề xuất tái ký</div>
-        <div class="text-label-sm text-on-surface-variant">Phê duyệt không đồng nghĩa với ký hợp đồng mới. Hệ thống chưa tự tạo hợp đồng.</div>
+        <div class="font-label-md text-label-md text-on-surface">Phê duyệt đề xuất tái ký (Giám đốc)</div>
+        <div class="text-label-sm text-on-surface-variant">Giám đốc phê duyệt chủ trương tái ký (kèm điều kiện KPI nếu có) trước khi HR soạn thảo dự thảo hợp đồng gửi nhân viên ký.</div>
       </div>
       <button id="crApprovalRefresh" type="button" class="h-9 px-3 rounded border border-surface-variant">Làm mới</button>
     </div>

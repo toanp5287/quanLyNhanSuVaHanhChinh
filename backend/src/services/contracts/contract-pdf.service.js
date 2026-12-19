@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import jwt from "jsonwebtoken";
 import puppeteer from "puppeteer-core";
-import { PDFDocument, PDFName, degrees } from "pdf-lib";
+import { PDFDocument, PDFName, StandardFonts, degrees, rgb } from "pdf-lib";
 import { BACKEND_ROOT } from "./contract-paths.js";
 
 const PDF_MAGIC = Buffer.from("%PDF-");
@@ -178,7 +178,12 @@ export const normalizePdfPagesToA4Portrait = async (pdfBuffer) => {
   return Buffer.from(await target.save({ useObjectStreams: false }));
 };
 
-export const stampSignatureOnPdf = async ({ pdfBuffer, signatureBuffer, placement } = {}) => {
+export const stampSignatureOnPdf = async ({
+  pdfBuffer,
+  signatureBuffer,
+  placement,
+  signedDateText = "",
+} = {}) => {
   await validateA4PortraitPdf(pdfBuffer);
   const placementCheck = validateSignaturePlacement(placement);
   if (!placementCheck.valid) {
@@ -222,7 +227,46 @@ export const stampSignatureOnPdf = async ({ pdfBuffer, signatureBuffer, placemen
   const png = await pdfDoc.embedPng(signatureBuffer);
   const drawX = p.x;
   const drawY = pageHeight - p.y - p.height;
-  page.drawImage(png, { x: drawX, y: drawY, width: p.width, height: p.height, opacity: 1 });
+  const dateLabel = String(signedDateText || "").trim();
+  const dateBlockH = dateLabel ? 13 : 0;
+  // Phủ nền trắng gọn vùng đặt chữ ký để thay thế sạch dòng "(Chờ phê duyệt / Ký xác nhận)" bên dưới
+  const maskPad = 2;
+  const maskX = Math.max(0, drawX - maskPad);
+  const maskY = Math.max(0, drawY - maskPad - (dateLabel ? 4 : 0));
+  const maskW = Math.min(pageWidth - maskX, p.width + maskPad * 2);
+  const maskH = Math.min(pageHeight - maskY, p.height + maskPad * 2 + (dateLabel ? 4 : 0));
+  page.drawRectangle({
+    x: maskX,
+    y: maskY,
+    width: maskW,
+    height: maskH,
+    color: rgb(1, 1, 1),
+    opacity: 1,
+  });
+  const imgHeight = Math.max(16, p.height - dateBlockH);
+  const imgDrawY = drawY + dateBlockH;
+  page.drawImage(png, { x: drawX, y: imgDrawY, width: p.width, height: imgHeight, opacity: 1 });
+  if (dateLabel) {
+    try {
+      const font = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
+      const fontSize = 8.5;
+      const textWidth = font.widthOfTextAtSize(dateLabel, fontSize);
+      const textX = Math.max(
+        maskX + 2,
+        Math.min(pageWidth - textWidth - 4, drawX + (p.width - textWidth) / 2),
+      );
+      const textY = Math.max(4, drawY + 2);
+      page.drawText(dateLabel, {
+        x: textX,
+        y: textY,
+        size: fontSize,
+        font,
+        color: rgb(0.2, 0.25, 0.33),
+      });
+    } catch {
+      // Bỏ qua nếu font không vẽ được ký tự đặc biệt
+    }
+  }
   const output = await pdfDoc.save({ useObjectStreams: false });
   return Buffer.from(output);
 };

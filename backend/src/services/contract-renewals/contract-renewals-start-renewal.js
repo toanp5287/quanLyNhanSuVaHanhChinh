@@ -11,6 +11,7 @@ import { buildBaseConditions } from "./contract-renewals-candidates.js";
 import {
   appendRenewalReadinessConditions,
   assertStartRenewalSchema,
+  evaluateRenewalEligibility,
 } from "./contract-renewals-eligibility.js";
 import {
   draftActorContext,
@@ -24,15 +25,37 @@ const dateValue = (value) => {
 };
 const addDays = (value, days) =>
   new Date(dateValue(value) + days * 86400000).toISOString().slice(0, 10);
+const addMonthsMinusOneDay = (value, months) => {
+  const [year, month, day] = String(value).split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1 + months, day - 1))
+    .toISOString()
+    .slice(0, 10);
+};
 const today = () => new Date().toISOString().slice(0, 10);
+
+const CONTRACT_TYPE_MONTHS = {
+  FIXED_TERM_1Y: 12,
+  FIXED_TERM_2Y: 24,
+  FIXED_TERM_3Y: 36,
+};
 
 const proposalDates = (row) => {
   const oldStart = isoDate(row.start_date);
   const oldEnd = isoDate(row.end_date);
   const start = oldEnd ? addDays(oldEnd, 1) : today();
-  const duration =
-    oldStart && oldEnd ? Math.max(1, (dateValue(oldEnd) - dateValue(oldStart)) / 86400000 + 1) : 365;
-  return { start, end: addDays(start, Math.round(duration) - 1) };
+  const type = String(row.contract_type || "").trim().toUpperCase();
+  if (type === "INDEFINITE") {
+    return { start, end: null };
+  }
+  if (CONTRACT_TYPE_MONTHS[type]) {
+    return { start, end: addMonthsMinusOneDay(start, CONTRACT_TYPE_MONTHS[type]) };
+  }
+  let duration = 365;
+  if (oldStart && oldEnd) {
+    const diff = Math.round((dateValue(oldEnd) - dateValue(oldStart)) / 86400000) + 1;
+    if (diff > 0 && diff <= 1096) duration = diff;
+  }
+  return { start, end: addDays(start, duration - 1) };
 };
 
 const json = (value) => (value ? JSON.stringify(value) : null);
@@ -101,10 +124,30 @@ export const startRenewalFromContract = async (user, body = {}) => {
     );
     const oldContract = contractRows[0];
     if (!oldContract) {
-      throw fail(
-        "Hợp đồng không đủ điều kiện tái ký hoặc nằm ngoài phạm vi quản lý.",
-        404,
+      const check = await evaluateRenewalEligibility(user, contractId);
+      const specificReason =
+        check?.reasons?.length > 0
+          ? check.reasons.join(" ")
+          : check?.reason ||
+            "Hợp đồng không đủ điều kiện tái ký hoặc nằm ngoài phạm vi quản lý.";
+      throw fail(specificReason, check?.open_termination || check?.open_renewal ? 409 : 400);
+    }
+
+    try {
+      const [openTerms] = await connection.query(
+        `SELECT termination_code, status FROM contract_terminations
+          WHERE contract_id = ? AND status NOT IN ('COMPLETED', 'CANCELLED')
+          LIMIT 1`,
+        [contractId],
       );
+      if (openTerms.length) {
+        throw fail(
+          `Hợp đồng đang có phiếu thanh lý ${openTerms[0].termination_code} (${openTerms[0].status}) đang chờ xử lý.`,
+          409,
+        );
+      }
+    } catch (err) {
+      if (err?.status) throw err;
     }
 
     const [openCaseRows] = await connection.query(

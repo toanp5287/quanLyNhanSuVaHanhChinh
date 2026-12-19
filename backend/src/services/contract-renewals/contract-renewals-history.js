@@ -42,6 +42,9 @@ const ACTION_LABELS = {
   STEP_11_SIGNING_READY: "Xác nhận sẵn sàng ký",
   STEP_11_SIGNATURE_RECORDED: "Ghi nhận chữ ký hợp đồng",
   STEP_12_COMPLETED: "Hoàn tất ký kết & kích hoạt hợp đồng mới",
+  EMPLOYEE_DECLINED_RENEWAL: "Nhân viên từ chối tái ký hợp đồng",
+  COUNTER_OFFER_CREATED: "HR tạo đề xuất thương lượng lại (vòng mới)",
+  EXPIRY_CONFIRMED_AFTER_DECLINE: "HR xác nhận chấm dứt hợp đồng khi hết hạn",
 };
 
 const STAGE_LABELS = {
@@ -49,6 +52,7 @@ const STAGE_LABELS = {
   STEP_2_PROFILE_REVIEW: "Bước 2: Kiểm tra hồ sơ",
   STEP_3_INTENT_REQUEST: "Bước 3: Gửi yêu cầu xác nhận",
   STEP_4_EMPLOYEE_RESPONSE: "Bước 4: Nhân viên phản hồi",
+  STEP_4_READY_FOR_EVALUATION: "Bước 4: Chờ gửi yêu cầu đánh giá",
   STEP_5_EVALUATION: "Bước 5: Quản lý trực tiếp đánh giá",
   STEP_6_PROPOSAL: "Bước 6: Lập đề xuất tái ký",
   STEP_7_CB_REVIEW: "Bước 7: C&B kiểm tra lương",
@@ -57,6 +61,8 @@ const STAGE_LABELS = {
   STEP_10_EMPLOYEE_REVIEW: "Bước 10: Nhân viên xem xét hợp đồng",
   STEP_11_SIGNING: "Bước 11: Ký hợp đồng",
   STEP_12_COMPLETED: "Bước 12: Hoàn tất tái ký",
+  EMPLOYEE_DECLINED: "Nhân viên từ chối tái ký",
+  CLOSED_NO_RENEWAL: "Đã chốt chấm dứt khi hết hạn",
 };
 
 const classifyOutcome = (row) => {
@@ -65,6 +71,7 @@ const classifyOutcome = (row) => {
   const intent = normalizeText(row.employee_intent);
 
   if (
+    status === "EMPLOYEE_DECLINED" ||
     resultCode === "EMPLOYEE_DECLINED" ||
     (intent === "Không đồng ý" && (status === "NOT_RENEWED" || Number(row.is_open) === 0))
   ) {
@@ -122,7 +129,7 @@ const RENEWED_SQL = `(
 )`;
 
 const DECLINED_SQL = `(
-  COALESCE(cr.status, '') IN ('NOT_RENEWED', 'REJECTED')
+  COALESCE(cr.status, '') IN ('NOT_RENEWED', 'REJECTED', 'EMPLOYEE_DECLINED')
   OR COALESCE(cr.result_code, '') IN ('EMPLOYEE_DECLINED', 'COMPANY_NOT_RENEWED', 'COMPANY_REJECTED')
   OR COALESCE(cr.employee_intent, '') = 'Không đồng ý'
 )`;

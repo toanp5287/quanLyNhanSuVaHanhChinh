@@ -28,6 +28,7 @@ export const LEGACY_EVALUATION_LABELS = {
 
 export const MANAGER_EVALUATION_RESULTS = [
   "Tiếp tục tái ký",
+  "Tái ký có điều kiện",
   "Không tiếp tục tái ký",
 ];
 

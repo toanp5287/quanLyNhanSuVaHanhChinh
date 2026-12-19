@@ -77,6 +77,7 @@ export const insertManagerEvaluationResultNotification = async (
     require_action: 1,
     action_label:
       context.result === "Tiếp tục tái ký" ||
+      context.result === "Tái ký có điều kiện" ||
       context.result === "Đề xuất tiếp tục sử dụng"
         ? "Cập nhật hợp đồng & lưu trữ"
         : "Xem kết quả & xử lý",

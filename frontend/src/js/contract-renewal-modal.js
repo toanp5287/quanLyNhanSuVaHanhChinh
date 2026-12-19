@@ -4,6 +4,7 @@ import {
   canManageContractRenewals,
   showContractRenewalSection,
 } from "./contract-renewals-ui.js";
+import { canAccessContractRenewals } from "./contract-renewals/permissions.js";
 import { armRenewalAutoStart } from "./contract-renewals/navigation.js";
 
 const OVERLAY_ID = "contractRenewalModal";
@@ -87,7 +88,7 @@ const createOverlay = (title, subtitle) => {
   return overlay;
 };
 
-const canManageRenewals = () => canManageContractRenewals();
+const canManageRenewals = () => canAccessContractRenewals();
 
 export const openRenewalListModal = async () => {
   if (!canManageRenewals()) return;
@@ -102,7 +103,7 @@ export const openRenewalModal = async (contractId, options = {}) => {
   if (!canManageRenewals()) return;
   const id = Number(contractId);
   if (!Number.isInteger(id) || id <= 0) {
-    window.alert("Không tìm thấy thông tin hợp đồng để tái ký.");
+    window.showToast?.("Không tìm thấy thông tin hợp đồng để tái ký.", "warning");
     return;
   }
   armRenewalAutoStart(id);

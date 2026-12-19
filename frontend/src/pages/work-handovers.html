@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Bàn giao công việc - HRM</title>
+  </head>
+  <body>
+    <main>
+      <div class="w-full max-w-[1440px] mx-auto px-4 md:px-6 py-5 space-y-5" id="workHandoversRoot">
+        <!-- Header -->
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 bg-surface-container-lowest rounded-xl p-5 shadow-sm border border-outline-variant/40">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary text-[26px]">assignment_turned_in</span>
+              <h1 class="text-xl font-bold text-on-surface">Bàn giao công việc (Offboarding)</h1>
+            </div>
+            <p id="whSubtitle" class="text-sm text-on-surface-variant mt-1">
+              Nhân viên điền danh mục công việc, tài liệu &amp; người tiếp nhận; Quản lý trực tiếp kiểm tra, phê duyệt và xuất biên bản PDF lưu hồ sơ hợp đồng.
+            </p>
+          </div>
+          <div class="flex items-center flex-wrap gap-2">
+            <button
+              id="btnWhRefresh"
+              type="button"
+              class="h-9 px-3.5 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-sm font-medium inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">refresh</span>
+              <span>Làm mới</span>
+            </button>
+            <button
+              id="btnWhGoAssetReturns"
+              type="button"
+              class="h-9 px-3.5 rounded-lg border border-outline-variant bg-surface-container-lowest hover:bg-surface-container-low text-sm font-medium inline-flex items-center gap-1.5"
+            >
+              <span class="material-symbols-outlined text-[18px]">inventory_2</span>
+              <span>Bàn giao tài sản</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- KPIs -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Đang chờ nộp / Bổ sung</div>
+            <div id="whKpiPending" class="text-2xl font-bold text-amber-600 mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Chờ Quản lý duyệt</div>
+            <div id="whKpiSubmitted" class="text-2xl font-bold text-blue-600 mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Đã phê duyệt</div>
+            <div id="whKpiApproved" class="text-2xl font-bold text-emerald-600 mt-1">0</div>
+          </div>
+          <div class="bg-surface-container-lowest rounded-xl p-4 border border-outline-variant/40 shadow-sm">
+            <div class="text-xs font-semibold text-on-surface-variant uppercase">Tổng phiếu</div>
+            <div id="whKpiTotal" class="text-2xl font-bold text-on-surface mt-1">0</div>
+          </div>
+        </div>
+
+        <!-- Filters & Table -->
+        <div class="bg-surface-container-lowest rounded-xl border border-outline-variant/40 shadow-sm p-4 space-y-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <input
+              id="whSearchInput"
+              type="text"
+              placeholder="Tìm mã phiếu, số HĐ, tên/mã nhân viên..."
+              class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm w-72 focus:outline-none focus:ring-2 focus:ring-primary/30"
+            />
+            <select
+              id="whStatusFilter"
+              class="h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm"
+            >
+              <option value="ALL">Tất cả trạng thái</option>
+              <option value="SCHEDULED" data-wh-staff-only>Hẹn gửi (SCHEDULED)</option>
+              <option value="SENT">Đã gửi NV (SENT)</option>
+              <option value="SUBMITTED">Chờ QL duyệt (SUBMITTED)</option>
+              <option value="REVISION_REQUIRED">Yêu cầu bổ sung</option>
+              <option value="APPROVED">Đã phê duyệt</option>
+              <option value="CANCELLED">Đã hủy</option>
+            </select>
+          </div>
+
+          <div id="whTableContainer"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- MODAL: WORK HANDOVER DETAIL -->
+    <div id="modal-work-handover-detail" class="hidden fixed inset-0 z-[130] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl border border-outline-variant/50 w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden">
+        <div class="px-5 py-4 border-b border-outline-variant/40 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-primary">assignment_turned_in</span>
+            <h2 id="whDetailTitle" class="text-lg font-bold text-on-surface truncate">Chi tiết phiếu bàn giao công việc</h2>
+            <span id="whDetailBadge" class="px-2.5 py-0.5 rounded-full text-xs font-semibold">—</span>
+          </div>
+          <button type="button" data-close-wh-modal class="w-8 h-8 rounded-lg hover:bg-surface-container-high flex items-center justify-center">
+            <span class="material-symbols-outlined">close</span>
+          </button>
+        </div>
+
+        <div id="whDetailBody" class="p-5 overflow-y-auto space-y-4"></div>
+
+        <div id="whDetailFooter" class="px-5 py-3.5 border-t border-outline-variant/40 flex flex-wrap items-center justify-end gap-2 bg-surface-container-lowest"></div>
+      </div>
+    </div>
+
+    <!-- MODAL: RESCHEDULE WORK HANDOVER -->
+    <div id="modal-wh-reschedule" class="hidden fixed inset-0 z-[140] bg-black/50 items-center justify-center p-4">
+      <div class="bg-surface-container-lowest rounded-xl shadow-2xl border border-outline-variant/50 w-full max-w-md overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-outline-variant/40 flex items-center justify-between">
+          <h3 class="text-base font-bold text-on-surface">Đổi lịch / Gửi ngay phiếu bàn giao</h3>
+          <button type="button" data-close-wh-reschedule class="w-8 h-8 rounded-lg hover:bg-surface-container-high flex items-center justify-center">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <div class="p-5 space-y-4 text-sm">
+          <div id="whRescheduleInfo" class="text-xs text-on-surface-variant"></div>
+          <div>
+            <label class="block text-xs font-semibold text-on-surface-variant mb-1" for="whRescheduleDate">Chọn ngày hẹn gửi mới (tự động gửi lúc 08:00)</label>
+            <input id="whRescheduleDate" type="date" class="w-full h-9 px-3 rounded-lg border border-outline-variant bg-surface-container-lowest text-sm" />
+          </div>
+          <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-outline-variant/40">
+            <button type="button" data-close-wh-reschedule class="h-9 px-3.5 rounded-lg border border-outline-variant text-sm">Đóng</button>
+            <button id="btnWhRescheduleSave" type="button" class="h-9 px-3.5 rounded-lg bg-primary text-on-primary text-sm font-semibold">Lưu lịch mới</button>
+            <button id="btnWhRescheduleSendNow" type="button" class="h-9 px-3.5 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-sm font-semibold">Gửi ngay lập tức</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

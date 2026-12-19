@@ -69,7 +69,11 @@ const toggle = (id, visible) => {
 
 const isManagerContinue = (val) => {
   const s = String(val || "").trim();
-  return s === "Tiếp tục tái ký" || s === "Đề xuất tiếp tục sử dụng";
+  return (
+    s === "Tiếp tục tái ký" ||
+    s === "Tái ký có điều kiện" ||
+    s === "Đề xuất tiếp tục sử dụng"
+  );
 };
 
 const applyVisibility = (data) => {
@@ -95,22 +99,40 @@ const applyVisibility = (data) => {
     current.employee_responded_at || current.employee_intent,
   );
   const employeeAgreed = /đồng\s*ý/i.test(String(current.employee_intent || ""));
+  const roleId = String(currentUser?.role_id || "").trim().toUpperCase();
   const canEvaluate =
-    canManage || hasPermission(user, "contract_renewal.evaluate") || String(user?.role_id || "").toUpperCase() === "MANAGER";
+    canManage ||
+    isDirectManager ||
+    hasPermission("contract_renewal.evaluate", currentUser) ||
+    roleId === "MANAGER";
   const canCbReview =
-    canManage || hasPermission(user, "PAY.RUN_PAYROLL") || String(user?.role_id || "").toUpperCase() === "CB_PAYROLL";
+    canManage ||
+    hasPermission("contract_renewal.review_salary", currentUser) ||
+    hasPermission("PAY.RUN_PAYROLL", currentUser) ||
+    roleId === "CB_PAYROLL";
   const canDirectorApprove =
-    canManage || hasPermission(user, "HR.CONTRACT_SIGN") || String(user?.role_id || "").toUpperCase() === "DIRECTOR";
+    ["DIRECTOR", "SUPER_ADMIN"].includes(roleId) ||
+    hasPermission("contract_renewal.approve", currentUser) ||
+    hasPermission("HR.CONTRACT_SIGN", currentUser);
   const canViewCase = canManage || canEvaluate || canCbReview || canDirectorApprove;
 
   setWorkflowVisibility(data);
   toggle("crCaseDetailSection", hasCase && canViewCase);
   toggle(
     "crManagerEvaluationSection",
-    hasCase && canEvaluate && employeeResponded && step === 5,
+    hasCase && canEvaluate && employeeResponded && String(current.current_stage || "") === "STEP_5_EVALUATION",
   );
-  toggle("crCbProposalSection", hasCase && canCbReview && step >= 7 && step <= 8);
-  toggle("crApprovalProposalSection", hasCase && canDirectorApprove && step >= 8 && step <= 9);
+  toggle("crCbProposalSection", false);
+  toggle("crApprovalProposalSection", false);
+  if (
+    hasCase &&
+    ((canDirectorApprove && String(current.current_stage || "").toUpperCase() === "STEP_12_DIRECTOR_SIGN") ||
+      (canManage &&
+        (String(current.current_stage || "").toUpperCase() === "EMPLOYEE_DECLINED" ||
+          String(current.case_status || "").toUpperCase() === "EMPLOYEE_DECLINED")))
+  ) {
+    toggle("crDraftSection", true);
+  }
   toggle("crProposalHistorySection", hasCase && canViewCase);
   toggle("crIntentPanel", false);
   const intentButton = document.getElementById("crpOpenIntent");
@@ -129,13 +151,7 @@ const applyVisibility = (data) => {
   }
   const proposalButton = document.getElementById("crpOpenProposal");
   if (proposalButton) {
-    proposalButton.hidden = !(
-      canManage &&
-      hasCase &&
-      employeeAgreed &&
-      step >= 5 &&
-      step <= 8
-    );
+    proposalButton.hidden = true;
   }
 };
 
@@ -375,8 +391,18 @@ window.addEventListener("hrm:renewal-response", async () => {
   await loadPage(activeContractId, activePageOptions, { silent: true });
 });
 
-window.addEventListener("hrm:renewal-updated", async () => {
+window.addEventListener("hrm:renewal-updated", async (event) => {
   if (!activeContractId) return;
+  const nextCaseId = Number(event.detail?.caseId || 0);
+  if (nextCaseId > 0) {
+    activePageOptions = { ...activePageOptions, caseId: nextCaseId };
+    if (window.location.hash.includes(`/contract-renewals/${activeContractId}/detail`)) {
+      const nextHash = `#/contract-renewals/${activeContractId}/detail?case=${nextCaseId}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, "", nextHash);
+      }
+    }
+  }
   await loadPage(activeContractId, activePageOptions, { silent: true });
 });
 

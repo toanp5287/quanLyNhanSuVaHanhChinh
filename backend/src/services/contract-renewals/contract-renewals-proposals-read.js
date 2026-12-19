@@ -27,6 +27,9 @@ const PROPOSAL_FIELDS = `
   cr.status AS case_status,
   cr.current_stage,
   cr.proposal_status,
+  cr.approval_status,
+  cr.manager_recommendation,
+  cr.evaluation_snapshot,
   cr.proposed_contract_type,
   DATE_FORMAT(cr.proposed_start_date, '%Y-%m-%d') AS proposed_start_date,
   DATE_FORMAT(cr.proposed_end_date, '%Y-%m-%d') AS proposed_end_date,
@@ -130,7 +133,21 @@ const buildAutoFillProposal = (row) => {
   return autoFill;
 };
 
+const parseJsonSafe = (raw) => {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
+
 const buildProposalAccessClause = (user) => {
+  const actorRole = String(user?.role_id || user?.role || "").trim().toUpperCase();
+  if (["DIRECTOR", "SUPER_ADMIN"].includes(actorRole)) {
+    return { clause: "1 = 1", params: [] };
+  }
   const isHr = isHrRenewalRole(user);
   const managerEmployeeId = parsePositiveInt(user?.employee_id, null);
   const directManagerClause =
@@ -160,6 +177,11 @@ const buildView = (row, eligibility, activeReturn = null, user = null) => {
     null,
   );
   const currentEmployeeId = parsePositiveInt(user?.employee_id, null);
+  const actorRole = String(user?.role_id || user?.role || "").trim().toUpperCase();
+  const isDirector = ["DIRECTOR", "SUPER_ADMIN"].includes(actorRole);
+  const isSelf = Boolean(
+    currentEmployeeId && currentEmployeeId === Number(row.employee_id),
+  );
   const isDirectManager = Boolean(
     currentEmployeeId &&
       directManagerEmployeeId &&
@@ -167,8 +189,12 @@ const buildView = (row, eligibility, activeReturn = null, user = null) => {
       currentEmployeeId !== Number(row.employee_id),
   );
   const canApprove = Boolean(
-    isDirectManager && row.proposal_status === "APPROVAL",
+    isDirector && !isSelf && row.proposal_status === "APPROVAL",
   );
+  const evalSnapshot = parseJsonSafe(row.evaluation_snapshot);
+  const managerRecommendation =
+    row.manager_recommendation || evalSnapshot?.recommendation || null;
+  const conditionalGoals = evalSnapshot?.conditional_goals || null;
   return {
     ...row,
     case_id: Number(row.case_id),
@@ -177,7 +203,14 @@ const buildView = (row, eligibility, activeReturn = null, user = null) => {
     direct_manager_employee_id: directManagerEmployeeId,
     manager_code: row.manager_code || null,
     manager_name: row.manager_name || null,
+    approval_status: row.approval_status || null,
+    manager_recommendation: managerRecommendation,
+    conditional_goals: conditionalGoals,
+    is_special_circumstance: Boolean(evalSnapshot?.is_special_circumstance),
+    special_circumstance_reason: evalSnapshot?.special_circumstance_reason || null,
+    employee_feedback: evalSnapshot?.employee_feedback || null,
     is_direct_manager: isDirectManager,
+    is_director: isDirector,
     can_approve: canApprove,
     proposal: buildProposal(row),
     auto_fill: buildAutoFillProposal(row),

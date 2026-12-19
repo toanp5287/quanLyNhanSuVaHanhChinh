@@ -7,7 +7,10 @@ import {
   runInTransaction,
 } from "./contract-renewals-common.js";
 import { buildBaseConditions } from "./contract-renewals-candidates.js";
-import { appendRenewalReadinessConditions } from "./contract-renewals-eligibility.js";
+import {
+  appendRenewalReadinessConditions,
+  evaluateRenewalEligibility,
+} from "./contract-renewals-eligibility.js";
 
 export const createContractRenewalCase = async (user, body = {}) => {
   const contractId = parsePositiveInt(body.contract_id);
@@ -60,10 +63,30 @@ export const createContractRenewalCase = async (user, body = {}) => {
 
     const contractRow = contractRows[0];
     if (!contractRow) {
-      throw fail(
-        "Hợp đồng không đủ điều kiện tạo hồ sơ tái ký hoặc nằm ngoài phạm vi quản lý",
-        404,
+      const check = await evaluateRenewalEligibility(user, contractId);
+      const specificReason =
+        check?.reasons?.length > 0
+          ? check.reasons.join(" ")
+          : check?.reason ||
+            "Hợp đồng không đủ điều kiện tạo hồ sơ tái ký hoặc nằm ngoài phạm vi quản lý";
+      throw fail(specificReason, check?.open_termination || check?.open_renewal ? 409 : 400);
+    }
+
+    try {
+      const [openTerms] = await connection.query(
+        `SELECT termination_code, status FROM contract_terminations
+          WHERE contract_id = ? AND status NOT IN ('COMPLETED', 'CANCELLED')
+          LIMIT 1`,
+        [contractId],
       );
+      if (openTerms.length) {
+        throw fail(
+          `Hợp đồng đang có phiếu thanh lý ${openTerms[0].termination_code} (${openTerms[0].status}) đang chờ xử lý.`,
+          409,
+        );
+      }
+    } catch (err) {
+      if (err?.status) throw err;
     }
 
     let openCaseRows;

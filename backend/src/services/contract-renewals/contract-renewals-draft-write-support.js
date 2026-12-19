@@ -27,7 +27,13 @@ export const assertDraftEditable = (row) => {
   const status = normalizeText(row.draft_status);
   if (
     status &&
-    !["ASSIGNED", "IN_PROGRESS", "VERSION_SAVED", "RETURNED_FOR_REVIEW"].includes(status)
+    ![
+      "PENDING_ASSIGNMENT",
+      "ASSIGNED",
+      "IN_PROGRESS",
+      "VERSION_SAVED",
+      "RETURNED_FOR_REVIEW",
+    ].includes(status)
   ) {
     throw fail("Hồ sơ không ở trạng thái cho phép soạn thảo.", 409);
   }

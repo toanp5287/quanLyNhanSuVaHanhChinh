@@ -95,6 +95,30 @@ export const markSigningReady = (caseId, payload) =>
 export const recordSignatureReference = (caseId, payload) =>
   postAction(caseId, "signature", payload, "cr-signature");
 
+export const submitDraftToDirector = (caseId, payload) =>
+  postAction(caseId, "submit-director", payload, "cr-submit-director");
+
+export const directorApproveSignRenewal = (caseId, payload) =>
+  postAction(caseId, "director-approve-sign", payload, "cr-director-sign");
+
+export const fetchPendingDirectorRenewals = () =>
+  api.get("/contract-renewals/drafts/pending-director");
+
+export const declineRenewalByEmployee = (caseId, payload) =>
+  api.post(`/contract-renewals/${encodeURIComponent(caseId)}/decline`, payload);
+
+export const createRenewalCounterOffer = (caseId, payload) =>
+  api.post(
+    `/contract-renewals/${encodeURIComponent(caseId)}/counter-offer`,
+    payload,
+  );
+
+export const confirmRenewalExpiry = (caseId, payload = {}) =>
+  api.post(
+    `/contract-renewals/${encodeURIComponent(caseId)}/confirm-expiry`,
+    payload,
+  );
+
 export const completeRenewalSigning = (caseId, payload, file = null) => {
   const idempotencyKey = payload.idempotency_key || key("cr-complete-signing");
   const fields = {

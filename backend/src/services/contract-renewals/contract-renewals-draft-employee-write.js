@@ -8,6 +8,7 @@ import {
   DRAFT_STAGE,
   EMPLOYEE_REVIEW_DECISIONS,
   EMPLOYEE_REVIEW_STAGE,
+  HR_REVIEW_SIGNED_STAGE,
   normalizeDraftDecision,
 } from "./contract-renewals-draft-common.js";
 import {
@@ -31,10 +32,23 @@ import {
   createNotification,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
+import {
+  parseDirectorSignatureData,
+  saveDirectorSignatureFile,
+} from "./contract-renewals-signature-helper.js";
 
 export const recordEmployeeDraftReview = async (user, body) => {
   const input = prepareDraftInput(body);
   const actor = draftActorContext(user, input.caseId);
+  const rawSig = normalizeText(body?.signature_data || body?.signatureData);
+  let savedEmployeeSignature = null;
+  if (rawSig) {
+    const parsed = parseDirectorSignatureData(rawSig);
+    savedEmployeeSignature = await saveDirectorSignatureFile({
+      ...parsed,
+      prefix: `renewal-employee-${input.caseId}`,
+    });
+  }
   const result = await runDraftWrite(
     () =>
       runInTransaction(async (connection) => {
@@ -105,6 +119,120 @@ export const recordEmployeeDraftReview = async (user, body) => {
           }
         }
 
+        if (row.new_contract_id) {
+          const newContractId = Number(row.new_contract_id);
+          await connection.query(
+            `UPDATE contracts
+                SET approval_status = ?,
+                    employee_signed_at = CASE WHEN ? = 'EMPLOYEE_SIGNED' THEN COALESCE(employee_signed_at, NOW()) ELSE employee_signed_at END,
+                    signed_by_employee_id = CASE WHEN ? = 'EMPLOYEE_SIGNED' THEN COALESCE(signed_by_employee_id, ?) ELSE signed_by_employee_id END,
+                    signed_by_employee_name = CASE WHEN ? = 'EMPLOYEE_SIGNED' THEN COALESCE(signed_by_employee_name, ?) ELSE signed_by_employee_name END
+              WHERE id = ?
+                AND COALESCE(approval_status, 'DRAFT') IN ('DRAFT', 'PENDING_EMPLOYEE_SIGN', 'EMPLOYEE_REVISION_REQUESTED')`,
+            [
+              agreed ? "EMPLOYEE_SIGNED" : "EMPLOYEE_REVISION_REQUESTED",
+              agreed ? "EMPLOYEE_SIGNED" : "EMPLOYEE_REVISION_REQUESTED",
+              agreed ? "EMPLOYEE_SIGNED" : "EMPLOYEE_REVISION_REQUESTED",
+              Number(row.employee_id),
+              agreed ? "EMPLOYEE_SIGNED" : "EMPLOYEE_REVISION_REQUESTED",
+              row.employee_name || user?.full_name || "Nhân viên",
+              newContractId,
+            ],
+          );
+          if (agreed) {
+            const [[existingEmpSig]] = await connection.query(
+              `SELECT id FROM contract_signatures
+                WHERE contract_id = ?
+                  AND (signer_party = 'EMPLOYEE' OR UPPER(COALESCE(signer_role, '')) = 'EMPLOYEE')
+                  AND result IN ('SUCCESS', 'SIGNED')
+                LIMIT 1`,
+              [newContractId],
+            );
+            if (!existingEmpSig) {
+              const [[contractMeta]] = await connection.query(
+                "SELECT contract_code FROM contracts WHERE id = ? LIMIT 1",
+                [newContractId],
+              );
+              const [[latestFile]] = await connection.query(
+                `SELECT id, version_no, file_path, file_name, mime_type, file_size
+                   FROM contract_files
+                  WHERE contract_id = ? OR renewal_case_id = ?
+                  ORDER BY version_no DESC, id DESC
+                  LIMIT 1`,
+                [newContractId, input.caseId],
+              );
+              const [[hasPartyCol]] = await connection.query(
+                `SELECT COUNT(*) AS cnt FROM information_schema.COLUMNS
+                  WHERE TABLE_SCHEMA = DATABASE()
+                    AND TABLE_NAME = 'contract_signatures'
+                    AND COLUMN_NAME = 'signer_party'`,
+              );
+              const includeParty = Number(hasPartyCol?.cnt || 0) > 0;
+              await connection
+                .query(
+                  `INSERT INTO contract_signatures
+                     (contract_id, contract_code, employee_id, submission_id, file_id, version_no,
+                      signer_id, signer_role, ${includeParty ? "signer_party, " : ""}signer_name, signed_at, result, signature_method,
+                      official_file_path, official_file_name, mime_type, file_size)
+                   VALUES (?, ?, ?, 0, ?, ?, ?, 'EMPLOYEE', ${includeParty ? "'EMPLOYEE', " : ""}?, NOW(), 'SUCCESS', 'RENEWAL_E_SIGN', ?, ?, ?, ?)`,
+                  [
+                    newContractId,
+                    contractMeta?.contract_code || row.contract_code,
+                    Number(row.employee_id),
+                    Number(latestFile?.id || 0),
+                    Number(latestFile?.version_no || 1),
+                    Number(row.employee_id),
+                    row.employee_name || user?.full_name || "Nhân viên",
+                    latestFile?.file_path || savedEmployeeSignature?.relativePath || "",
+                    latestFile?.file_name ||
+                      savedEmployeeSignature?.fileName ||
+                      `${contractMeta?.contract_code || row.contract_code}.pdf`,
+                    latestFile?.mime_type || (savedEmployeeSignature ? "image/png" : "application/pdf"),
+                    Number(latestFile?.file_size || 0),
+                  ],
+                )
+                .catch(() => {});
+            }
+            await connection
+              .query(
+                `INSERT INTO contract_approval_logs
+                  (contract_id, contract_source, actor_id, action, note)
+                 VALUES (?, 'CONTRACT', ?, 'EMPLOYEE_SIGN', ?)`,
+                [
+                  newContractId,
+                  Number(row.employee_id),
+                  `Nhân viên ${row.employee_name || ""} đã ký xác nhận hợp đồng tái ký ${row.case_code || ""}.`,
+                ],
+              )
+              .catch(() => {});
+          } else {
+            await connection
+              .query(
+                `INSERT INTO contract_approval_logs
+                  (contract_id, contract_source, actor_id, action, note)
+                 VALUES (?, 'CONTRACT', ?, 'EMPLOYEE_REVISION_REQUEST', ?)`,
+                [
+                  newContractId,
+                  Number(row.employee_id),
+                  decision.reason || "Nhân viên đề nghị chỉnh sửa hợp đồng tái ký.",
+                ],
+              )
+              .catch(() => {});
+          }
+        }
+
+        if (agreed && recipient?.user_id) {
+          await upsertAssignment(connection, {
+            caseId: input.caseId,
+            stageCode: HR_REVIEW_SIGNED_STAGE,
+            assigneeUserId: recipient.user_id,
+            assigneeEmployeeId: recipient.employee_id || null,
+            assignedByUserId: actor.actorUserId,
+            note: "Nhân viên đã ký xác nhận hợp đồng mới — chờ HR tiếp nhận và trình Giám đốc.",
+            current: true,
+          });
+        }
+
         await connection.query(
           `UPDATE contract_renewals
               SET employee_review_status = ?,
@@ -119,8 +247,8 @@ export const recordEmployeeDraftReview = async (user, body) => {
             reviewStatus,
             decision.reason || null,
             draftStatus,
-            agreed ? "PENDING_ASSIGNMENT" : null,
-            agreed ? "STEP_11_SIGNING" : DRAFT_STAGE,
+            agreed ? "SIGNED_EMPLOYEE" : null,
+            agreed ? HR_REVIEW_SIGNED_STAGE : DRAFT_STAGE,
             recipient?.user_id ? Number(recipient.user_id) : null,
             actor.actorUserId,
             input.caseId,
@@ -146,6 +274,9 @@ export const recordEmployeeDraftReview = async (user, body) => {
           decision: decision.decision,
           employee_review_status: reviewStatus,
           draft_status: draftStatus,
+          ...(savedEmployeeSignature
+            ? { signature_file_path: savedEmployeeSignature.relativePath }
+            : {}),
         };
 
         await insertDraftLog(connection, {
@@ -186,12 +317,12 @@ export const recordEmployeeDraftReview = async (user, body) => {
               ? `Nhân viên đã đồng ý hợp đồng mới (${row.case_code})`
               : `Nhân viên đề nghị chỉnh sửa hợp đồng (${row.case_code})`,
             message: agreed
-              ? `${row.employee_name || "Nhân viên"} đã xem và đồng ý với nội dung hợp đồng mới ${row.case_code}. HR có thể hoàn tất ký kết & lưu trữ.`
+              ? `${row.employee_name || "Nhân viên"} đã xem và xác nhận đồng ý hợp đồng mới ${row.case_code}. HR có thể kiểm tra và trình Giám đốc ký chốt & lưu trữ.`
               : `${row.employee_name || "Nhân viên"} đề nghị chỉnh sửa hợp đồng ${row.case_code}: ${decision.reason}`,
             priority: "HIGH",
             display_mode: "MODAL",
             require_action: 1,
-            action_label: agreed ? "Hoàn tất ký & lưu trữ" : "Cập nhật hợp đồng",
+            action_label: agreed ? "Trình Giám đốc / Hoàn tất ký" : "Cập nhật hợp đồng",
             action_url: `#/tai-ky-hop-dong/chi-tiet/${row.old_contract_id}`,
             target_type: "CONTRACT_RENEWAL",
             target_id: input.caseId,

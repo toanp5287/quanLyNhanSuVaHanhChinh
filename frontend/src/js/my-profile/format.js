@@ -57,21 +57,8 @@ export const statusBadge = (map, value) => {
 export const emptyRow = (colspan) =>
   `<tr><td class="px-space-sm py-4 text-center text-on-surface-variant" colspan="${colspan}">Chưa có dữ liệu</td></tr>`;
 
-export const showToast = (message, type = "success") => {
-  document.getElementById("hrmToast")?.remove();
-
-  const toast = document.createElement("div");
-  toast.id = "hrmToast";
-  toast.className = `fixed bottom-5 right-5 z-[200] max-w-sm rounded-lg px-4 py-3 font-body-sm text-body-sm shadow-lg ${
-    type === "error"
-      ? "bg-error text-on-error"
-      : "bg-inverse-surface text-inverse-on-surface"
-  }`;
-  toast.textContent = message;
-  document.body.appendChild(toast);
-
-  window.setTimeout(() => toast.remove(), 2800);
-};
+export const showToast = (message, type = "success") =>
+  window.showToast?.(message, type);
 
 export const showNotice = (message) => {
   const notice = document.getElementById("profileNotice");

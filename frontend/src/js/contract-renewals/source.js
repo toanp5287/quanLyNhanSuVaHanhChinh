@@ -71,23 +71,24 @@ export const setWorkflowVisibility = (data) => {
   const stageCode = String(currentCase.current_stage || "");
   const stepMatch = stageCode.match(/STEP_(\d+)/);
   const stepNum = stepMatch ? Number(stepMatch[1]) : 0;
-  const atEvaluationStage = stageCode.startsWith("STEP_5");
+  const atEvaluationStage = stageCode === "STEP_5_EVALUATION";
+  const waitingConditionConfirm =
+    stageCode === "STEP_5B_CONDITION_CONFIRM" ||
+    stageCode === "STEP_5B_CONDITION_DISPUTED";
   const evaluationReady = hasCase && employeeResponded && atEvaluationStage;
-  const proposalReady =
-    hasCase &&
-    employeeAgreed &&
-    stepNum >= 5 &&
-    stepNum <= 8;
-  const managerContinue = ["Tiếp tục tái ký", "Đề xuất tiếp tục sử dụng"].includes(
-    String(currentCase.manager_recommendation || "").trim(),
-  );
+  const managerContinue = [
+    "Tiếp tục tái ký",
+    "Tái ký có điều kiện",
+    "Đề xuất tiếp tục sử dụng",
+  ].includes(String(currentCase.manager_recommendation || "").trim());
   const draftReady =
-    proposal.approval_status === "APPROVED" ||
-    Boolean(proposal.draft_status) ||
-    stepNum >= 9 ||
-    (employeeAgreed && managerContinue);
+    !waitingConditionConfirm &&
+    (stageCode === "STEP_9_DRAFTING" ||
+      stepNum >= 9 ||
+      Boolean(proposal.draft_status) ||
+      (employeeAgreed && managerContinue));
   togglePanel("crEvaluationPanel", canManage && evaluationReady);
-  togglePanel("crProposalPanel", canManage && proposalReady);
+  togglePanel("crProposalPanel", false);
   togglePanel("crDraftSection", canManage && draftReady);
 };
 
@@ -113,7 +114,7 @@ export const closeSourcePanel = () => {
 export const openSourcePanel = async (item, mode = "view") => {
   const contract = item?.contract || {};
   if (!contract.id) {
-    window.alert("Không tìm thấy thông tin hợp đồng cần xem.");
+    window.showToast?.("Không tìm thấy thông tin hợp đồng cần xem.", "warning");
     return;
   }
   const panel = document.getElementById("crSourcePanel");

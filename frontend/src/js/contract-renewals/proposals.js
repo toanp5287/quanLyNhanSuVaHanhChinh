@@ -77,12 +77,20 @@ const renderRows = () => {
   body.innerHTML = uiState.cases
     .map((item) => {
       const proposal = item.proposal || {};
+      const isConditional = item.manager_recommendation === "Tái ký có điều kiện";
+      const conditionalBadge = isConditional
+        ? `<span class="px-2 py-0.5 rounded-full text-label-sm font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">Tái ký có điều kiện</span>`
+        : "";
+      const conditionalBox = item.conditional_goals
+        ? `<div class="mt-1.5 rounded border border-amber-400/40 bg-amber-500/10 px-2.5 py-1.5 text-label-sm text-on-surface"><strong class="text-amber-700 dark:text-amber-300">Mục tiêu / KPI cải thiện:</strong> ${esc(item.conditional_goals)}</div>`
+        : "";
       return `<div class="px-3 py-space-sm border-b border-surface-variant last:border-b-0" data-case-id="${esc(item.case_id)}">
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-2">
-          <div class="font-label-md text-label-md text-on-surface">${esc(item.case_code || "-")} · ${esc(item.employee_name || "-")} (${esc(item.employee_code || "-")})</div>
+          <div class="font-label-md text-label-md text-on-surface flex flex-wrap items-center gap-2">${esc(item.case_code || "-")} · ${esc(item.employee_name || "-")} (${esc(item.employee_code || "-")}) ${conditionalBadge}</div>
           <span class="px-2 py-0.5 rounded text-label-sm ${statusClass(item)}">${esc(statusBadge(item))}</span>
         </div>
         <div class="mt-1 text-label-sm text-on-surface-variant">Hợp đồng ${esc(item.contract_code || "-")} · ${esc(item.contract_type || "-")} · Hết hạn ${fmtDate(item.contract_end_date)} · Lương hiện tại ${fmtMoney(item.signed_salary)}</div>
+        ${conditionalBox}
         <div class="mt-1 text-label-sm text-on-surface-variant">${proposal.proposal_status ? `Cập nhật ${esc(proposal.updated_at || "-")} · ` : ""}${esc(item.eligibility?.reason || "Đủ điều kiện HR lập đề xuất.")}</div>
         <div class="mt-2 flex gap-2">
           <button type="button" class="proposal-open px-2 py-1 rounded border border-surface-variant text-label-sm" data-proposal-action="open" data-id="${esc(item.case_id)}">${proposal.proposal_status ? "Xem / chỉnh sửa" : "Lập đề xuất"}</button>
@@ -132,10 +140,11 @@ const fillForm = (detail) => {
   });
   const meta = document.getElementById("crProposalMeta");
   if (meta) {
-    meta.textContent = [
+    const metaText = [
       `Hồ sơ: ${detail.case_code || "-"}`,
       `Nhân viên: ${detail.employee_name || "-"} (${detail.employee_code || "-"})`,
       `Hợp đồng cũ: ${detail.contract_code || "-"} · ${fmtMoney(detail.signed_salary)}`,
+      `Đánh giá QL: ${detail.manager_recommendation || "-"}`,
       `Trạng thái: ${proposal.status_label || "Chưa lập"}`,
       detail.active_return
         ? `Bổ sung: ${detail.active_return.reason || "Theo yêu cầu"} (${detail.active_return.action_code || "-"})`
@@ -143,6 +152,17 @@ const fillForm = (detail) => {
     ]
       .filter(Boolean)
       .join(" · ");
+    const isConditional = detail.manager_recommendation === "Tái ký có điều kiện";
+    meta.innerHTML = `
+      <div>${esc(metaText)}</div>
+      ${
+        isConditional || detail.conditional_goals
+          ? `<div class="mt-2 rounded border border-amber-400/50 bg-amber-500/10 px-2.5 py-2 text-body-sm text-on-surface">
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-label-sm font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-300 mr-2">Tái ký có điều kiện</span>
+              ${detail.conditional_goals ? `<span><strong>Mục tiêu / KPI cải thiện:</strong> ${esc(detail.conditional_goals)}</span>` : ""}
+            </div>`
+          : ""
+      }`;
   }
   const save = document.getElementById("crProposalSave");
   const submit = document.getElementById("crProposalSubmit");

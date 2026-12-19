@@ -6,18 +6,38 @@ import {
   isIndefiniteContractType,
   isSchemaMissingError,
 } from "./contract-renewals-common.js";
+import {
+  buildContractTypeFilterSql,
+  expiringThresholdDaysSql,
+  isTimeLimitedSql,
+} from "../contracts/contract-lifecycle-rules.js";
 import { appendRenewalReadinessConditions } from "./contract-renewals-eligibility.js";
+import { ensureDeclineSchema } from "./contract-renewals-decline.service.js";
 
 export const buildBaseConditions = (user, filters) => {
   const scope = buildScopeClause(user);
   const conditions = [scope.clause];
   const params = [...scope.params];
 
-  conditions.push(isFixedTermSql("c"));
-  conditions.push("LOWER(c.contract_type) NOT IN ('probation', 'indefinite')");
-  conditions.push("LOWER(c.contract_type) NOT LIKE '%không xác định thời hạn%'");
+  // Cho phép đủ 7/8 loại hợp đồng có thời hạn (chỉ loại trừ Không xác định thời hạn)
+  conditions.push(isTimeLimitedSql("c"));
+
   if (filters.status === "ALL") {
+    conditions.push("c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')");
+  } else if (filters.status === "EMPLOYEE_DECLINED") {
+    conditions.push("c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')");
+    conditions.push(
+      `EXISTS (
+         SELECT 1 FROM contract_renewals cr_dec
+          WHERE cr_dec.old_contract_id = c.id
+            AND cr_dec.is_open = 1
+            AND (cr_dec.status = 'EMPLOYEE_DECLINED' OR cr_dec.employee_review_status = 'EMPLOYEE_DECLINED')
+       )`,
+    );
+  } else if (filters.status === "EXPIRING_SOON") {
     conditions.push("c.status IN ('ACTIVE', 'EXPIRING_SOON')");
+  } else if (filters.status === "EXPIRED") {
+    conditions.push("c.status IN ('ACTIVE', 'EXPIRING_SOON', 'EXPIRED')");
   } else {
     conditions.push("c.status = ?");
     params.push(filters.status);
@@ -29,8 +49,11 @@ export const buildBaseConditions = (user, filters) => {
   }
 
   if (filters.contractType && !isIndefiniteContractType(filters.contractType)) {
-    conditions.push("c.contract_type = ?");
-    params.push(filters.contractType);
+    const typeFilter = buildContractTypeFilterSql(filters.contractType, "c");
+    if (typeFilter) {
+      conditions.push(typeFilter.sql);
+      params.push(...typeFilter.params);
+    }
   }
 
   if (filters.keyword) {
@@ -42,11 +65,15 @@ export const buildBaseConditions = (user, filters) => {
   }
 
   const asOfExpr = filters.asOfDate ? "DATE(?)" : "CURDATE()";
-  if (filters.asOfDate) params.push(filters.asOfDate, filters.asOfDate);
-  conditions.push(
-    `c.end_date BETWEEN ${asOfExpr} AND DATE_ADD(${asOfExpr}, INTERVAL ? DAY)`,
-  );
-  params.push(filters.expiringWithinDays);
+  if (filters.asOfDate) params.push(filters.asOfDate);
+  if (filters.status === "EXPIRED") {
+    conditions.push(`c.end_date < ${asOfExpr}`);
+  } else {
+    conditions.push(
+      `DATEDIFF(c.end_date, ${asOfExpr}) <= GREATEST(${expiringThresholdDaysSql("c")}, ?)`,
+    );
+    params.push(Number(filters.expiringWithinDays || 0));
+  }
 
   return {
     conditions,
@@ -87,9 +114,11 @@ const CANDIDATE_SELECT = `
   LEFT JOIN employees mgr ON mgr.id = e.manager_id
   LEFT JOIN departments d ON d.id = e.department_id
   LEFT JOIN positions p ON p.id = e.position_id
+  LEFT JOIN contract_renewals cr_pri ON cr_pri.old_contract_id = c.id AND cr_pri.is_open = 1
 `;
 
 export const getContractRenewalCandidates = async (user, filters) => {
+  await ensureDeclineSchema();
   const { conditions, params, asOfExpr, selectAsOfParams } = buildBaseConditions(
     user,
     filters,
@@ -114,6 +143,7 @@ export const getContractRenewalCandidates = async (user, filters) => {
     ${selectSql}
     ${whereClause}
     ORDER BY
+      (COALESCE(cr_pri.status, '') = 'EMPLOYEE_DECLINED' OR COALESCE(cr_pri.employee_review_status, '') = 'EMPLOYEE_DECLINED') DESC,
       c.end_date ASC,
       FIELD(c.status, 'EXPIRING_SOON', 'ACTIVE'),
       e.employee_code ASC,
@@ -166,6 +196,10 @@ export const getContractRenewalCandidates = async (user, filters) => {
            old_contract_id,
            status,
            current_stage,
+           employee_review_status,
+           decline_reason,
+           DATE_FORMAT(declined_at, '%Y-%m-%d %H:%i:%s') AS declined_at,
+           COALESCE(renewal_round, 1) AS renewal_round,
            DATE_FORMAT(response_due_at, '%Y-%m-%d %H:%i') AS response_due_at,
            employee_intent,
            employee_intent_note,
@@ -182,6 +216,10 @@ export const getContractRenewalCandidates = async (user, filters) => {
             case_code: row.case_code,
             status: row.status,
             current_stage: row.current_stage,
+            employee_review_status: row.employee_review_status || null,
+            decline_reason: row.decline_reason || null,
+            declined_at: row.declined_at || null,
+            renewal_round: Number(row.renewal_round || 1),
             response_due_at: row.response_due_at,
             employee_intent: row.employee_intent || null,
             employee_intent_note: row.employee_intent_note || null,

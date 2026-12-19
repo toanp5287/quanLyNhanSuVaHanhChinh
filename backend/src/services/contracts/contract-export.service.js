@@ -1,9 +1,12 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import {
   AlignmentType,
   BorderStyle,
   Document as DocxDocument,
+  ImageRun,
   Packer,
   Paragraph,
   Table,
@@ -15,6 +18,65 @@ import {
 import { db } from "../../config/database.js";
 import { getContractAccessContext } from "./contracts.service.js";
 import { buildFileName, validateGeneratedFile } from "../documents/documentRendering.service.js";
+
+const __exportFilename = fileURLToPath(import.meta.url);
+const __exportDirname = path.dirname(__exportFilename);
+const UPLOADS_ROOT = path.resolve(__exportDirname, "../../../../uploads");
+const PROJECT_ROOT = path.resolve(__exportDirname, "../../../..");
+
+const parseSignatureDataUrl = (rawData) => {
+  const value = String(rawData || "").trim();
+  const match = value.match(/^data:image\/(png|jpeg|jpg);base64,([A-Za-z0-9+/=\s]+)$/i);
+  if (!match) return null;
+  const kind = match[1].toLowerCase() === "png" ? "png" : "jpg";
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
+  if (!buffer.length) return null;
+  return {
+    buffer,
+    type: kind,
+    mimeType: kind === "png" ? "image/png" : "image/jpeg",
+    dataUrl: `data:${kind === "png" ? "image/png" : "image/jpeg"};base64,${buffer.toString("base64")}`,
+  };
+};
+
+const readSignatureImageFromPath = (rawPath) => {
+  const value = String(rawPath || "").trim();
+  if (!value || !/\.(png|jpe?g)$/i.test(value)) return null;
+  const normalized = value.replace(/\\/g, "/").replace(/^\/+/, "");
+  const candidates = [
+    path.isAbsolute(value) ? value : null,
+    path.join(UPLOADS_ROOT, normalized.replace(/^uploads\//i, "")),
+    path.join(PROJECT_ROOT, normalized),
+  ].filter(Boolean);
+  for (const filePath of candidates) {
+    try {
+      if (!existsSync(filePath)) continue;
+      const buffer = readFileSync(filePath);
+      if (!buffer.length) continue;
+      const kind = /\.png$/i.test(filePath) ? "png" : "jpg";
+      const mimeType = kind === "png" ? "image/png" : "image/jpeg";
+      return {
+        buffer,
+        type: kind,
+        mimeType,
+        dataUrl: `data:${mimeType};base64,${buffer.toString("base64")}`,
+      };
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+};
+
+const safeParseJson = (raw) => {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+};
 
 const FONT_NAME = "Times New Roman";
 const FONT_SIZE_BODY = 26; // 13pt in half-points
@@ -257,7 +319,11 @@ const loadContractExportData = async (contractId) => {
        c.status AS contract_status,
        c.approval_status,
        DATE_FORMAT(c.signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
+       DATE_FORMAT(c.employee_signed_at, '%Y-%m-%d %H:%i:%s') AS employee_signed_at,
+       c.approver_id,
+       c.signed_by_company_user_id,
        c.signed_by_company_name,
+       c.signed_by_employee_id,
        c.signed_by_employee_name,
        c.note AS contract_note,
        c.previous_contract_id,
@@ -267,6 +333,7 @@ const loadContractExportData = async (contractId) => {
        DATE_FORMAT(prev_c.end_date, '%Y-%m-%d') AS previous_end_date,
        cr.case_code AS renewal_case_code,
        cr.proposed_job_title,
+       cr.approved_by_user_id AS renewal_approved_by_user_id,
        DATE_FORMAT(cr.approved_at, '%Y-%m-%d %H:%i:%s') AS renewal_approved_at,
        COALESCE(appr_e.full_name, appr_u.username) AS renewal_approved_by_name,
        e.id AS employee_id,
@@ -316,7 +383,8 @@ const loadContractExportData = async (contractId) => {
 
   const [signatureRows] = await db
     .query(
-      `SELECT signer_name, signature_method, result,
+      `SELECT signer_id, signer_role, signer_party, signer_name, signature_method, result,
+              official_file_path,
               DATE_FORMAT(signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at
          FROM contract_signatures
         WHERE contract_id = ?
@@ -325,11 +393,138 @@ const loadContractExportData = async (contractId) => {
     )
     .catch(() => [[]]);
 
+  const sigList = signatureRows || [];
+  const companySigRow =
+    sigList.find(
+      (s) =>
+        normalizeText(s.signer_party).toUpperCase() === "COMPANY" ||
+        normalizeText(s.signer_role).toUpperCase() === "DIRECTOR",
+    ) || null;
+  const employeeSigRow =
+    sigList.find(
+      (s) =>
+        normalizeText(s.signer_party).toUpperCase() === "EMPLOYEE" ||
+        normalizeText(s.signer_role).toUpperCase() === "EMPLOYEE",
+    ) || null;
+
+  let companySignatureImage = null;
+  let employeeSignatureImage = null;
+
+  if (row.renewal_case_id) {
+    const [renewalLogs] = await db
+      .query(
+        `SELECT action_code, payload_after
+           FROM contract_renewal_logs
+          WHERE renewal_case_id = ?
+            AND action_code IN ('STEP_12_RENEWAL_COMPLETED', 'STEP_8_APPROVED', 'STEP_10_EMPLOYEE_REVIEWED')
+          ORDER BY id DESC`,
+        [Number(row.renewal_case_id)],
+      )
+      .catch(() => [[]]);
+    for (const log of renewalLogs || []) {
+      const payload = safeParseJson(log.payload_after);
+      const sigPath = payload?.signature_file_path || payload?.response?.signature_file_path;
+      if (!sigPath) continue;
+      if (
+        !companySignatureImage &&
+        ["STEP_12_RENEWAL_COMPLETED", "STEP_8_APPROVED"].includes(log.action_code)
+      ) {
+        companySignatureImage = readSignatureImageFromPath(sigPath);
+      }
+      if (!employeeSignatureImage && log.action_code === "STEP_10_EMPLOYEE_REVIEWED") {
+        employeeSignatureImage = readSignatureImageFromPath(sigPath);
+      }
+    }
+  }
+
+  if (!companySignatureImage && companySigRow?.official_file_path) {
+    companySignatureImage = readSignatureImageFromPath(companySigRow.official_file_path);
+  }
+  if (!employeeSignatureImage && employeeSigRow?.official_file_path) {
+    employeeSignatureImage = readSignatureImageFromPath(employeeSigRow.official_file_path);
+  }
+
+  if (!companySignatureImage) {
+    const companyIds = [
+      row.signed_by_company_user_id,
+      row.renewal_approved_by_user_id,
+      companySigRow?.signer_id,
+      row.approver_id,
+    ]
+      .map((v) => Number(v))
+      .filter((v) => Number.isInteger(v) && v > 0);
+    if (companyIds.length) {
+      const ph = companyIds.map(() => "?").join(", ");
+      const [userSigs] = await db
+        .query(
+          `SELECT us.signature_data
+             FROM user_signatures us
+             INNER JOIN users u ON u.id = us.user_id
+            WHERE u.id IN (${ph}) OR u.employee_id IN (${ph})
+            ORDER BY us.updated_at DESC
+            LIMIT 1`,
+          [...companyIds, ...companyIds],
+        )
+        .catch(() => [[]]);
+      if (userSigs?.[0]?.signature_data) {
+        companySignatureImage = parseSignatureDataUrl(userSigs[0].signature_data);
+      }
+    }
+    if (!companySignatureImage) {
+      const [dirSigs] = await db
+        .query(
+          `SELECT us.signature_data
+             FROM user_signatures us
+             INNER JOIN users u ON u.id = us.user_id
+            WHERE u.is_active = 1 AND UPPER(u.role_id) = 'DIRECTOR'
+            ORDER BY us.updated_at DESC
+            LIMIT 1`,
+        )
+        .catch(() => [[]]);
+      if (dirSigs?.[0]?.signature_data) {
+        companySignatureImage = parseSignatureDataUrl(dirSigs[0].signature_data);
+      }
+    }
+  }
+
+  if (!employeeSignatureImage && Number(row.employee_id) > 0) {
+    const [empSigs] = await db
+      .query(
+        `SELECT us.signature_data
+           FROM user_signatures us
+           INNER JOIN users u ON u.id = us.user_id
+          WHERE u.employee_id = ?
+          ORDER BY us.updated_at DESC
+          LIMIT 1`,
+        [Number(row.employee_id)],
+      )
+      .catch(() => [[]]);
+    if (empSigs?.[0]?.signature_data) {
+      employeeSignatureImage = parseSignatureDataUrl(empSigs[0].signature_data);
+    }
+  }
+
   const company = await loadCompanyProfile();
-  return { row, company, signatures: signatureRows || [] };
+  return {
+    row,
+    company,
+    signatures: sigList,
+    companySigRow,
+    employeeSigRow,
+    companySignatureImage,
+    employeeSignatureImage,
+  };
 };
 
-const buildContractModel = ({ row, company, signatures }) => {
+const buildContractModel = ({
+  row,
+  company,
+  signatures,
+  companySigRow = null,
+  employeeSigRow = null,
+  companySignatureImage = null,
+  employeeSignatureImage = null,
+}) => {
   const typeKey = normalizeText(row.contract_type).toUpperCase();
   const typeInfo = CONTRACT_TYPE_INFO[typeKey] || {
     title: "HỢP ĐỒNG LAO ĐỘNG",
@@ -417,38 +612,40 @@ const buildContractModel = ({ row, company, signatures }) => {
         ? `Số TK ${normalizeText(row.bank_account)}`
         : "Tài khoản ngân hàng cá nhân do Người lao động đăng ký với phòng Kế toán";
 
-  const latestSignature = signatures[0] || null;
+  const latestSignature = companySigRow || signatures[0] || null;
   const contractStatus = normalizeText(row.contract_status).toUpperCase();
   const approvalStatus = normalizeText(row.approval_status).toUpperCase();
   const companyApproved = Boolean(
-    latestSignature ||
+    companySigRow ||
       ["APPROVED", "SIGNED"].includes(approvalStatus) ||
       ["ACTIVE", "EXPIRING_SOON", "EXPIRED", "SIGNED", "TERMINATED"].includes(contractStatus) ||
       normalizeText(row.signed_by_company_name) ||
       normalizeText(row.renewal_approved_at),
   );
   const employeeApproved = Boolean(
-    approvalStatus === "SIGNED" ||
+    employeeSigRow ||
+      ["EMPLOYEE_SIGNED", "SIGNED"].includes(approvalStatus) ||
       ["ACTIVE", "EXPIRING_SOON", "EXPIRED", "SIGNED", "TERMINATED"].includes(contractStatus) ||
-      normalizeText(row.signed_by_employee_name),
+      normalizeText(row.signed_by_employee_name) ||
+      normalizeText(row.employee_signed_at),
   );
   const companySignerName =
     normalizeText(row.signed_by_company_name) ||
-    normalizeText(latestSignature?.signer_name) ||
+    normalizeText(companySigRow?.signer_name) ||
     normalizeText(row.renewal_approved_by_name) ||
     company.representative_name;
-  const companyApprovedDate = isRenewal
-    ? formatDateVn(
-        latestSignature?.signed_at ||
-          row.signed_at ||
-          row.renewal_approved_at ||
-          row.effective_date ||
-          row.start_date,
-      )
-    : formatDateVn(oldContractDateBase);
-  const employeeApprovedDate = isRenewal
-    ? formatDateVn(row.signed_at || row.effective_date || row.start_date)
-    : formatDateVn(oldContractDateBase);
+  const companyApprovedDate = formatDateVn(
+    companySigRow?.signed_at ||
+      row.signed_at ||
+      row.renewal_approved_at ||
+      (isRenewal ? row.effective_date || row.start_date : oldContractDateBase),
+  );
+  const employeeApprovedDate = formatDateVn(
+    employeeSigRow?.signed_at ||
+      row.employee_signed_at ||
+      row.signed_at ||
+      (isRenewal ? row.effective_date || row.start_date : oldContractDateBase),
+  );
 
   return {
     contractId: Number(row.contract_id),
@@ -502,6 +699,8 @@ const buildContractModel = ({ row, company, signatures }) => {
       companySignerName,
       companyApprovedDate,
       employeeApprovedDate,
+      companySignatureImage,
+      employeeSignatureImage,
     },
   };
 };
@@ -672,19 +871,48 @@ const buildDocxBuffer = async (m) => {
       : [para([], { after: 120 })]),
   ];
 
+  const buildDocxSignatureNodes = (sigImage, captionText, colorHex) => [
+    para(
+      [
+        new ImageRun({
+          data: sigImage.buffer,
+          transformation: { width: 150, height: 60 },
+          type: sigImage.type === "jpg" ? "jpg" : "png",
+        }),
+      ],
+      { alignment: AlignmentType.CENTER, before: 60, after: 40 },
+    ),
+    para(
+      [
+        run(captionText, {
+          italics: true,
+          size: 18,
+          color: colorHex,
+        }),
+      ],
+      { alignment: AlignmentType.CENTER, after: 80 },
+    ),
+  ];
+
   const companyStampNodes = stamp.companyApproved
-    ? m.isRenewal
-      ? [
-          para([], { after: 60 }),
-          buildDocxStampBox(
-            "ĐÃ DUYỆT",
-            `Ngày duyệt: ${stamp.companyApprovedDate}`,
-            "B91C1C",
-            "FEF2F2",
-          ),
-          para([], { after: 80 }),
-        ]
-      : buildOldContractApprovedNodes(stamp.companyApprovedDate)
+    ? stamp.companySignatureImage?.buffer
+      ? buildDocxSignatureNodes(
+          stamp.companySignatureImage,
+          `Đã ký duyệt ngày ${stamp.companyApprovedDate}`,
+          "B91C1C",
+        )
+      : m.isRenewal
+        ? [
+            para([], { after: 60 }),
+            buildDocxStampBox(
+              "ĐÃ KÝ DUYỆT",
+              `Ngày duyệt: ${stamp.companyApprovedDate}`,
+              "B91C1C",
+              "FEF2F2",
+            ),
+            para([], { after: 80 }),
+          ]
+        : buildOldContractApprovedNodes(stamp.companyApprovedDate)
     : [
         para([run("(Chờ phê duyệt / Ký xác nhận)", { italics: true, size: FONT_SIZE_SMALL })], {
           alignment: AlignmentType.CENTER,
@@ -693,18 +921,24 @@ const buildDocxBuffer = async (m) => {
       ];
 
   const employeeStampNodes = stamp.employeeApproved
-    ? m.isRenewal
-      ? [
-          para([], { after: 60 }),
-          buildDocxStampBox(
-            "ĐÃ DUYỆT",
-            `Xác nhận ngày: ${stamp.employeeApprovedDate}`,
-            "047857",
-            "ECFDF5",
-          ),
-          para([], { after: 80 }),
-        ]
-      : buildOldContractApprovedNodes(stamp.employeeApprovedDate)
+    ? stamp.employeeSignatureImage?.buffer
+      ? buildDocxSignatureNodes(
+          stamp.employeeSignatureImage,
+          `Đã ký xác nhận ngày ${stamp.employeeApprovedDate}`,
+          "047857",
+        )
+      : m.isRenewal
+        ? [
+            para([], { after: 60 }),
+            buildDocxStampBox(
+              "ĐÃ KÝ XÁC NHẬN",
+              `Xác nhận ngày: ${stamp.employeeApprovedDate}`,
+              "047857",
+              "ECFDF5",
+            ),
+            para([], { after: 80 }),
+          ]
+        : buildOldContractApprovedNodes(stamp.employeeApprovedDate)
     : [
         para([run("(Chờ người lao động xác nhận)", { italics: true, size: FONT_SIZE_SMALL })], {
           alignment: AlignmentType.CENTER,
@@ -979,21 +1213,38 @@ const buildContractHtml = (m) => {
   const stamp = m.approvalStamp || {};
   const oldApprovedHtml = (dateText) =>
     `<div class="old-approved-text">Đã duyệt${dateText && !dateText.includes("....") ? `<div class="old-approved-date">(${escapeHtml(dateText)})</div>` : ""}</div>`;
+  const signatureImgHtml = (sigImage, captionText, colorClass) =>
+    `<div class="sig-visual-wrap">
+       <img class="sig-img" src="${sigImage.dataUrl}" alt="Chữ ký điện tử" />
+       <div class="sig-caption ${colorClass}">${escapeHtml(captionText)}</div>
+     </div>`;
   const companyStampHtml = stamp.companyApproved
-    ? m.isRenewal
-      ? `<div class="approval-stamp stamp-company">
-           <div class="stamp-title">ĐÃ DUYỆT</div>
-           <div class="stamp-date">Ngày duyệt: ${escapeHtml(stamp.companyApprovedDate)}</div>
-         </div>`
-      : oldApprovedHtml(stamp.companyApprovedDate)
+    ? stamp.companySignatureImage?.dataUrl
+      ? signatureImgHtml(
+          stamp.companySignatureImage,
+          `Đã ký duyệt ngày ${stamp.companyApprovedDate}`,
+          "sig-caption-company",
+        )
+      : m.isRenewal
+        ? `<div class="approval-stamp stamp-company">
+             <div class="stamp-title">ĐÃ KÝ DUYỆT</div>
+             <div class="stamp-date">Ngày duyệt: ${escapeHtml(stamp.companyApprovedDate)}</div>
+           </div>`
+        : oldApprovedHtml(stamp.companyApprovedDate)
     : `<div class="sign-hint">(Chờ phê duyệt / Ký xác nhận)</div><div class="sign-space"></div>`;
   const employeeStampHtml = stamp.employeeApproved
-    ? m.isRenewal
-      ? `<div class="approval-stamp stamp-employee">
-           <div class="stamp-title">ĐÃ DUYỆT</div>
-           <div class="stamp-date">Xác nhận ngày: ${escapeHtml(stamp.employeeApprovedDate)}</div>
-         </div>`
-      : oldApprovedHtml(stamp.employeeApprovedDate)
+    ? stamp.employeeSignatureImage?.dataUrl
+      ? signatureImgHtml(
+          stamp.employeeSignatureImage,
+          `Đã ký xác nhận ngày ${stamp.employeeApprovedDate}`,
+          "sig-caption-employee",
+        )
+      : m.isRenewal
+        ? `<div class="approval-stamp stamp-employee">
+             <div class="stamp-title">ĐÃ KÝ XÁC NHẬN</div>
+             <div class="stamp-date">Xác nhận ngày: ${escapeHtml(stamp.employeeApprovedDate)}</div>
+           </div>`
+        : oldApprovedHtml(stamp.employeeApprovedDate)
     : `<div class="sign-hint">(Chờ người lao động xác nhận)</div><div class="sign-space"></div>`;
 
   return `<!doctype html>
@@ -1152,6 +1403,28 @@ const buildContractHtml = (m) => {
     font-size: 13.5pt;
     letter-spacing: 1px;
     text-transform: uppercase;
+  }
+  .sig-visual-wrap {
+    margin: 8px auto 6px;
+    text-align: center;
+  }
+  .sig-img {
+    display: block;
+    margin: 0 auto;
+    max-width: 190px;
+    max-height: 70px;
+    object-fit: contain;
+  }
+  .sig-caption {
+    margin-top: 4px;
+    font-size: 10pt;
+    font-style: italic;
+  }
+  .sig-caption-company {
+    color: #b91c1c;
+  }
+  .sig-caption-employee {
+    color: #047857;
   }
   .stamp-date {
     font-style: italic;

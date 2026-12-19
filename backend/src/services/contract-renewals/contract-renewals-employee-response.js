@@ -1,10 +1,14 @@
-import { publishNotificationRow } from "../notifications/notification.service.js";
+import {
+  ensureNotificationSchema,
+  publishNotificationRow,
+} from "../notifications/notification.service.js";
 import {
   EMPLOYEE_RESPONSE_ACTION_CODE,
   EMPLOYEE_RESPONSE_STAGE_CODE,
   EMPLOYEE_RESPONSES,
   INTENT_REQUEST_ACTION_CODE,
   MAX_RESPONSE_NOTE_LENGTH,
+  READY_FOR_EVALUATION_STAGE_CODE,
   fail,
   isSchemaMissingError,
   normalizeText,
@@ -40,6 +44,8 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
       `Ghi chú phản hồi không được vượt quá ${MAX_RESPONSE_NOTE_LENGTH} ký tự`,
     );
   }
+
+  await ensureNotificationSchema();
 
   const result = await runInTransaction(async (connection) => {
     let rows;
@@ -107,28 +113,72 @@ export const submitEmployeeRenewalResponse = async (user, body = {}) => {
     }
 
     const hr = await resolveRenewalResponseHr(connection, caseId);
+    const declined = employeeIntent === "Không đồng ý";
+    const nextStage = declined
+      ? EMPLOYEE_RESPONSE_STAGE_CODE
+      : READY_FOR_EVALUATION_STAGE_CODE;
 
-    await connection.query(
-      `UPDATE contract_renewals
-          SET employee_intent = ?,
-              employee_intent_note = ?,
-              employee_responded_at = NOW(),
-              current_stage = ?,
-              current_assignee_user_id = COALESCE(?, current_assignee_user_id),
-              updated_by_user_id = ?
-        WHERE id = ?`,
-      [
-        employeeIntent,
-        note || null,
-        EMPLOYEE_RESPONSE_STAGE_CODE,
-        hr?.user_id ? Number(hr.user_id) : null,
-        actorUserId,
-        caseId,
-      ],
-    );
-
-    if (employeeIntent === "Không đồng ý") {
+    if (declined) {
       await discardRenewalDraftContract(connection, caseId, actorUserId);
+      await connection.query(
+        `UPDATE contract_renewal_assignments
+            SET is_current = 0, assignment_status = 'COMPLETED', completed_at = NOW()
+          WHERE renewal_case_id = ? AND is_current = 1`,
+        [caseId],
+      );
+      await connection.query(
+        `UPDATE contract_renewals
+            SET employee_intent = ?,
+                employee_intent_note = ?,
+                employee_responded_at = NOW(),
+                status = 'NOT_RENEWED',
+                result_code = 'EMPLOYEE_DECLINED',
+                completion_status = 'COMPLETED',
+                is_open = 0,
+                closed_reason = ?,
+                current_stage = ?,
+                current_assignee_user_id = COALESCE(?, current_assignee_user_id),
+                assignment_status = 'COMPLETED',
+                completed_at = NOW(),
+                updated_by_user_id = ?
+          WHERE id = ?`,
+        [
+          employeeIntent,
+          note || null,
+          note || "Nhân viên không đồng ý tái ký hợp đồng",
+          nextStage,
+          hr?.user_id ? Number(hr.user_id) : null,
+          actorUserId,
+          caseId,
+        ],
+      );
+      if (row.contract_id) {
+        await connection
+          .query(
+            `UPDATE contracts SET is_renewal_declined = 1 WHERE id = ?`,
+            [Number(row.contract_id)],
+          )
+          .catch(() => {});
+      }
+    } else {
+      await connection.query(
+        `UPDATE contract_renewals
+            SET employee_intent = ?,
+                employee_intent_note = ?,
+                employee_responded_at = NOW(),
+                current_stage = ?,
+                current_assignee_user_id = COALESCE(?, current_assignee_user_id),
+                updated_by_user_id = ?
+          WHERE id = ?`,
+        [
+          employeeIntent,
+          note || null,
+          nextStage,
+          hr?.user_id ? Number(hr.user_id) : null,
+          actorUserId,
+          caseId,
+        ],
+      );
     }
 
     const [updatedRows] = await connection.query(

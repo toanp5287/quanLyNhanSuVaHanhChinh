@@ -4,10 +4,12 @@ import {
   INTENT_QUESTION,
   INTENT_NOTIFICATION_TITLE,
   NO_RENEWAL_ACTION_CODE,
+  ensureNormalizedRenewalStages,
   fail,
   isSchemaMissingError,
 } from "./contract-renewals-common.js";
 import { displayDate, contractTypeLabel } from "./contract-renewal-intent-template.js";
+import { ensureDeclineSchema } from "./contract-renewals-decline.service.js";
 
 const parseJsonSafe = (raw) => {
   if (!raw) return null;
@@ -20,6 +22,8 @@ const parseJsonSafe = (raw) => {
 };
 
 export const getEmployeeRenewalRequests = async (user) => {
+  await ensureNormalizedRenewalStages();
+  await ensureDeclineSchema();
   const employeeId = user?.employee_id ? Number(user.employee_id) : null;
   if (!employeeId) {
     throw fail("Tài khoản đang đăng nhập không gắn với nhân viên", 403);
@@ -44,9 +48,20 @@ export const getEmployeeRenewalRequests = async (user) => {
          cr.employee_intent,
          cr.employee_intent_note,
          DATE_FORMAT(cr.employee_responded_at, '%Y-%m-%d %H:%i:%s') AS employee_responded_at,
+         cr.proposal_status,
+         cr.approval_status,
          cr.draft_status,
          cr.employee_review_status,
          cr.employee_review_note,
+         cr.decline_reason,
+         DATE_FORMAT(cr.declined_at, '%Y-%m-%d %H:%i:%s') AS declined_at,
+         COALESCE(cr.renewal_round, 1) AS renewal_round,
+         cr.previous_renewal_case_id,
+         cr.manager_recommendation,
+         DATE_FORMAT(cr.manager_evaluated_at, '%Y-%m-%d %H:%i:%s') AS manager_evaluated_at,
+         cr.total_score,
+         cr.rating_grade,
+         cr.evaluation_snapshot,
          cr.new_contract_id,
          cr.proposed_contract_type,
          nc.contract_code AS new_contract_code,
@@ -122,12 +137,30 @@ export const getEmployeeRenewalRequests = async (user) => {
         row.result_code === "RENEWED" ||
         row.case_status === "COMPLETED");
     const noRenewalData = parseJsonSafe(row.no_renewal_payload);
+    const evalSnapshot = parseJsonSafe(row.evaluation_snapshot);
+    const managerEvaluation = row.manager_evaluated_at
+      ? {
+          evaluated_at: row.manager_evaluated_at,
+          recommendation: row.manager_recommendation || evalSnapshot?.recommendation || null,
+          total_score:
+            row.total_score !== null && row.total_score !== undefined
+              ? Number(row.total_score)
+              : evalSnapshot?.scores?.total_score ?? null,
+          rating_grade: row.rating_grade || evalSnapshot?.rating_grade || null,
+          general_comment:
+            evalSnapshot?.general_comment || evalSnapshot?.note || null,
+          conditional_goals: evalSnapshot?.conditional_goals || null,
+          is_special_circumstance: Boolean(evalSnapshot?.is_special_circumstance),
+          employee_feedback: evalSnapshot?.employee_feedback || null,
+        }
+      : null;
     return {
       case_id: Number(row.case_id),
       case_code: row.case_code,
       case_status: row.case_status,
       current_stage: row.current_stage,
       is_open: Boolean(Number(row.is_open)),
+      manager_evaluation: managerEvaluation,
       sign_status: row.sign_status || null,
       completion_status: row.completion_status || null,
       result_code: row.result_code || null,
@@ -180,9 +213,20 @@ export const getEmployeeRenewalRequests = async (user) => {
       employee_intent_note: row.employee_intent_note || null,
       employee_responded_at: row.employee_responded_at || null,
       responded: Boolean(row.employee_responded_at),
+      proposal_status: row.proposal_status || null,
+      approval_status: row.approval_status || null,
       draft_status: row.draft_status || null,
       employee_review_status: row.employee_review_status || null,
       employee_review_note: row.employee_review_note || null,
+      decline_reason: row.decline_reason || null,
+      declined_at: row.declined_at || null,
+      renewal_round: Number(row.renewal_round || 1),
+      previous_renewal_case_id: row.previous_renewal_case_id
+        ? Number(row.previous_renewal_case_id)
+        : null,
+      is_employee_declined:
+        row.case_status === "EMPLOYEE_DECLINED" ||
+        row.employee_review_status === "EMPLOYEE_DECLINED",
       new_contract_id: row.new_contract_id ? Number(row.new_contract_id) : null,
       proposed_contract_type: row.proposed_contract_type || null,
     };

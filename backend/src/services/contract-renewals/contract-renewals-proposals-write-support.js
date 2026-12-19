@@ -45,6 +45,7 @@ export const loadCaseForProposal = async (
 ) => {
   let scopeClause;
   let scopeParams;
+  const actorRole = String(user?.role_id || user?.role || "").trim().toUpperCase();
   if (options.directManagerOnly) {
     const managerEmployeeId = Number(user?.employee_id || 0);
     if (!managerEmployeeId) {
@@ -53,6 +54,9 @@ export const loadCaseForProposal = async (
     scopeClause =
       "COALESCE(cr.manager_employee_id_snapshot, e.manager_id) = ? AND cr.employee_id <> ?";
     scopeParams = [managerEmployeeId, managerEmployeeId];
+  } else if (["DIRECTOR", "SUPER_ADMIN"].includes(actorRole)) {
+    scopeClause = "1 = 1";
+    scopeParams = [];
   } else {
     const scope = buildScopeClause(user);
     scopeClause = scope.clause;
@@ -68,7 +72,10 @@ export const loadCaseForProposal = async (
         AND COALESCE(cr.completion_status, '') <> 'COMPLETED'
         AND cr.employee_intent = 'Đồng ý'
         AND cr.employee_responded_at IS NOT NULL
-        AND cr.current_stage IN (?, ?, ?, ?)
+        AND (
+          cr.current_stage IN (?, ?, ?, ?, ?)
+          OR cr.proposal_status IN ('DRAFT', 'SUBMITTED', 'CB_REVIEW', 'APPROVAL', 'RETURNED_FOR_SUPPLEMENT')
+        )
         AND ${scopeClause}
       FOR UPDATE`,
     [
@@ -77,6 +84,7 @@ export const loadCaseForProposal = async (
       PROPOSAL_STAGE_CODE,
       "STEP_7_CB_REVIEW",
       "STEP_8_APPROVAL",
+      "STEP_9_DRAFTING",
       ...scopeParams,
     ],
   );

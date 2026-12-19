@@ -1,5 +1,9 @@
-import { esc, fmtDate } from "./format.js";
+import { esc, fmtDate, fmtDateTime } from "./format.js";
 import { LEGACY_EVALUATION_LABELS } from "./evaluation-templates.js";
+
+const EXTRA_EVAL_LABELS = {
+  score_summary: "Tổng hợp điểm đánh giá",
+};
 
 const NOTIFICATION_TITLE = "THÔNG BÁO XÁC NHẬN NGUYỆN VỌNG TÁI KÝ";
 const QUESTION =
@@ -154,10 +158,10 @@ export const renderResponseArea = (data) => {
     : sent
       ? `<div class="grid grid-cols-1 xl:grid-cols-2 gap-x-space-md">
           ${row("Trạng thái", "Đang chờ phản hồi")}
-          ${row("Thời gian gửi", current.intent_request_sent_at)}
+          ${row("Thời gian gửi", fmtDateTime(current.intent_request_sent_at))}
           ${row("Người gửi", current.intent_requester_name)}
           ${row("Người nhận", current.intent_recipient_name)}
-          ${row("Hạn phản hồi", current.response_due_at)}
+          ${row("Hạn phản hồi", fmtDateTime(current.response_due_at))}
           ${row("Nội dung đã gửi", current.intent_request_content)}
         </div>`
       : `<div class="font-body-sm text-body-sm text-on-surface-variant">HR chưa gửi yêu cầu xác nhận nguyện vọng cho nhân viên.</div>`;
@@ -171,12 +175,25 @@ export const renderResponseArea = (data) => {
 };
 
 const isContinue = (val) =>
-  val === "Tiếp tục tái ký" || val === "Đề xuất tiếp tục sử dụng";
+  val === "Tiếp tục tái ký" ||
+  val === "Tái ký có điều kiện" ||
+  val === "Đề xuất tiếp tục sử dụng";
 const isStop = (val) =>
   val === "Không tiếp tục tái ký" || val === "Không đề xuất tiếp tục sử dụng";
 
+const parseSnapshot = (raw) => {
+  if (!raw) return {};
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return {};
+  }
+};
+
 const renderManagerEvalDetails = (managerLog, current) => {
   const result = managerLog?.result || {};
+  const snapshot = parseSnapshot(current.evaluation_snapshot);
   const recommendation = current.manager_recommendation || result.result || "";
   if (!recommendation) return "";
   const items = result.items && typeof result.items === "object" ? result.items : {};
@@ -192,16 +209,62 @@ const renderManagerEvalDetails = (managerLog, current) => {
   const detailHtml = [...orderedKeys, ...extraKeys]
     .filter((key) => String(items[key] || "").trim())
     .map((key) =>
-      row(LEGACY_EVALUATION_LABELS[key] || key, items[key]),
+      row(LEGACY_EVALUATION_LABELS[key] || EXTRA_EVAL_LABELS[key] || key, items[key]),
     )
     .join("");
   const note = result.note || current.manager_reason || "";
+  const isSpecial = Boolean(snapshot.is_special_circumstance || result.is_special_circumstance);
+  const specialReason = snapshot.special_circumstance_reason || result.special_circumstance_reason || "";
+  const conditionalGoals = snapshot.conditional_goals || result.conditional_goals || "";
+  const isDiscrepancy = Boolean(
+    current.is_discrepancy_flagged || snapshot.is_discrepancy_flagged || result.is_discrepancy_flagged,
+  );
+  const empFeedback = snapshot.employee_feedback || null;
+
+  const auditBadges = [];
+  if (isSpecial) {
+    auditBadges.push(
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-label-sm font-semibold bg-purple-500/15 text-purple-700 dark:text-purple-300">Hoàn cảnh đặc biệt</span>`,
+    );
+  }
+  if (isDiscrepancy) {
+    auditBadges.push(
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-label-sm font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300">Chênh lệch đánh giá ≥ 1.50 điểm</span>`,
+    );
+  }
+  const empSignedOrAgreed =
+    current.employee_review_status === "AGREED" ||
+    ["STEP_11_HR_REVIEW_SIGNED", "STEP_12_DIRECTOR_SIGN", "COMPLETED"].includes(
+      String(current.current_stage || "").toUpperCase(),
+    ) ||
+    String(current.case_status || "").toUpperCase() === "COMPLETED";
+
+  if (empFeedback?.status === "AGREED" || empSignedOrAgreed) {
+    auditBadges.push(
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-label-sm font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">NV: Đã đồng thuận</span>`,
+    );
+  } else if (empFeedback?.status === "HAS_COMMENT") {
+    auditBadges.push(
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-label-sm font-semibold bg-rose-500/15 text-rose-700 dark:text-rose-300">NV: Có ý kiến bổ sung</span>`,
+    );
+  } else {
+    auditBadges.push(
+      `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-label-sm font-semibold bg-slate-500/15 text-slate-600 dark:text-slate-300">NV: Chưa phản hồi</span>`,
+    );
+  }
+
   return `
-    <div class="mt-3 rounded-lg border border-surface-variant bg-surface-container-low p-3">
-      <div class="font-label-md text-label-md text-on-surface mb-2">Kết quả đánh giá từ quản lý trực tiếp</div>
+    <div class="mt-3 rounded-lg border border-surface-variant bg-surface-container-low p-3 flex flex-col gap-2">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="font-label-md text-label-md text-on-surface font-semibold">Kết quả đánh giá từ quản lý trực tiếp</div>
+        <div class="flex flex-wrap items-center gap-1.5">${auditBadges.join("")}</div>
+      </div>
+      ${isSpecial && specialReason ? `<div class="rounded border border-purple-400/40 bg-purple-500/10 px-2.5 py-2 text-body-sm text-on-surface"><strong class="text-purple-700 dark:text-purple-300">Giải trình hoàn cảnh đặc biệt:</strong> ${esc(specialReason)}</div>` : ""}
+      ${conditionalGoals ? `<div class="rounded border border-amber-400/40 bg-amber-500/10 px-2.5 py-2 text-body-sm text-on-surface"><strong class="text-amber-700 dark:text-amber-300">Mục tiêu / KPI cần cải thiện kỳ tới:</strong> ${esc(conditionalGoals)}</div>` : ""}
+      ${empFeedback?.status === "HAS_COMMENT" && empFeedback.note ? `<div class="rounded border border-rose-400/40 bg-rose-500/10 px-2.5 py-2 text-body-sm text-on-surface"><strong class="text-rose-700 dark:text-rose-300">Ý kiến phản hồi của nhân viên:</strong> ${esc(empFeedback.note)}</div>` : ""}
       <div class="grid grid-cols-1 xl:grid-cols-2 gap-x-space-md">
         ${row("Đề xuất", recommendation)}
-        ${row("Thời gian gửi", current.manager_evaluated_at || managerLog?.evaluated_at)}
+        ${row("Thời gian gửi", fmtDateTime(current.manager_evaluated_at || managerLog?.evaluated_at))}
         ${row("Người đánh giá", managerLog?.evaluator_name || current.manager_name)}
         ${row("Lý do đề xuất", note)}
         ${detailHtml}
@@ -227,30 +290,40 @@ export const renderEvaluationArea = (data) => {
   const evaluationStarted =
     String(current.current_stage || "").trim() === "STEP_5_EVALUATION";
   const isClosedNoRenewal = current.case_status === "NOT_RENEWED";
+  const isRejectedProposal = current.case_status === "REJECTED";
   const isCompleted = current.case_status === "COMPLETED";
+  const isProposalApproved =
+    String(current.approval_status || "").toUpperCase() === "APPROVED";
+  const proposalStatus = String(current.proposal_status || "").toUpperCase();
 
   const stateLabel = isClosedNoRenewal
     ? "Đã đóng - Không tái ký"
-    : employeeDeclined
-      ? "Nhân viên không đồng ý tái ký"
-      : !agreed
-        ? "Chưa đủ điều kiện"
-        : isCompleted
-          ? "Đã hoàn tất tái ký"
-          : isContinue(managerRec)
-            ? "Đề xuất: Tiếp tục tái ký"
-            : isStop(managerRec)
-              ? "Đề xuất: Không tiếp tục tái ký"
-              : evaluationStarted
-                ? "Đang chờ quản lý đánh giá"
-                : "Chờ HR giao đánh giá";
+    : isRejectedProposal
+      ? "Giám đốc từ chối đề xuất"
+      : employeeDeclined
+        ? "Nhân viên không đồng ý tái ký"
+        : !agreed
+          ? "Chưa đủ điều kiện"
+          : isCompleted
+            ? "Đã hoàn tất tái ký"
+            : isContinue(managerRec)
+              ? managerRec === "Tái ký có điều kiện"
+                ? "Đề xuất: Tái ký có điều kiện"
+                : "Đề xuất: Tiếp tục tái ký"
+              : isStop(managerRec)
+                ? "Đề xuất: Không tiếp tục tái ký"
+                : evaluationStarted
+                  ? "Đang chờ quản lý đánh giá"
+                  : "Chờ HR giao đánh giá";
   const stateClass =
-    isClosedNoRenewal || employeeDeclined || isStop(managerRec)
+    isClosedNoRenewal || isRejectedProposal || employeeDeclined || isStop(managerRec)
       ? "bg-error-container text-on-error-container"
       : !agreed
         ? "bg-surface-container-high text-on-surface-variant"
         : isContinue(managerRec) || isCompleted
-          ? "bg-emerald-50 text-emerald-700"
+          ? managerRec === "Tái ký có điều kiện" && !isCompleted
+            ? "bg-amber-50 text-amber-700"
+            : "bg-emerald-50 text-emerald-700"
           : evaluationStarted
             ? "bg-tertiary-container text-on-tertiary-container"
             : "bg-amber-50 text-amber-700";
@@ -284,10 +357,25 @@ export const renderEvaluationArea = (data) => {
           <button id="crpCloseNoRenewalBtn" type="button" class="h-9 px-4 rounded bg-error text-on-error font-label-md text-label-md">Tiếp nhận &amp; gửi thông báo kết thúc HĐ cho nhân viên</button>
         </div>
       </div>`;
-  } else if (isContinue(managerRec) && !isCompleted && stepNum < 9) {
-    actionBlock = `
-      <button id="crpGoDraftSection" type="button" class="h-9 px-4 rounded bg-primary text-on-primary font-label-md text-label-md">Cập nhật hợp đồng mới &amp; lưu trữ</button>
-      <button id="crpProceedProposal" type="button" class="h-9 px-4 rounded border border-surface-variant font-label-md text-label-md">Lập đề xuất trình duyệt (nếu cần)</button>`;
+  } else if (isRejectedProposal) {
+    actionBlock = `<div class="w-full rounded-lg border border-error/30 bg-error-container/30 px-3 py-2 font-body-sm text-body-sm text-on-surface">Giám đốc đã từ chối đề xuất tái ký (${esc(dash(current.closed_reason))}). Vui lòng chuyển sang quy trình kết thúc / thanh lý hợp đồng.</div>`;
+  } else if (isContinue(managerRec) && !isCompleted && !isClosedNoRenewal) {
+    const stageStr = String(current.current_stage || "").toUpperCase();
+    if (stageStr === "STEP_5B_CONDITION_CONFIRM") {
+      actionBlock = `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-800 font-label-sm text-label-sm font-semibold">Tái ký có điều kiện — Đang chờ Nhân viên xác nhận đồng ý điều kiện / mục tiêu KPI tại Hồ sơ cá nhân</span>`;
+    } else if (stageStr === "STEP_5B_CONDITION_DISPUTED") {
+      actionBlock = `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 text-rose-800 font-label-sm text-label-sm font-semibold">Nhân viên chưa đồng ý / đề nghị trao đổi thêm về điều kiện tái ký — HR cần trao đổi xử lý</span>`;
+    } else if (stageStr === "STEP_10_EMPLOYEE_SIGN" || stageStr === "STEP_10_EMPLOYEE_REVIEW") {
+      actionBlock = `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/15 text-sky-800 font-label-sm text-label-sm font-semibold">Đã gửi hợp đồng mới cho Nhân viên — Đang chờ Nhân viên xem &amp; ký xác nhận</span>`;
+    } else if (stageStr === "STEP_11_HR_REVIEW_SIGNED") {
+      actionBlock = `<button id="crpGoDraftSection" type="button" class="h-9 px-4 rounded bg-primary text-on-primary font-label-md text-label-md">Nhân viên đã ký — Mở mục Trình Giám đốc duyệt &amp; ký</button>`;
+    } else if (stageStr === "STEP_12_DIRECTOR_SIGN") {
+      actionBlock = `<span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-800 font-label-sm text-label-sm font-semibold">Đã trình Giám đốc duyệt &amp; ký chốt hợp đồng tái ký</span>`;
+    } else if (stageStr === "EMPLOYEE_DECLINED" || String(current.case_status || "").toUpperCase() === "EMPLOYEE_DECLINED") {
+      actionBlock = `<button id="crpGoDraftSection" type="button" class="h-9 px-4 rounded bg-rose-600 text-white font-label-md text-label-md font-semibold">Nhân viên từ chối tái ký — Mở xử lý (Thương lượng / Chốt hết hạn)</button>`;
+    } else {
+      actionBlock = `<button id="crpGoDraftSection" type="button" class="h-9 px-4 rounded bg-primary text-on-primary font-label-md text-label-md">Tạo hợp đồng mới &amp; gửi Nhân viên ký</button>`;
+    }
   } else if (isStop(managerRec) && !isCompleted && !isClosedNoRenewal) {
     actionBlock = `
       <div class="w-full rounded-lg border border-error/30 bg-error-container/30 p-3 flex flex-col gap-2.5">

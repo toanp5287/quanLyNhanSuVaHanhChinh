@@ -157,18 +157,8 @@ const getInitials = (fullName) => {
   return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
 };
 
-const showToast = (message) => {
-  document.getElementById("hrmToast")?.remove();
-
-  const toast = document.createElement("div");
-  toast.id = "hrmToast";
-  toast.className =
-    "fixed bottom-5 right-5 z-[120] max-w-sm rounded-lg bg-inverse-surface text-inverse-on-surface shadow-lg px-4 py-3 font-body-sm text-body-sm";
-  toast.textContent = message;
-  document.body.appendChild(toast);
-
-  window.setTimeout(() => toast.remove(), 2800);
-};
+const showToast = (message, type = "info") =>
+  window.showToast?.(message, type);
 
 const showNotice = (message) => {
   const notice = document.getElementById("employeesNotice");

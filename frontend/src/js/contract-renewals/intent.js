@@ -281,7 +281,7 @@ export const createRenewalCase = async (item, button) => {
   const contract = item?.contract || {};
   const employee = item?.employee || {};
   if (!contract.id) {
-    window.alert("Không tìm thấy thông tin hợp đồng ứng viên tái ký.");
+    window.showToast?.("Không tìm thấy thông tin hợp đồng ứng viên tái ký.", "warning");
     return;
   }
 

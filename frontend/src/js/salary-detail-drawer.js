@@ -71,7 +71,9 @@ export const renderSalaryDetailDrawer = (data, onClose = null) => {
       (breakdown ? breakdown.personal_income_tax : deductions.insurance_and_tax) -
         insuranceTotal,
   );
+  document.getElementById("hrmSalaryDetailDrawer")?.remove();
   const overlay = document.createElement("div");
+  overlay.id = "hrmSalaryDetailDrawer";
   overlay.className =
     "fixed inset-0 z-[260] flex justify-end bg-slate-900/45 backdrop-blur-sm";
   overlay.innerHTML = `

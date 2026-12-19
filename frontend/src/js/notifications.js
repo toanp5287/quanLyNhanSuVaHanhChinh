@@ -1,4 +1,5 @@
 import api from "../services/api.js";
+import { getToastContainer } from "../shared/toast.js";
 import {
   clearSession,
   getCurrentUser,
@@ -103,16 +104,12 @@ const ensureContainers = () => {
   `;
   document.head.appendChild(style);
 
-  const toasts = document.createElement("div");
-  toasts.id = "hrmNotificationToasts";
-  toasts.className =
-    "fixed top-20 right-6 z-[160] flex flex-col gap-2 w-[360px] max-w-[calc(100vw-2rem)] pointer-events-none";
-  document.body.appendChild(toasts);
+  getToastContainer();
 
   const dropdown = document.createElement("div");
   dropdown.id = "hrmNotificationDropdown";
   dropdown.className =
-    "hidden fixed z-[120] w-[380px] max-w-[calc(100vw-2rem)] bg-surface-container-lowest rounded-lg shadow-xl border border-outline-variant overflow-hidden";
+    "hidden fixed z-[110] w-[380px] max-w-[calc(100vw-2rem)] bg-surface-container-lowest rounded-lg shadow-xl border border-outline-variant overflow-hidden";
   document.body.appendChild(dropdown);
 
   document.addEventListener("click", (event) => {
@@ -158,7 +155,13 @@ const KNOWN_SPA_PREFIXES = [
   "#/hr-don-tu",
   "#/giam-doc-don-tu",
   "#/thanh-ly-hop-dong",
+  "#/chi-tiet-thanh-ly",
+  "#/phu-luc-hop-dong",
+  "#/cham-dut-hop-dong",
+  "#/ban-giao-cong-viec",
+  "#/cap-phat-thiet-bi",
   "#/hop-dong",
+  "#/contract-audit",
   "#/tai-ky-hop-dong",
   "#/contract-renewals",
   "#/nhan-vien",
@@ -283,7 +286,7 @@ const openNotificationDetailModal = (item) => {
 const handleAction = (item) => {
   if (!item) return;
   document.getElementById("hrmNotificationDropdown")?.classList.add("hidden");
-  if (state.blocking.some((entry) => String(entry.id) === String(item.id))) {
+  if (Array.isArray(state.blocking) && state.blocking.some((entry) => String(entry.id) === String(item.id))) {
     state.actionDismissedId = String(item.id);
     renderAll();
   }
@@ -370,6 +373,14 @@ const renderDropdown = () => {
   const dropdown = document.getElementById("hrmNotificationDropdown");
   if (!dropdown) return;
   const items = state.notifications.slice(0, 30);
+  const unreadOnlyCount = state.notifications.reduce(
+    (sum, item) => sum + (!item?.is_read && !item?.is_resolved ? 1 : 0),
+    0,
+  );
+  const pendingCount = state.notifications.reduce(
+    (sum, item) => sum + (!item?.is_resolved && item?.require_action ? 1 : 0),
+    0,
+  );
   dropdown.innerHTML = `
     <div class="flex items-center justify-between px-4 py-3 border-b border-outline-variant">
       <div>
@@ -444,7 +455,7 @@ const shouldShowToast = (item) =>
   );
 
 const showToast = (item) => {
-  const container = document.getElementById("hrmNotificationToasts");
+  const container = getToastContainer();
   if (!container || !shouldShowToast(item)) return;
   const notifId = String(item.id ?? "");
   if (notifId) {
@@ -453,6 +464,7 @@ const showToast = (item) => {
     });
   }
   const sticky = item.priority === "CRITICAL" || item.priority === "HIGH";
+  const needsConfirmation = Boolean(!item.is_resolved && item.require_action);
   const toast = document.createElement("div");
   toast.dataset.toastNotifId = notifId;
   if (item.type) toast.dataset.toastNotifType = String(item.type);
@@ -530,6 +542,7 @@ const markRead = async (id) => {
   if (wasUnread && state.unread > 0) state.unread -= 1;
   updateBadge();
   syncPayrollNotificationState();
+  if (!Number.isFinite(Number(id)) || Number(id) <= 0) return;
   try {
     await api.patch(`/api/v1/notifications/${id}/read`);
   } catch {
@@ -593,7 +606,7 @@ const handleResolved = (payload) => {
   state.notifications = state.notifications.map((entry) =>
     matchesEntry(entry) ? { ...entry, is_resolved: true, is_read: true } : entry,
   );
-  const container = document.getElementById("hrmNotificationToasts");
+  const container = getToastContainer();
   if (container) {
     container.querySelectorAll("[data-toast-notif-id]").forEach((toast) => {
       const toastId = toast.getAttribute("data-toast-notif-id") || "";
@@ -621,8 +634,10 @@ export const stopNotificationStream = () => {
     state.source?.close();
   } catch { }
   state.source = null;
-  const toasts = document.getElementById("hrmNotificationToasts");
-  if (toasts) toasts.innerHTML = "";
+  const toasts = getToastContainer();
+  if (toasts) {
+    toasts.querySelectorAll("[data-toast-notif-id]").forEach((el) => el.remove());
+  }
 };
 
 const buildStreamUrl = () => {

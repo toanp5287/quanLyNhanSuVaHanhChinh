@@ -1,5 +1,8 @@
+import { renderDirectorSignPanel } from "./proposal-review-templates.js";
+
 export const renderContractRenewalSection = () => `
 <section id="contractRenewalSection" class="bg-surface-container-lowest rounded-lg shadow-sm overflow-hidden border border-surface-variant">
+  ${renderDirectorSignPanel()}
   <div class="px-space-md py-space-md border-b border-surface-variant flex flex-col lg:flex-row lg:items-center justify-between gap-space-sm">
     <div>
       <div class="flex flex-wrap items-center gap-2">
@@ -22,9 +25,9 @@ export const renderContractRenewalSection = () => `
   <div class="px-space-md py-space-sm border-b border-surface-variant flex flex-col xl:flex-row gap-space-sm xl:items-end">
     <div class="flex-1 grid grid-cols-1 md:grid-cols-5 gap-2">
       <label class="text-label-sm text-on-surface-variant">Tìm kiếm<input id="crKeyword" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest" placeholder="Mã HĐ, mã NV, tên NV"></label>
-      <label class="text-label-sm text-on-surface-variant">Phòng ban<input id="crDepartmentId" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest" placeholder="Department ID"></label>
+      <label class="text-label-sm text-on-surface-variant">Phòng ban<input id="crDepartmentId" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest" placeholder="Mã phòng ban"></label>
       <label class="text-label-sm text-on-surface-variant">Loại HĐ<input id="crContractType" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest" placeholder="Ví dụ: xác định thời hạn"></label>
-      <label class="text-label-sm text-on-surface-variant">Trạng thái<select id="crStatus" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest"><option value="ALL">Tất cả</option><option value="ACTIVE">Hiện hành</option><option value="EXPIRING_SOON">Sắp hết hạn</option></select></label>
+      <label class="text-label-sm text-on-surface-variant">Trạng thái<select id="crStatus" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest"><option value="ALL">Tất cả</option><option value="EMPLOYEE_DECLINED">Nhân viên từ chối tái ký</option><option value="ACTIVE">Hiện hành</option><option value="EXPIRING_SOON">Sắp hết hạn</option></select></label>
       <label class="text-label-sm text-on-surface-variant">Số ngày sắp hết hạn<input id="crDays" type="number" min="1" max="3650" value="90" class="mt-1 w-full h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest"></label>
     </div>
     <div class="flex gap-2">

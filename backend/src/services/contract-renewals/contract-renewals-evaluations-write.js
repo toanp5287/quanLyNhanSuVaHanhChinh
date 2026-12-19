@@ -1,4 +1,7 @@
 import {
+  CONDITION_CONFIRM_STAGE_CODE,
+  CONDITION_DISPUTED_STAGE_CODE,
+  DRAFTING_STAGE_CODE,
   EVALUATION_REQUEST_NOTIFICATION_TYPE,
   EVALUATION_STAGE_CODE,
   HR_EVALUATION_ACTION_CODE,
@@ -29,8 +32,10 @@ import {
 } from "./contract-renewals-evaluation-notification.js";
 import {
   createNotification,
+  notify,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
+import { db } from "../../config/database.js";
 import { discardRenewalDraftContract } from "./contract-renewals-new-contract.js";
 
 const CASE_FIELDS = `
@@ -142,9 +147,14 @@ const handbackAssignmentToHr = async (connection, context) => {
       WHERE renewal_case_id = ? AND is_current = 1`,
     [context.caseId],
   );
-  const nextStage = isContinueEvaluationResult(context.result)
-    ? "STEP_6_PROPOSAL"
-    : EVALUATION_STAGE_CODE;
+  const normalizedResult = normalizeText(context.result);
+  const isConditional = normalizedResult === "Tái ký có điều kiện";
+  const isStopped = isStopEvaluationResult(normalizedResult);
+  const nextStage = isConditional
+    ? CONDITION_CONFIRM_STAGE_CODE
+    : isContinueEvaluationResult(normalizedResult)
+      ? DRAFTING_STAGE_CODE
+      : EVALUATION_STAGE_CODE;
   const [assignment] = await connection.query(
     `INSERT INTO contract_renewal_assignments
        (renewal_case_id, stage_code, assignee_user_id, assignee_employee_id,
@@ -174,13 +184,27 @@ const handbackAssignmentToHr = async (connection, context) => {
       `Quản lý hoàn tất đánh giá: ${context.result}.`,
     ],
   );
-  await connection.query(
-    `UPDATE contract_renewals
-        SET current_stage = ?, current_assignee_user_id = ?,
-            assignment_status = 'ASSIGNED', updated_by_user_id = ?
-      WHERE id = ?`,
-    [nextStage, context.hr.user_id, context.actorUserId, context.caseId],
-  );
+  if (isStopped) {
+    await connection.query(
+      `UPDATE contract_renewals
+          SET status = 'NOT_RENEWED',
+              result_code = 'COMPANY_NOT_RENEWED',
+              current_stage = ?,
+              current_assignee_user_id = ?,
+              assignment_status = 'ASSIGNED',
+              updated_by_user_id = ?
+        WHERE id = ?`,
+      [nextStage, context.hr.user_id, context.actorUserId, context.caseId],
+    );
+  } else {
+    await connection.query(
+      `UPDATE contract_renewals
+          SET current_stage = ?, current_assignee_user_id = ?,
+              assignment_status = 'ASSIGNED', updated_by_user_id = ?
+        WHERE id = ?`,
+      [nextStage, context.hr.user_id, context.actorUserId, context.caseId],
+    );
+  }
   await connection
     .query(
       `UPDATE notifications
@@ -287,9 +311,17 @@ const submitEvaluation = async (user, payload, role) => {
         projects: frozenProjects,
         scores: input.scores,
         system_suggested_score: evidence.system_suggested_score,
+        attendance_only_score: evidence.attendance_only_score,
+        has_project_data: Boolean(evidence.has_project_data),
+        has_sufficient_data: Boolean(evidence.has_sufficient_data),
+        system_score_label: evidence.system_score_label || null,
         system_suggested_grade: evidence.system_suggested_grade,
         rating_grade: input.rating_grade,
         criterion_evidences: input.criterion_evidences,
+        is_special_circumstance: Boolean(input.is_special_circumstance),
+        special_circumstance_reason: input.special_circumstance_reason || null,
+        conditional_goals: input.conditional_goals || null,
+        high_score_reject_reason: input.high_score_reject_reason || null,
         is_discrepancy_flagged: Boolean(input.is_discrepancy_flagged),
         discrepancy_explanation: input.discrepancy_explanation,
         recommendation: input.result,
@@ -298,6 +330,7 @@ const submitEvaluation = async (user, payload, role) => {
         reject_reason_group: input.reject_reason_group,
         general_comment: input.general_comment,
         note: input.note,
+        employee_feedback: null,
       };
 
       await connection.query(
@@ -408,12 +441,16 @@ const submitEvaluation = async (user, payload, role) => {
     return {
       case_id: input.caseId,
       case_code: row.case_code,
+      employee_id: Number(row.employee_id),
       role,
       result: input.result,
       note: input.note,
       items: input.items,
       scores: input.scores || null,
       rating_grade: input.rating_grade || null,
+      is_special_circumstance: Boolean(input.is_special_circumstance),
+      special_circumstance_reason: input.special_circumstance_reason || null,
+      conditional_goals: input.conditional_goals || null,
       is_discrepancy_flagged: Boolean(input.is_discrepancy_flagged),
       proposed_contract_type: input.proposed_contract_type || null,
       proposed_salary_note: input.proposed_salary_note || null,
@@ -440,8 +477,266 @@ const submitEvaluation = async (user, payload, role) => {
 export const submitHrRenewalEvaluation = (user, payload) =>
   submitEvaluation(user, payload, "HR");
 
-export const submitManagerRenewalEvaluation = (user, payload) =>
-  submitEvaluation(user, payload, "MANAGER");
+export const submitManagerRenewalEvaluation = async (user, payload) => {
+  const result = await submitEvaluation(user, payload, "MANAGER");
+  if (result?.employee_id) {
+    const isConditional = normalizeText(result.result) === "Tái ký có điều kiện";
+    notify(db, {
+      employeeIds: [Number(result.employee_id)],
+      type: isConditional
+        ? "CONTRACT_RENEWAL_CONDITION_CONFIRM"
+        : "CONTRACT_RENEWAL_EVALUATION_READY",
+      title: isConditional
+        ? `Xác nhận điều kiện tái ký hợp đồng (${result.case_code || "Hồ sơ tái ký"})`
+        : `Quản lý đã hoàn tất đánh giá tái ký (${result.case_code || "Hồ sơ tái ký"})`,
+      message: isConditional
+        ? `Quản lý đề xuất Tái ký có điều kiện với mục tiêu KPI: "${result.conditional_goals || ""}". Vui lòng vào Hồ sơ cá nhân để xác nhận Đồng ý điều kiện tái ký hoặc Đề nghị trao đổi thêm.`
+        : `Kết quả đánh giá tái ký hợp đồng của bạn đã sẵn sàng (${result.result || ""}). Vui lòng xem tóm tắt đánh giá tại Hồ sơ cá nhân.`,
+      priority: "HIGH",
+      action_label: isConditional ? "Xác nhận điều kiện tái ký" : "Xem đánh giá & phản hồi",
+      target_type: "CONTRACT_RENEWAL",
+      target_id: Number(result.case_id),
+      dedupe_key: `RENEWAL_EVAL_EMP:${result.case_id}:${isConditional ? "COND" : "STD"}`,
+      urls: { employee: "#/ho-so-ca-nhan", hr: "#/hop-dong", approver: "#/hop-dong" },
+      payload: {
+        renewal_case_id: Number(result.case_id),
+        case_code: result.case_code || null,
+        recommendation: result.result || null,
+        conditional_goals: result.conditional_goals || null,
+        next_stage: result.next_stage || null,
+      },
+    }).catch((err) =>
+      console.warn("Notify employee evaluation ready failed:", err?.message || err),
+    );
+  }
+  return result;
+};
+
+export const submitEmployeeEvaluationFeedback = async (user, caseIdRaw, payload = {}) => {
+  const caseId = parsePositiveInt(caseIdRaw, null);
+  if (!caseId) throw fail("Mã hồ sơ tái ký không hợp lệ.");
+
+  const employeeId = parsePositiveInt(user?.employee_id, null);
+  const actorUserId = Number(user?.user_id ?? user?.id) || null;
+  if (!employeeId) {
+    throw fail("Tài khoản chưa liên kết hồ sơ nhân sự.", 403);
+  }
+
+  const rawStatus = String(payload?.feedback_status || payload?.status || "")
+    .trim()
+    .toUpperCase();
+  if (!["AGREED", "HAS_COMMENT"].includes(rawStatus)) {
+    throw fail("Vui lòng chọn Đồng thuận hoặc Có ý kiến bổ sung.");
+  }
+
+  const feedbackNote = normalizeText(
+    payload?.feedback_note ?? payload?.note ?? payload?.comment,
+  ).slice(0, 3000);
+  if (rawStatus === "HAS_COMMENT" && feedbackNote.length < 5) {
+    throw fail("Vui lòng nhập nội dung ý kiến bổ sung (tối thiểu 5 ký tự).");
+  }
+
+  const saved = await runInTransaction(async (connection) => {
+    const [rows] = await connection.query(
+      `SELECT cr.id, cr.case_code, cr.employee_id, cr.status, cr.current_stage,
+              cr.old_contract_id, cr.manager_recommendation, cr.manager_evaluated_at,
+              cr.evaluation_snapshot,
+              e.full_name AS employee_name, c.contract_code
+         FROM contract_renewals cr
+         INNER JOIN employees e ON e.id = cr.employee_id
+         INNER JOIN contracts c ON c.id = cr.old_contract_id
+        WHERE cr.id = ?
+        FOR UPDATE`,
+      [caseId],
+    );
+    const row = rows[0];
+    if (!row) throw fail("Không tìm thấy hồ sơ tái ký.", 404);
+    if (Number(row.employee_id) !== employeeId) {
+      throw fail("Bạn chỉ có quyền gửi phản hồi cho hồ sơ tái ký của chính mình.", 403);
+    }
+    if (!row.manager_evaluated_at) {
+      throw fail("Quản lý chưa hoàn tất đánh giá cho hồ sơ này.", 409);
+    }
+
+    const snapshot = parseEvaluationJson(row.evaluation_snapshot);
+    const isConditionalCase =
+      normalizeText(row.manager_recommendation) === "Tái ký có điều kiện" ||
+      normalizeText(row.current_stage) === CONDITION_CONFIRM_STAGE_CODE ||
+      normalizeText(row.current_stage) === CONDITION_DISPUTED_STAGE_CODE;
+
+    const feedback = {
+      status: rawStatus,
+      label:
+        rawStatus === "AGREED"
+          ? isConditionalCase
+            ? "Đã đồng ý điều kiện tái ký"
+            : "Đã xem và đồng thuận với đánh giá"
+          : isConditionalCase
+            ? "Không đồng ý / Đề nghị trao đổi thêm về điều kiện tái ký"
+            : "Có ý kiến bổ sung / Đề nghị trao đổi thêm",
+      note: feedbackNote || null,
+      submitted_at: new Date().toISOString(),
+      employee_id: employeeId,
+    };
+    const nextSnapshot = {
+      ...snapshot,
+      employee_feedback: feedback,
+    };
+
+    const currentStage = normalizeText(row.current_stage);
+    const canTransitionConditionStage =
+      isConditionalCase &&
+      [
+        CONDITION_CONFIRM_STAGE_CODE,
+        CONDITION_DISPUTED_STAGE_CODE,
+        EVALUATION_STAGE_CODE,
+        "STEP_6_PROPOSAL",
+        "STEP_7_CB_REVIEW",
+        "STEP_8_APPROVAL",
+      ].includes(currentStage);
+
+    const nextStage = canTransitionConditionStage
+      ? rawStatus === "AGREED"
+        ? DRAFTING_STAGE_CODE
+        : CONDITION_DISPUTED_STAGE_CODE
+      : currentStage || EVALUATION_STAGE_CODE;
+
+    const hr = canTransitionConditionStage
+      ? await resolveEvaluationHr(connection, caseId).catch(() => null)
+      : null;
+
+    await connection.query(
+      `UPDATE contract_renewals
+          SET evaluation_snapshot = ?,
+              current_stage = ?,
+              current_assignee_user_id = COALESCE(?, current_assignee_user_id),
+              updated_by_user_id = ?
+        WHERE id = ?`,
+      [
+        JSON.stringify(nextSnapshot),
+        nextStage,
+        hr?.user_id ? Number(hr.user_id) : null,
+        actorUserId,
+        caseId,
+      ],
+    );
+
+    if (canTransitionConditionStage && hr?.user_id) {
+      await connection.query(
+        `UPDATE contract_renewal_assignments
+            SET is_current = 0, assignment_status = 'COMPLETED', completed_at = NOW()
+          WHERE renewal_case_id = ? AND is_current = 1`,
+        [caseId],
+      );
+      await connection.query(
+        `INSERT INTO contract_renewal_assignments
+           (renewal_case_id, stage_code, assignee_user_id, assignee_employee_id,
+            assigned_by_user_id, assignment_status, is_current, assigned_at, note)
+         VALUES (?, ?, ?, ?, ?, 'ASSIGNED', 1, NOW(), ?)`,
+        [
+          caseId,
+          nextStage,
+          Number(hr.user_id),
+          hr.employee_id ? Number(hr.employee_id) : null,
+          actorUserId,
+          rawStatus === "AGREED"
+            ? "Nhân viên đồng ý điều kiện tái ký — mở bước HR tạo hợp đồng mới."
+            : "Nhân viên đề nghị trao đổi thêm về điều kiện tái ký — chuyển về HR xử lý.",
+        ],
+      );
+    }
+
+    await connection
+      .query(
+        `UPDATE notifications
+            SET is_resolved = 1, is_read = 1,
+                read_at = COALESCE(read_at, NOW()),
+                resolved_at = COALESCE(resolved_at, NOW())
+          WHERE target_type = 'CONTRACT_RENEWAL'
+            AND target_id = ?
+            AND type IN ('CONTRACT_RENEWAL_CONDITION_CONFIRM', 'CONTRACT_RENEWAL_EVALUATION_READY')
+            AND recipient_employee_id = ?
+            AND is_resolved = 0`,
+        [caseId, employeeId],
+      )
+      .catch(() => {});
+
+    await connection.query(
+      `INSERT INTO contract_renewal_logs
+         (renewal_case_id, stage_code, action_code, from_status, to_status,
+          actor_type, actor_user_id, actor_employee_id, actor_role_id,
+          comment, payload_after, related_contract_id, created_at)
+       VALUES (?, ?, ?, ?, ?, 'USER', ?, ?, ?, ?, ?, ?, NOW())`,
+      [
+        caseId,
+        nextStage,
+        canTransitionConditionStage
+          ? rawStatus === "AGREED"
+            ? "STEP_5B_CONDITION_AGREED"
+            : "STEP_5B_CONDITION_DISPUTED"
+          : "STEP_5_EMPLOYEE_EVALUATION_FEEDBACK",
+        row.status,
+        row.status,
+        actorUserId,
+        employeeId,
+        normalizeText(user?.role_id).slice(0, 30) || "EMPLOYEE",
+        feedbackNote
+          ? `${feedback.label}: ${feedbackNote}`
+          : feedback.label,
+        JSON.stringify({
+          employee_feedback: feedback,
+          next_stage: nextStage,
+        }),
+        row.old_contract_id || null,
+      ],
+    );
+
+    return {
+      case_id: caseId,
+      case_code: row.case_code,
+      employee_name: row.employee_name,
+      contract_code: row.contract_code,
+      current_stage: nextStage,
+      is_conditional_case: isConditionalCase,
+      employee_feedback: feedback,
+    };
+  });
+
+  notify(db, {
+    hrContractManagers: true,
+    type: "CONTRACT_RENEWAL_EMPLOYEE_FEEDBACK",
+    title:
+      rawStatus === "HAS_COMMENT"
+        ? saved.is_conditional_case
+          ? `Nhân viên không đồng ý / đề nghị trao đổi điều kiện tái ký (${saved.case_code})`
+          : `Nhân viên có ý kiến bổ sung về đánh giá tái ký (${saved.case_code})`
+        : saved.is_conditional_case
+          ? `Nhân viên đã đồng ý điều kiện tái ký — Sẵn sàng tạo HĐ mới (${saved.case_code})`
+          : `Nhân viên đã đồng thuận đánh giá tái ký (${saved.case_code})`,
+    message:
+      rawStatus === "HAS_COMMENT"
+        ? `${saved.employee_name} đã gửi ý kiến đề nghị trao đổi thêm cho hồ sơ ${saved.case_code}: ${feedbackNote}`
+        : saved.is_conditional_case
+          ? `${saved.employee_name} đã xác nhận đồng ý điều kiện / mục tiêu KPI tái ký cho hồ sơ ${saved.case_code}. HR có thể tiến hành tạo hợp đồng mới và gửi nhân viên ký.`
+          : `${saved.employee_name} đã xác nhận đồng thuận với đánh giá tái ký của hồ sơ ${saved.case_code}.`,
+    priority: "HIGH",
+    action_label: saved.is_conditional_case && rawStatus === "AGREED" ? "Tạo hợp đồng mới" : "Xem hồ sơ tái ký",
+    target_type: "CONTRACT_RENEWAL",
+    target_id: caseId,
+    dedupe_key: `RENEWAL_EMP_FEEDBACK:${caseId}:${Date.now()}`,
+    urls: { hr: "#/hop-dong", approver: "#/hop-dong", employee: "#/ho-so-ca-nhan" },
+    payload: {
+      renewal_case_id: caseId,
+      case_code: saved.case_code,
+      feedback_status: rawStatus,
+      current_stage: saved.current_stage,
+    },
+  }).catch((err) =>
+    console.warn("Notify HR employee feedback failed:", err?.message || err),
+  );
+
+  return saved;
+};
 
 const formatDateVn = (isoDate) => {
   const raw = normalizeText(isoDate);

@@ -29,13 +29,33 @@ export const resolvePathWithinRoot = (rootDir, storedPath) => {
 };
 
 export const resolveExistingPathWithinRoots = (primaryRoot, storedPath) => {
-  const primary = resolvePathWithinRoot(primaryRoot, storedPath);
-  if (!primary) return null;
-  if (fs.existsSync(primary)) return primary;
-  const legacyRoot = path.resolve(LEGACY_UPLOADS_ROOT, path.relative(UPLOADS_ROOT, primaryRoot));
-  const legacy = resolvePathWithinRoot(legacyRoot, storedPath);
-  if (legacy && fs.existsSync(legacy)) return legacy;
-  return primary;
+  if (!storedPath) return null;
+  const raw = String(storedPath).trim();
+  const normalizedCandidates = [raw];
+  const strippedLeadingSlash = raw.replace(/^[/\\]+/, "");
+  if (strippedLeadingSlash !== raw) normalizedCandidates.push(strippedLeadingSlash);
+  const strippedBackendPrefix = strippedLeadingSlash.replace(/^backend[/\\]+/i, "");
+  if (strippedBackendPrefix !== strippedLeadingSlash) {
+    normalizedCandidates.push(strippedBackendPrefix);
+  }
+
+  const legacyRoot = path.resolve(
+    LEGACY_UPLOADS_ROOT,
+    path.relative(UPLOADS_ROOT, primaryRoot),
+  );
+
+  let firstPrimary = null;
+  for (const candidate of normalizedCandidates) {
+    const primary = resolvePathWithinRoot(primaryRoot, candidate);
+    if (primary) {
+      if (!firstPrimary) firstPrimary = primary;
+      if (fs.existsSync(primary)) return primary;
+    }
+    const legacy = resolvePathWithinRoot(legacyRoot, candidate);
+    if (legacy && fs.existsSync(legacy)) return legacy;
+  }
+
+  return firstPrimary;
 };
 
 export const toStoredRelativePath = (absolutePath) =>

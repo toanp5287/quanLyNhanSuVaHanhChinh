@@ -9,8 +9,29 @@ export const esc = (v) =>
 
 export const fmtDate = (v) => {
   if (!v) return "-";
-  const [y, m, d] = String(v).slice(0, 10).split("-");
+  const str = String(v).trim();
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(str)) return str;
+  const [y, m, d] = str.slice(0, 10).split("-");
   return y && m && d ? `${d}/${m}/${y}` : "-";
+};
+
+export const fmtDateTime = (v) => {
+  if (!v) return "-";
+  const str = String(v).trim();
+  if (!str) return "-";
+  const dt = new Date(str);
+  if (Number.isNaN(dt.getTime())) return str;
+  const parts = new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(dt);
+  const get = (t) => parts.find((p) => p.type === t)?.value || "";
+  return `${get("day")}/${get("month")}/${get("year")} ${get("hour")}:${get("minute")}`;
 };
 
 export const fmtMoney = (v) => {

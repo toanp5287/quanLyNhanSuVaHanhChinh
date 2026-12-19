@@ -106,7 +106,7 @@ const downloadExportFromPreview = async (format, button) => {
       error,
       "Không thể tải file hợp đồng này.",
     );
-    window.alert(message);
+    window.showToast?.(message, "error");
   } finally {
     if (button) {
       button.disabled = false;

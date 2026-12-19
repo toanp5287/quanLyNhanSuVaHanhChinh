@@ -170,7 +170,11 @@ export const stepNumber = (value) => {
 
 const isManagerContinueRec = (val) => {
   const s = String(val || "").trim();
-  return s === "Tiếp tục tái ký" || s === "Đề xuất tiếp tục sử dụng";
+  return (
+    s === "Tiếp tục tái ký" ||
+    s === "Tái ký có điều kiện" ||
+    s === "Đề xuất tiếp tục sử dụng"
+  );
 };
 
 const isManagerStopRec = (val) => {
@@ -256,31 +260,38 @@ const buildWorkflowFlow = (current) => {
     return steps;
   }
 
-  // Nhánh 4: Luồng tái ký chuẩn (chưa phản hồi hoặc đã đồng ý)
-  const proposalUsedOrUpcoming =
-    !hasCase ||
-    step < 9 ||
-    Boolean(proposalStatus) ||
-    Boolean(approvalStatus);
-  const showCb = Boolean(cbStatus) || proposalStatus === "CB_REVIEW" || step === 7;
-  const proposalSubmitted =
-    ["SUBMITTED", "CB_REVIEW", "APPROVAL", "CLOSED"].includes(proposalStatus) ||
-    approvalStatus === "APPROVED" ||
-    step >= 7 ||
-    isCompleted;
-  const approvalDone =
-    approvalStatus === "APPROVED" || step >= 9 || isCompleted;
-  const draftDone =
-    ["SUBMITTED_FOR_REVIEW", "AGREED", "COMPLETED"].includes(draftStatus) ||
+  // Nhánh 4: Luồng tái ký 5 bước chuẩn
+  const stageStr = String(current.current_stage || "").toUpperCase();
+  const isConditional = managerRec === "Tái ký có điều kiện";
+  const conditionConfirmed =
+    !isConditional ||
+    step >= 9 ||
+    isCompleted ||
+    Boolean(draftStatus) ||
+    Boolean(reviewStatus);
+  const draftSent =
+    ["SUBMITTED_FOR_REVIEW", "AGREED", "LOCKED"].includes(draftStatus) ||
     Boolean(reviewStatus) ||
+    stageStr === "STEP_10_EMPLOYEE_SIGN" ||
+    stageStr === "STEP_10_EMPLOYEE_REVIEW" ||
     step >= 10 ||
     isCompleted;
-  const reviewDone =
-    reviewStatus === "AGREED" || step >= 11 || isCompleted;
+  const employeeSigned =
+    reviewStatus === "AGREED" ||
+    stageStr === "STEP_11_HR_REVIEW_SIGNED" ||
+    stageStr === "STEP_12_DIRECTOR_SIGN" ||
+    step >= 11 ||
+    isCompleted;
+  const submittedToDirector =
+    stageStr === "STEP_12_DIRECTOR_SIGN" ||
+    approvalStatus === "PENDING_APPROVAL" ||
+    approvalStatus === "APPROVED" ||
+    step >= 12 ||
+    isCompleted;
 
   const steps = [
     {
-      label: "Tạo hồ sơ & gửi yêu cầu",
+      label: "B1. HR gửi hỏi nguyện vọng",
       state: !hasCase
         ? "pending"
         : sent || responded
@@ -288,13 +299,15 @@ const buildWorkflowFlow = (current) => {
           : "active",
     },
     {
-      label: agreed ? "Nhân viên phản hồi (Đồng ý)" : "Nhân viên phản hồi",
+      label: agreed ? "B2. Nhân viên đồng ý" : "B2. Nhân viên phản hồi",
       state: responded ? "done" : sent ? "active" : "pending",
     },
     {
-      label: managerContinue
-        ? "Quản lý trực tiếp đánh giá (Tiếp tục)"
-        : "Quản lý trực tiếp đánh giá",
+      label: isConditional
+        ? "B3. Trưởng phòng đánh giá (Có điều kiện)"
+        : managerContinue
+          ? "B3. Trưởng phòng đánh giá (Tiếp tục)"
+          : "B3. Trưởng phòng đánh giá",
       state: managerEvaluated
         ? "done"
         : responded && agreed
@@ -303,31 +316,15 @@ const buildWorkflowFlow = (current) => {
     },
   ];
 
-  if (proposalUsedOrUpcoming) {
+  if (isConditional) {
     steps.push({
-      label: "HR lập đề xuất",
-      state: proposalSubmitted
+      label:
+        stageStr === "STEP_5B_CONDITION_DISPUTED"
+          ? "B3b. NV đề nghị trao đổi điều kiện KPI"
+          : "B3b. NV xác nhận điều kiện KPI",
+      state: conditionConfirmed
         ? "done"
-        : managerContinue || proposalStatus === "DRAFT" || proposalStatus === "RETURNED_FOR_SUPPLEMENT"
-          ? "active"
-          : "pending",
-    });
-    if (showCb) {
-      steps.push({
-        label: "C&B kiểm tra lương",
-        state:
-          cbStatus === "CONFIRMED" || step >= 8 || isCompleted
-            ? "done"
-            : step === 7 || proposalStatus === "CB_REVIEW"
-              ? "active"
-              : "pending",
-      });
-    }
-    steps.push({
-      label: "Quản lý duyệt đơn",
-      state: approvalDone
-        ? "done"
-        : proposalStatus === "APPROVAL" || step === 8
+        : managerEvaluated
           ? "active"
           : "pending",
     });
@@ -335,26 +332,34 @@ const buildWorkflowFlow = (current) => {
 
   steps.push(
     {
-      label: "Soạn thảo HĐ mới",
-      state: draftDone
+      label: "B4a. HR tạo HĐ mới & gửi NV",
+      state: draftSent
         ? "done"
-        : approvalDone || step === 9 || (managerContinue && !proposalUsedOrUpcoming)
+        : managerContinue && conditionConfirmed
           ? "active"
           : "pending",
     },
     {
-      label: "Nhân viên xem xét HĐ",
-      state: reviewDone
+      label: "B4b. Nhân viên xem & ký HĐ",
+      state: employeeSigned
         ? "done"
-        : draftDone || step === 10
+        : draftSent
           ? "active"
           : "pending",
     },
     {
-      label: "Ký & hoàn tất tái ký",
+      label: "B5a. HR trình Giám đốc ký",
+      state: submittedToDirector
+        ? "done"
+        : employeeSigned
+          ? "active"
+          : "pending",
+    },
+    {
+      label: "B5b. Giám đốc duyệt & ký chốt",
       state: isCompleted
         ? "done"
-        : reviewDone || step === 11 || signStatus === "READY_TO_SIGN"
+        : submittedToDirector
           ? "active"
           : "pending",
     },

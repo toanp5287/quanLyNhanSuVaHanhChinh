@@ -234,7 +234,11 @@ export function initTongHopChotCong(user = getCurrentUser()) {
 
   q("#tsCalculate")?.addEventListener("click", () =>
     void run(async () => {
-      const res = await api.post("/timesheets/calculate", { month: state.month });
+      const res = await api.post(
+        "/timesheets/calculate",
+        { month: state.month },
+        { timeout: 60000 },
+      );
       return `Đã tính lại ${res.data?.data?.count ?? 0} kỳ công.`;
     }),
   );

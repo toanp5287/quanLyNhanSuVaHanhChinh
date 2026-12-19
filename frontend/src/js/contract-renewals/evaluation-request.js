@@ -134,16 +134,27 @@ export const openEvaluationRequest = (item, onSuccess) => {
     row("Tài khoản nhận", item.manager_username || "Chưa có tài khoản hợp lệ"),
   ].join("");
   const confirm = dialog.querySelector("[data-eval-request-confirm]");
-  const canSend =
-    item.employee_intent === "Đồng ý" &&
-    !item.manager_evaluated_at &&
-    item.current_stage === "STEP_4_EMPLOYEE_RESPONSE" &&
-    Boolean(item.manager_user_id || item.manager_username);
+  const readyStages = new Set([
+    "STEP_4_EMPLOYEE_RESPONSE",
+    "STEP_4_READY_FOR_EVALUATION",
+  ]);
+  const hasAgreed = item.employee_intent === "Đồng ý";
+  const isNotEvaluated = !item.manager_evaluated_at;
+  const isStageReady = readyStages.has(item.current_stage);
+  const hasValidManager = Boolean(item.manager_user_id || item.manager_username);
+  const canSend = hasAgreed && isNotEvaluated && isStageReady && hasValidManager;
   confirm.disabled = !canSend;
-  setMessage(
-    canSend ? "" : "Không xác định được quản lý trực tiếp hoặc tài khoản hợp lệ để gửi.",
-    !canSend,
-  );
+  let reason = "";
+  if (!hasAgreed) {
+    reason = "Chỉ tạo được yêu cầu đánh giá khi nhân viên đã phản hồi đồng ý tái ký.";
+  } else if (!isNotEvaluated) {
+    reason = "Hồ sơ này đã có kết quả đánh giá từ quản lý trực tiếp.";
+  } else if (!isStageReady) {
+    reason = "Hồ sơ không ở trạng thái chờ tạo yêu cầu đánh giá.";
+  } else if (!hasValidManager) {
+    reason = "Không xác định được quản lý trực tiếp hoặc tài khoản hợp lệ để gửi.";
+  }
+  setMessage(reason, !canSend);
   document.body.appendChild(dialog);
   dialog.classList.remove("hidden");
   dialog.classList.add("flex");

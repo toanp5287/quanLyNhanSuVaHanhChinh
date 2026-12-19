@@ -299,6 +299,32 @@ export const submitDraftForEmployeeReview = async (user, body) => {
           newContractCode = cRows[0]?.contract_code || null;
         }
 
+        if (newContractId) {
+          await connection.query(
+            `UPDATE contracts
+                SET approval_status = 'PENDING_EMPLOYEE_SIGN',
+                    employee_sent_at = NOW(),
+                    employee_sent_by = COALESCE(?, employee_sent_by)
+              WHERE id = ?
+                AND COALESCE(approval_status, 'DRAFT') IN ('DRAFT', 'EMPLOYEE_REVISION_REQUESTED', 'REJECTED')`,
+            [actor.actorEmployeeId || null, newContractId],
+          );
+          if (actor.actorEmployeeId) {
+            await connection
+              .query(
+                `INSERT INTO contract_approval_logs
+                  (contract_id, contract_source, actor_id, action, note)
+                 VALUES (?, 'CONTRACT', ?, 'SEND_TO_EMPLOYEE', ?)`,
+                [
+                  newContractId,
+                  actor.actorEmployeeId,
+                  `HR gửi hợp đồng tái ký ${newContractCode || ""} cho nhân viên xem và ký xác nhận.`,
+                ],
+              )
+              .catch(() => {});
+          }
+        }
+
         await upsertAssignment(connection, {
           caseId: input.caseId,
           stageCode: EMPLOYEE_REVIEW_STAGE,

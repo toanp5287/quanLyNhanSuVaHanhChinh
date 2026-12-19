@@ -2,6 +2,10 @@ import api from "../../services/api.js";
 import { STATUS_META, renewalUiActions, state } from "./state.js";
 import { esc, fmtDate, fmtMoney, setText } from "./format.js";
 import { openContractRenewalDetail } from "./navigation.js";
+import {
+  computeContractCountdown,
+  startCountdownTicker,
+} from "../../utils/contract-countdown.js";
 
 const statusOf = (item) => {
   const c = item?.contract || {};
@@ -110,34 +114,80 @@ const renderBody = () => {
             : `Còn ${days} ngày`;
       const count = review.definite_term_signed_count;
       const caseCode = item.renewal_case?.case_code || "";
-      return `<tr class="group hover:bg-surface-container-low/50 align-top">
-        <td class="px-2.5 py-2 max-w-[165px]">
-          <div class="font-medium font-mono text-primary truncate" title="${esc(c.contract_code || "-")}">${esc(c.contract_code || "-")}</div>
-          <div class="text-label-sm text-on-surface-variant truncate" title="${esc(caseCode || "Chưa có hồ sơ")}">${caseCode ? `HS: ${esc(caseCode)}` : "Chưa có hồ sơ"}</div>
-          ${item.renewal_case?.employee_responded_at ? `<div class="text-label-sm truncate ${String(item.renewal_case.employee_intent) === "Không đồng ý" ? "text-error" : "text-primary"}" title="${esc(item.renewal_case.employee_intent_note || item.renewal_case.employee_intent || "")}">PH: ${esc(item.renewal_case.employee_intent || "-")}</div>` : ""}
+      const isEmployeeDeclined =
+        String(item.renewal_case?.status || "").toUpperCase() === "EMPLOYEE_DECLINED" ||
+        String(item.renewal_case?.employee_review_status || "").toUpperCase() === "EMPLOYEE_DECLINED";
+      const declineReason = item.renewal_case?.decline_reason || "";
+      const roundNum = Number(item.renewal_case?.renewal_round || 1);
+      const isLeavingRound2 = isEmployeeDeclined && roundNum >= 2;
+      const countdown = isLeavingRound2 && c.end_date ? computeContractCountdown(c.end_date) : null;
+      const rowBg = isLeavingRound2
+        ? "bg-red-50/95 hover:bg-red-100/90 border-l-4 border-l-red-600"
+        : isEmployeeDeclined
+          ? "bg-rose-50/70 hover:bg-rose-50"
+          : "hover:bg-surface-container-low/50";
+      const stickyBg = isLeavingRound2
+        ? "bg-red-50/95 group-hover:bg-red-100/90"
+        : isEmployeeDeclined
+          ? "bg-rose-50/90 group-hover:bg-rose-50"
+          : "bg-surface-container-lowest group-hover:bg-surface-container-low";
+      return `<tr class="group ${rowBg} align-top">
+        <td class="px-2.5 py-2 max-w-[180px]">
+          <div class="font-medium font-mono ${isLeavingRound2 ? "text-red-700 font-bold" : "text-primary"} truncate" title="${esc(c.contract_code || "-")}">${esc(c.contract_code || "-")}</div>
+          <div class="text-label-sm text-on-surface-variant truncate" title="${esc(caseCode || "Chưa có hồ sơ")}">${caseCode ? `HS: ${esc(caseCode)}${roundNum > 1 ? ` (V${roundNum})` : ""}` : "Chưa có hồ sơ"}</div>
+          ${
+            isEmployeeDeclined
+              ? `<div class="text-label-sm ${isLeavingRound2 ? "text-red-700" : "text-rose-700"} font-semibold truncate" title="${esc(declineReason || "Nhân viên từ chối tái ký")}">Từ chối${roundNum >= 2 ? ` (TL lần ${roundNum})` : ""}: ${esc(declineReason || "Đã từ chối tái ký")}</div>`
+              : item.renewal_case?.employee_responded_at
+                ? `<div class="text-label-sm truncate ${String(item.renewal_case.employee_intent) === "Không đồng ý" ? "text-error" : "text-primary"}" title="${esc(item.renewal_case.employee_intent_note || item.renewal_case.employee_intent || "")}">PH: ${esc(item.renewal_case.employee_intent || "-")}</div>`
+                : ""
+          }
         </td>
         <td class="px-2.5 py-2 max-w-[200px]">
-          <div class="font-medium text-on-surface truncate" title="${esc(e.full_name || "-")}">${esc(e.full_name || "-")}</div>
+          <div class="font-medium ${isLeavingRound2 ? "text-red-900 font-semibold" : "text-on-surface"} truncate" title="${esc(e.full_name || "-")}">${esc(e.full_name || "-")}</div>
           <div class="text-label-sm text-on-surface-variant truncate" title="${esc(`${e.employee_code || "-"} · ${e.department?.name || "-"}`)}">${esc(e.employee_code || "-")} · ${esc(e.department?.name || "-")}</div>
         </td>
         <td class="px-2.5 py-2 text-on-surface-variant max-w-[140px]">
           <span class="block truncate" title="${esc(formatContractType(c.contract_type))}">${esc(formatContractType(c.contract_type))}</span>
         </td>
         <td class="px-2.5 py-2 whitespace-nowrap">
-          <div>${fmtDate(c.end_date)}</div>
-          <div class="text-label-sm text-on-surface-variant">${esc(daysText)}</div>
+          <div class="${isLeavingRound2 ? "font-bold text-red-700" : ""}">${fmtDate(c.end_date)}</div>
+          ${
+            isLeavingRound2 && c.end_date
+              ? `<div class="mt-0.5 inline-flex items-center gap-1 rounded bg-red-100 border border-red-200 px-1.5 py-0.5 font-mono text-[11px] font-bold text-red-700" title="Đếm ngược thời gian hết hợp đồng">
+                   <span data-expiry-countdown="${esc(c.end_date)}">${esc(countdown?.compactText || daysText)}</span>
+                 </div>`
+              : `<div class="text-label-sm text-on-surface-variant">${esc(daysText)}</div>`
+          }
         </td>
         <td class="px-2.5 py-2 whitespace-nowrap">
-          <span class="inline-flex px-2 py-0.5 rounded-full text-label-sm font-medium ${meta.badge}">${esc(meta.label)}</span>
+          <div class="flex flex-col items-start gap-1">
+            ${
+              isLeavingRound2
+                ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-label-sm font-bold bg-red-600 text-white"><span class="w-1.5 h-1.5 rounded-full bg-white animate-pulse"></span>Sắp nghỉ việc · TL lần ${roundNum}</span>`
+                : isEmployeeDeclined
+                  ? `<span class="inline-flex px-2 py-0.5 rounded-full text-label-sm font-semibold bg-rose-600 text-white">Nhân viên từ chối</span>`
+                  : ""
+            }
+            <span class="inline-flex px-2 py-0.5 rounded-full text-label-sm font-medium ${meta.badge}">${esc(meta.label)}</span>
+          </div>
         </td>
         <td class="px-2 py-2 text-center whitespace-nowrap">${count === null || count === undefined ? "-" : esc(count)}</td>
         <td class="px-2.5 py-2 text-right whitespace-nowrap font-medium">${fmtMoney(c.signed_salary)}</td>
-        <td class="sticky right-0 bg-surface-container-lowest group-hover:bg-surface-container-low border-l border-surface-variant/60 px-2.5 py-2 text-center whitespace-nowrap">
-          <button type="button" class="cr-action px-2.5 py-1 rounded bg-primary text-on-primary text-label-sm font-medium hover:bg-primary-container whitespace-nowrap" data-action="view-case" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">Chi tiết</button>
+        <td class="sticky right-0 ${stickyBg} border-l border-surface-variant/60 px-2.5 py-2 text-center whitespace-nowrap">
+          <div class="inline-flex items-center gap-1">
+            ${
+              isLeavingRound2
+                ? `<button type="button" class="cr-action px-2 py-1 rounded border border-red-600 bg-white text-red-700 hover:bg-red-50 text-label-sm font-semibold whitespace-nowrap" data-action="view-contract" data-contract-id="${esc(c.id)}" title="Xem hợp đồng & đếm ngược hết hạn">Xem HĐ</button>`
+                : ""
+            }
+            <button type="button" class="cr-action px-2.5 py-1 rounded ${isEmployeeDeclined ? "bg-rose-600 text-white hover:bg-rose-700" : "bg-primary text-on-primary hover:bg-primary-container"} text-label-sm font-medium whitespace-nowrap" data-action="view-case" data-id="${esc(c.id)}" data-contract-id="${esc(c.id)}" data-employee-id="${esc(e.id)}" data-case-id="${esc(item.renewal_case?.id || "")}">${isEmployeeDeclined ? "Xử lý từ chối" : "Chi tiết"}</button>
+          </div>
         </td>
       </tr>`;
     })
     .join("");
+  startCountdownTicker();
 };
 
 const render = () => {
@@ -222,6 +272,12 @@ export const bindCandidateEvents = () => {
       const caseId = actionBtn.getAttribute("data-case-id");
       if (action === "view-case") {
         openContractRenewalDetail(contractId, caseId);
+      } else if (action === "view-contract" && contractId) {
+        window.dispatchEvent(
+          new CustomEvent("hrm:open-contract", {
+            detail: { contractId: Number(contractId), tab: "info" },
+          }),
+        );
       }
       return;
     }

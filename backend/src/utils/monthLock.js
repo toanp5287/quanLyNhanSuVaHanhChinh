@@ -65,12 +65,38 @@ const standardDays = (month) => {
   return days;
 };
 
+const toMonthString = (workDate) => {
+  if (!workDate) return "";
+  if (workDate instanceof Date && !Number.isNaN(workDate.getTime())) {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      year: "numeric",
+      month: "2-digit",
+    })
+      .format(workDate)
+      .slice(0, 7);
+  }
+  const str = String(workDate).trim();
+  if (/^\d{4}-\d{2}/.test(str)) return str.slice(0, 7);
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      year: "numeric",
+      month: "2-digit",
+    })
+      .format(parsed)
+      .slice(0, 7);
+  }
+  return str.slice(0, 7);
+};
+
 export const resolveOpenPayrollMonth = async (
   connection = db,
   employeeId,
   workDate,
 ) => {
-  const month = String(workDate || "").slice(0, 7);
+  const month = toMonthString(workDate);
   if (!employeeId || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return month;
 
   let target = month;

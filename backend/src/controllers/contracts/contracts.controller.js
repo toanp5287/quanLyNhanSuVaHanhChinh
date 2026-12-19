@@ -143,6 +143,7 @@ export const getContractDetailHandler = async (req, res) => {
       success: true,
       can_manage: canManageContracts(req.user),
       contract: result.contract,
+      renewal_info: result.renewal_info || null,
       file: result.file,
       versions: result.versions || [],
       history: result.history,
@@ -188,6 +189,16 @@ export const downloadContractFileHandler = async (req, res) => {
     }
 
     res.setHeader("Cache-Control", "no-store");
+    if (result.buffer) {
+      const fileName = safeFileName(result.fileName || "hop-dong.pdf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", result.mimeType || "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(result.fileName || "hop-dong.pdf")}`,
+      );
+      return res.status(200).send(result.buffer);
+    }
     return res.download(result.filePath, result.fileName);
   } catch (error) {
     console.error("Lỗi tải file hợp đồng:", error);
@@ -250,6 +261,16 @@ export const downloadContractVersionHandler = async (req, res) => {
     }
 
     res.setHeader("Cache-Control", "no-store");
+    if (result.buffer) {
+      const fileName = safeFileName(result.fileName || "hop-dong.pdf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", result.mimeType || "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(result.fileName || "hop-dong.pdf")}`,
+      );
+      return res.status(200).send(result.buffer);
+    }
     return res.download(result.filePath, result.fileName);
   } catch (error) {
     console.error("Lỗi tải phiên bản file hợp đồng:", error);
@@ -288,6 +309,16 @@ export const downloadContractOfficialFileHandler = async (req, res) => {
     }
 
     res.setHeader("Cache-Control", "no-store");
+    if (result.buffer) {
+      const fileName = safeFileName(result.fileName || "hop-dong.pdf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", result.mimeType || "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(result.fileName || "hop-dong.pdf")}`,
+      );
+      return res.status(200).send(result.buffer);
+    }
     return res.download(result.filePath, result.fileName);
   } catch (error) {
     console.error("Lỗi tải bản hợp đồng chính thức:", error);
@@ -528,6 +559,9 @@ export const viewMyOfficialContractFileHandler = async (req, res) => {
       "Content-Disposition",
       `inline; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(result.fileName)}`,
     );
+    if (result.buffer) {
+      return res.status(200).send(result.buffer);
+    }
     return res.sendFile(result.filePath);
   } catch (error) {
     console.error("Lỗi xem bản hợp đồng chính thức:", error);
@@ -573,6 +607,16 @@ export const downloadMyOfficialContractFileHandler = async (req, res) => {
     }
 
     res.setHeader("Cache-Control", "no-store");
+    if (result.buffer) {
+      const fileName = safeFileName(result.fileName || "hop-dong.pdf");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Type", result.mimeType || "application/pdf");
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="${fileName}"; filename*=UTF-8''${encodeURIComponent(result.fileName || "hop-dong.pdf")}`,
+      );
+      return res.status(200).send(result.buffer);
+    }
     return res.download(result.filePath, result.fileName);
   } catch (error) {
     console.error("Lỗi tải bản hợp đồng chính thức của nhân viên:", error);
@@ -883,6 +927,15 @@ export const requestMyContractRevisionHandler = async (req, res) => {
       });
     }
 
+    if (result.invalidState) {
+      return res.status(400).json({
+        success: false,
+        message:
+          result.reason ||
+          "Nhân viên chưa ký xác nhận hợp đồng, chưa thể trình Giám đốc",
+      });
+    }
+
     if (result.forbidden) {
       return res.status(403).json({
         success: false,
@@ -1016,6 +1069,15 @@ export const uploadContractFileHandler = async (req, res) => {
       );
     }
 
+    if (result.invalidState) {
+      return res.status(400).json({
+        success: false,
+        message:
+          result.reason ||
+          "Nhân viên chưa ký xác nhận hợp đồng, chưa thể trình Giám đốc",
+      });
+    }
+
     if (result.forbidden) {
       return fail(
         403,
@@ -1066,6 +1128,15 @@ export const sendContractToEmployeeHandler = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    if (result.invalidState) {
+      return res.status(400).json({
+        success: false,
+        message:
+          result.reason ||
+          "Nhân viên chưa ký xác nhận hợp đồng, chưa thể trình Giám đốc",
       });
     }
 
@@ -1128,6 +1199,15 @@ export const submitContractApprovalHandler = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
+      });
+    }
+
+    if (result.invalidState) {
+      return res.status(400).json({
+        success: false,
+        message:
+          result.reason ||
+          "Nhân viên chưa ký xác nhận hợp đồng, chưa thể trình Giám đốc",
       });
     }
 
@@ -1683,6 +1763,15 @@ export const getContractTemplateEditorConfigHandler = async (req, res) => {
       req.query || {},
     );
 
+    if (result.invalidState) {
+      return res.status(400).json({
+        success: false,
+        message:
+          result.reason ||
+          "Nhân viên chưa ký xác nhận hợp đồng, chưa thể trình Giám đốc",
+      });
+    }
+
     if (result.forbidden) {
       return res.status(403).json({
         success: false,
@@ -2037,6 +2126,15 @@ export const updateContractHandler = async (req, res) => {
       });
     }
 
+    if (result.invalidState) {
+      return res.status(400).json({
+        success: false,
+        message:
+          result.reason ||
+          "Nhân viên chưa ký xác nhận hợp đồng, chưa thể trình Giám đốc",
+      });
+    }
+
     if (result.forbidden) {
       return res.status(403).json({
         success: false,
@@ -2096,6 +2194,15 @@ export const exportGeneratedContractHandler = async (req, res) => {
         message: "Không tìm thấy hợp đồng trong phạm vi dữ liệu được phép",
       });
     }
+    if (result.invalidState) {
+      return res.status(400).json({
+        success: false,
+        message:
+          result.reason ||
+          "Nhân viên chưa ký xác nhận hợp đồng, chưa thể trình Giám đốc",
+      });
+    }
+
     if (result.forbidden) {
       return res.status(403).json({
         success: false,

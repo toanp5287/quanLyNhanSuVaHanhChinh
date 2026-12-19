@@ -1290,44 +1290,69 @@ const submitDirectorReject = async (event) => {
   }
 };
 
-const fetchProfileByEmployee = async (request) => {
+const buildFallbackProfileFromRequest = (request) => {
   const code = request.employee_code || request.employee_code_at_submit;
-  const response = await api.get("/employees", {
-    params: {
-      status: "ALL",
-      ...(code ? { keyword: code } : {}),
-    },
-  });
-  const employees = response.data?.data?.employees || [];
-  return (
-    employees.find(
-      (employee) => Number(employee.id) === Number(request.employee_id),
-    ) ||
-    employees.find((employee) => employee.employee_code === code) ||
-    {
-      id: request.employee_id,
-      employee_code: code,
-      employee_code_at_submit: request.employee_code_at_submit,
-      full_name: request.full_name_at_submit || request.full_name,
-      department_name: request.department_name_at_submit || request.department_name,
-      position_title: request.profile_position_title,
-      position_name: request.profile_position_title,
-      work_status: request.profile_work_status,
-      hire_date: request.profile_hire_date,
-      phone: request.profile_phone,
-      email: request.profile_email,
-      grade_level: request.profile_grade_level,
-      citizen_id: request.profile_citizen_id,
-    }
-  );
+  return {
+    id: request.employee_id,
+    employee_code: code,
+    employee_code_at_submit: request.employee_code_at_submit,
+    full_name: request.full_name_at_submit || request.full_name,
+    department_name: request.department_name_at_submit || request.department_name,
+    position_title: request.profile_position_title,
+    position_name: request.profile_position_title,
+    work_status: request.profile_work_status,
+    hire_date: request.profile_hire_date,
+    phone: request.profile_phone,
+    email: request.profile_email,
+    grade_level: request.profile_grade_level,
+    citizen_id: request.profile_citizen_id,
+  };
+};
+
+const fetchProfileByEmployee = async (request) => {
+  const fallback = buildFallbackProfileFromRequest(request);
+  const canViewDirectory =
+    hasPermission("HR.PROFILE_MANAGE", state.currentUser) ||
+    hasPermission("HR.PROFILE_VIEW", state.currentUser);
+  if (!canViewDirectory) {
+    return fallback;
+  }
+  const code = request.employee_code || request.employee_code_at_submit;
+  try {
+    const response = await api.get("/employees", {
+      timeout: 10000,
+      params: {
+        status: "ALL",
+        ...(code ? { keyword: code } : {}),
+      },
+    });
+    const raw = response.data?.data;
+    const employees = Array.isArray(raw)
+      ? raw
+      : raw?.employees || raw?.items || response.data?.employees || [];
+    return (
+      employees.find(
+        (employee) => Number(employee.id) === Number(request.employee_id),
+      ) ||
+      employees.find((employee) => employee.employee_code === code) ||
+      fallback
+    );
+  } catch {
+    return fallback;
+  }
 };
 
 const fetchContractsByEmployee = async (request) => {
   const code = request.employee_code || request.employee_code_at_submit;
   const response = await api.get("/contracts", {
+    timeout: 10000,
     params: code ? { keyword: code } : {},
   });
-  const contracts = response.data?.data?.contracts || [];
+  const contracts =
+    response.data?.contracts ||
+    response.data?.data?.contracts ||
+    (Array.isArray(response.data?.data) ? response.data.data : []) ||
+    [];
   return contracts.filter(
     (contract) =>
       Number(contract.employee_id) === Number(request.employee_id) ||
@@ -1337,21 +1362,29 @@ const fetchContractsByEmployee = async (request) => {
 
 const fetchLeaveBalance = async (request) => {
   const response = await api.get("/leave/balances", {
+    timeout: 10000,
     params: {
       employee_id: request.employee_id,
       year: new Date().getFullYear(),
     },
   });
   const data = response.data?.data;
-  return Array.isArray(data) ? data[0] || null : data || null;
+  if (Array.isArray(data)) return data[0] || null;
+  if (Array.isArray(data?.balances)) return data.balances[0] || null;
+  if (Array.isArray(data?.items)) return data.items[0] || null;
+  return data?.balance || data || null;
 };
 
 const fetchLeaveRequests = async (request) => {
   const response = await api.get("/leave/requests", {
+    timeout: 10000,
     params: { employee_id: request.employee_id },
   });
   const data = response.data?.data;
-  return Array.isArray(data) ? data : [];
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.requests)) return data.requests;
+  if (Array.isArray(data?.items)) return data.items;
+  return [];
 };
 
 const settledValue = (result, fallback = null) =>
@@ -1581,8 +1614,8 @@ const renderHrLeaveBlock = (balance, leaves, balanceError, leaveError, canView) 
 
 const renderHrProfile = async (request) => {
   const section = document.getElementById("detailHrProfileSection");
-  const content = document.getElementById("detailHrProfileContent");
-  if (!section || !content || !state.currentUser) {
+  const initialContent = document.getElementById("detailHrProfileContent");
+  if (!section || !initialContent || !state.currentUser) {
     section?.classList.add("hidden");
     return;
   }
@@ -1597,9 +1630,6 @@ const renderHrProfile = async (request) => {
     "#detailHrProfileEmployee",
     `${request.full_name_at_submit || request.full_name || "—"} (${request.employee_code_at_submit || request.employee_code || "—"})`,
   );
-  content.innerHTML = `
-    <p class="font-body-sm text-body-sm text-on-surface-variant">Đang tải hồ sơ liên quan...</p>
-  `;
 
   const sequence = state.requestSeq;
   const canViewContracts =
@@ -1610,46 +1640,80 @@ const renderHrProfile = async (request) => {
     : [];
   const hasBackendContracts =
     backendContracts.length > 0 || Boolean(request.current_contract);
+  const initialContracts = backendContracts.length
+    ? backendContracts
+    : request.current_contract
+      ? [request.current_contract]
+      : [];
 
-  const [profileResult, contractsResult, balanceResult, leaveResult] =
-    await Promise.allSettled([
-      fetchProfileByEmployee(request),
-      hasBackendContracts
-        ? Promise.resolve(
-            backendContracts.length
-              ? backendContracts
-              : [request.current_contract],
-          )
-        : canViewContracts
-          ? fetchContractsByEmployee(request)
-          : Promise.resolve([]),
-      canViewLeave ? fetchLeaveBalance(request) : Promise.resolve(null),
-      canViewLeave ? fetchLeaveRequests(request) : Promise.resolve([]),
-    ]);
-
-  if (sequence !== state.requestSeq) return;
-
-  const blocks = [
-    renderHrInfoBlock(
-      settledValue(profileResult),
-      settledError(profileResult, "Không thể tải hồ sơ nhân viên."),
-      isHr,
-    ),
+  // Render immediately from request snapshot so the panel never stays stuck on a loading placeholder
+  initialContent.innerHTML = [
+    renderHrInfoBlock(buildFallbackProfileFromRequest(request), null, isHr),
     renderHrContractsBlock(
-      settledValue(contractsResult, []),
-      settledError(contractsResult, "Không thể tải hợp đồng lao động."),
-      true,
+      initialContracts,
+      null,
+      hasBackendContracts || canViewContracts,
       request.current_contract || null,
     ),
-    renderHrLeaveBlock(
-      settledValue(balanceResult),
-      settledValue(leaveResult, []),
-      settledError(balanceResult, "Không thể tải quỹ phép."),
-      settledError(leaveResult, "Không thể tải đơn nghỉ."),
-      canViewLeave,
-    ),
-  ];
-  content.innerHTML = blocks.join("");
+    hrNoteBlock("Quỹ phép & đơn nghỉ gần đây", "Đang tải quỹ phép và lịch sử nghỉ..."),
+  ].join("");
+
+  try {
+    const [profileResult, contractsResult, balanceResult, leaveResult] =
+      await Promise.allSettled([
+        fetchProfileByEmployee(request),
+        hasBackendContracts
+          ? Promise.resolve(initialContracts)
+          : canViewContracts
+            ? fetchContractsByEmployee(request)
+            : Promise.resolve([]),
+        canViewLeave ? fetchLeaveBalance(request) : Promise.resolve(null),
+        canViewLeave ? fetchLeaveRequests(request) : Promise.resolve([]),
+      ]);
+
+    if (sequence !== state.requestSeq) return;
+    const liveContent = document.getElementById("detailHrProfileContent");
+    if (!liveContent) return;
+
+    const blocks = [
+      renderHrInfoBlock(
+        settledValue(profileResult) || buildFallbackProfileFromRequest(request),
+        settledError(profileResult, "Không thể tải hồ sơ nhân viên."),
+        isHr,
+      ),
+      renderHrContractsBlock(
+        settledValue(contractsResult, initialContracts),
+        settledError(contractsResult, "Không thể tải hợp đồng lao động."),
+        true,
+        request.current_contract || null,
+      ),
+      renderHrLeaveBlock(
+        settledValue(balanceResult),
+        settledValue(leaveResult, []),
+        settledError(balanceResult, "Không thể tải quỹ phép."),
+        settledError(leaveResult, "Không thể tải đơn nghỉ."),
+        canViewLeave,
+      ),
+    ];
+    liveContent.innerHTML = blocks.join("");
+  } catch (error) {
+    if (sequence !== state.requestSeq) return;
+    const liveContent = document.getElementById("detailHrProfileContent");
+    if (!liveContent) return;
+    liveContent.innerHTML = [
+      renderHrInfoBlock(buildFallbackProfileFromRequest(request), null, isHr),
+      renderHrContractsBlock(
+        initialContracts,
+        null,
+        true,
+        request.current_contract || null,
+      ),
+      hrNoteBlock(
+        "Quỹ phép & đơn nghỉ gần đây",
+        errorMessage(error, "Không thể tải dữ liệu quỹ phép."),
+      ),
+    ].join("");
+  }
 };
 
 const renderDetail = (request) => {

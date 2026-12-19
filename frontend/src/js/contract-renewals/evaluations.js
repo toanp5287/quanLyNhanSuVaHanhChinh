@@ -1,5 +1,6 @@
 import api from "../../services/api.js";
 import { getCurrentUser, hasPermission } from "../../services/auth.service.js";
+import { canManageContractRenewals } from "./permissions.js";
 import { openManagerApprovalModal } from "../contract-renewal-manager-approval-modal.js";
 import { openManagerEvaluationModal } from "../contract-renewal-manager-evaluation-modal.js";
 import { confirmAction } from "./confirm.js";
@@ -48,13 +49,16 @@ const configByRole = {
 };
 
 const isContinue = (val) =>
-  val === "Tiếp tục tái ký" || val === "Đề xuất tiếp tục sử dụng";
+  val === "Tiếp tục tái ký" ||
+  val === "Tái ký có điều kiện" ||
+  val === "Đề xuất tiếp tục sử dụng";
 const isStop = (val) =>
   val === "Không tiếp tục tái ký" || val === "Không đề xuất tiếp tục sử dụng";
 
 const statusLabel = (item) => {
   const mgrResult = item.evaluations?.manager?.result;
   if (mgrResult) {
+    if (mgrResult === "Tái ký có điều kiện") return "Quản lý đề xuất: Tái ký có điều kiện";
     if (isContinue(mgrResult)) return "Quản lý đề xuất: Tiếp tục tái ký";
     if (isStop(mgrResult)) return "Quản lý đề xuất: Không tiếp tục tái ký";
   }
@@ -145,7 +149,8 @@ const renderRows = (role) => {
             role === "HR" &&
             item.employee_intent === "Đồng ý" &&
             !item.evaluations?.manager?.result &&
-            item.current_stage === "STEP_4_EMPLOYEE_RESPONSE"
+            (item.current_stage === "STEP_4_EMPLOYEE_RESPONSE" ||
+              item.current_stage === "STEP_4_READY_FOR_EVALUATION")
               ? `<button type="button" class="eval-request px-3 py-1.5 rounded bg-primary text-on-primary text-label-sm" data-id="${esc(item.case_id)}">Tạo yêu cầu đánh giá</button>`
               : ""
           }
@@ -232,6 +237,13 @@ const loadManagerApprovals = async () => {
 const loadCases = async (role) => {
   const config = configByRole[role];
   const state = stateByRole[role];
+  if (role === "HR" && !canManageContractRenewals(getCurrentUser())) {
+    state.loading = false;
+    state.error = "";
+    state.cases = [];
+    renderRows(role);
+    return;
+  }
   const seq = ++state.seq;
   state.loading = true;
   state.error = "";
@@ -415,19 +427,21 @@ const submitForm = async (role, button) => {
 
   if (button) button.disabled = true;
   setFormMessage(role, "Đang gửi kết quả đánh giá...");
+  let succeeded = false;
   try {
     const suffix = role === "HR" ? "hr" : "manager";
     const res = await api.post(
       `/contract-renewals/evaluations/${encodeURIComponent(state.selected.case_id)}/${suffix}`,
       { result, note, items },
+      { timeout: 30000 },
     );
+    succeeded = true;
     const hrName = res.data?.data?.recipient_hr?.full_name;
-    setFormMessage(
-      role,
-      hrName
-        ? `Đã gửi kết quả đánh giá về HR phụ trách: ${hrName}.`
-        : "Đã lưu và gửi kết quả đánh giá.",
-    );
+    const okMsg = hrName
+      ? `Đã gửi kết quả đánh giá về HR phụ trách: ${hrName}.`
+      : "Đã lưu và gửi kết quả đánh giá.";
+    setFormMessage(role, okMsg);
+    window.showToast?.(okMsg, "success");
     await loadCases(role);
     setFormEditable(panel, false, role);
     window.dispatchEvent(
@@ -436,8 +450,15 @@ const submitForm = async (role, button) => {
       }),
     );
   } catch (error) {
-    setFormMessage(role, error.response?.data?.message || "Không thể lưu đánh giá.", true);
-    if (button) button.disabled = false;
+    const errMsg =
+      error?.response?.data?.message ||
+      (error?.code === "ECONNABORTED"
+        ? "Hết thời gian chờ máy chủ. Vui lòng thử lại."
+        : "Không thể lưu đánh giá.");
+    setFormMessage(role, errMsg, true);
+    window.showToast?.(errMsg, "error");
+  } finally {
+    if (button && !succeeded) button.disabled = false;
   }
 };
 
@@ -483,12 +504,22 @@ export const bindEvaluationEvents = (role, rootId) => {
     }
     const detailBtn = event.target.closest(".eval-detail");
     if (detailBtn) {
-      await openForm(role, detailBtn.getAttribute("data-id"));
+      const id = detailBtn.getAttribute("data-id");
+      if (role === "MANAGER") {
+        openManagerEvaluationModal({ case_id: id });
+      } else {
+        await openForm(role, id);
+      }
       return;
     }
     const openBtn = event.target.closest(".eval-open");
     if (openBtn) {
-      await openForm(role, openBtn.getAttribute("data-id"));
+      const id = openBtn.getAttribute("data-id");
+      if (role === "MANAGER") {
+        openManagerEvaluationModal({ case_id: id });
+      } else {
+        await openForm(role, id);
+      }
       return;
     }
     const submitBtn = event.target.closest(".eval-submit");

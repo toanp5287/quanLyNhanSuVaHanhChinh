@@ -508,23 +508,8 @@ const ensurePermissionsNav = () => {
   // Handled dynamically by renderDynamicSidebar in sidebarConfig.js
 };
 
-const showToast = (message, options = {}) => {
-  const oldToast = document.getElementById(options.id || "hrmToast");
-  if (oldToast) oldToast.remove();
-
-  const toast = document.createElement("div");
-  toast.id = options.id || "hrmToast";
-  toast.className =
-    options.className ||
-    "fixed bottom-5 right-5 z-[100] max-w-sm rounded-lg bg-inverse-surface text-inverse-on-surface shadow-lg px-4 py-3 font-body-sm text-body-sm";
-  toast.textContent = message;
-  document.body.appendChild(toast);
-
-  if (options.persistent !== true) {
-    window.setTimeout(() => toast.remove(), options.duration || 2600);
-  }
-  return toast;
-};
+const showToast = (message, options = {}) =>
+  window.showToast?.(message, options);
 
 const DEBUG_FACE_SCAN = false;
 const FACE_CAPTURE_MODEL = "human-faceres1024-subjectlock-v3";

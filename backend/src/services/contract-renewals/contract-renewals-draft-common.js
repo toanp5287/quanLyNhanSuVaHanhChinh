@@ -5,9 +5,11 @@ import {
 } from "./contract-renewals-common.js";
 
 export const DRAFT_STAGE = "STEP_9_DRAFTING";
-export const EMPLOYEE_REVIEW_STAGE = "STEP_10_EMPLOYEE_REVIEW";
-export const COMPANY_SIGN_STAGE = "STEP_11_COMPANY_SIGN";
-export const EMPLOYEE_SIGN_STAGE = "STEP_11_EMPLOYEE_SIGN";
+export const EMPLOYEE_REVIEW_STAGE = "STEP_10_EMPLOYEE_SIGN";
+export const HR_REVIEW_SIGNED_STAGE = "STEP_11_HR_REVIEW_SIGNED";
+export const DIRECTOR_SIGN_STAGE = "STEP_12_DIRECTOR_SIGN";
+export const COMPANY_SIGN_STAGE = "STEP_12_DIRECTOR_SIGN";
+export const EMPLOYEE_SIGN_STAGE = "STEP_10_EMPLOYEE_SIGN";
 
 export const DRAFT_ACTION = {
   ASSIGNED: "STEP_9_DRAFT_ASSIGNED",
@@ -89,6 +91,7 @@ export const draftStatusLabel = (status) =>
     SUBMITTED_FOR_REVIEW: "Chờ nhân viên xem xét",
     RETURNED_FOR_REVIEW: "Được yêu cầu chỉnh sửa",
     AGREED: "Nhân viên đã đồng ý",
+    EMPLOYEE_DECLINED: "Nhân viên từ chối tái ký",
     LOCKED: "Đã khóa nội dung",
   })[status] || "Chưa soạn thảo";
 
@@ -99,5 +102,6 @@ export const signStatusLabel = (status) =>
     WAITING: "Đang chờ ký",
     SIGNED_COMPANY: "Công ty đã ký",
     SIGNED_EMPLOYEE: "Nhân viên đã ký",
+    DECLINED: "Nhân viên đã từ chối ký",
     COMPLETED: "Hoàn tất ký",
   })[status] || "Chưa phân công ký";

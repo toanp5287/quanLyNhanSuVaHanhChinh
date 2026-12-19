@@ -1,6 +1,7 @@
 import { db } from "../../config/database.js";
 import {
   buildScopeClause,
+  ensureNormalizedRenewalStages,
   fail,
   isHrRenewalRole,
   normalizeText,
@@ -15,6 +16,7 @@ import {
 import { loadCaseForDraft } from "./contract-renewals-draft-access.js";
 import { readRecordedSignatures } from "./contract-renewals-draft-state.js";
 import { loadDraftVersions } from "./contract-renewals-draft-files.js";
+import { ensureDeclineSchema } from "./contract-renewals-decline.service.js";
 
 const loadAssignments = async (connection, caseId) => {
   const [rows] = await connection.query(
@@ -54,14 +56,14 @@ const loadDraftActors = async (connection, employeeId) => {
       ORDER BY COALESCE(e.full_name, u.username) ASC`,
   );
   const [companySigners] = await connection.query(
-    `SELECT DISTINCT u.id AS user_id, u.username, u.role_id, e.full_name, e.employee_code
+    `SELECT DISTINCT u.id AS user_id, u.employee_id, u.username, u.role_id, e.full_name, e.employee_code
        FROM users u
-       INNER JOIN role_permissions rp ON rp.role_id = u.role_id
-       INNER JOIN permissions p ON p.id = rp.permission_id
+       LEFT JOIN role_permissions rp ON rp.role_id = u.role_id
+       LEFT JOIN permissions p ON p.id = rp.permission_id
        LEFT JOIN employees e ON e.id = u.employee_id
       WHERE u.is_active = 1
-        AND p.permission_code = 'HR.CONTRACT_SIGN'
-      ORDER BY COALESCE(e.full_name, u.username) ASC`,
+        AND (UPPER(u.role_id) = 'DIRECTOR' OR p.permission_code = 'HR.CONTRACT_SIGN')
+      ORDER BY (UPPER(u.role_id) = 'DIRECTOR') DESC, u.id ASC`,
   );
   const [employeeUsers] = await connection.query(
     `SELECT u.id AS user_id, u.username, e.id AS employee_id, e.full_name, e.employee_code
@@ -72,9 +74,19 @@ const loadDraftActors = async (connection, employeeId) => {
       LIMIT 1`,
     [Number(employeeId)],
   );
+  const mappedCompanySigners = companySigners.map((r) => ({
+    ...r,
+    user_id: Number(r.user_id),
+    employee_id: r.employee_id ? Number(r.employee_id) : null,
+  }));
+  const defaultCompanySigner =
+    mappedCompanySigners.find((r) => String(r.role_id || "").toUpperCase() === "DIRECTOR") ||
+    mappedCompanySigners[0] ||
+    null;
   return {
     drafters: drafters.map((r) => ({ ...r, user_id: Number(r.user_id) })),
-    company_signers: companySigners.map((r) => ({ ...r, user_id: Number(r.user_id) })),
+    company_signers: mappedCompanySigners,
+    default_company_signer: defaultCompanySigner,
     employee_user: employeeUsers[0]
       ? { ...employeeUsers[0], user_id: Number(employeeUsers[0].user_id), employee_id: Number(employeeUsers[0].employee_id) }
       : null,
@@ -83,26 +95,59 @@ const loadDraftActors = async (connection, employeeId) => {
 
 const loadNewContractSummary = async (connection, newContractId) => {
   if (!newContractId) return null;
-  const [rows] = await connection.query(
-    `SELECT id, contract_code, contract_type,
-            DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
-            DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
-            DATE_FORMAT(effective_date, '%Y-%m-%d') AS effective_date,
-            DATE_FORMAT(signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
-            signed_salary, insurance_salary, status, approval_status, note,
-            previous_contract_id, renewal_case_id
-       FROM contracts
-      WHERE id = ? LIMIT 1`,
-    [Number(newContractId)],
-  );
-  return rows[0] || null;
+  try {
+    const [rows] = await connection.query(
+      `SELECT id, contract_code, contract_type,
+              DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+              DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+              DATE_FORMAT(effective_date, '%Y-%m-%d') AS effective_date,
+              DATE_FORMAT(signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
+              signed_salary, insurance_salary, status, approval_status, note,
+              previous_contract_id, renewal_case_id
+         FROM contracts
+        WHERE id = ? LIMIT 1`,
+      [Number(newContractId)],
+    );
+    return rows[0] || null;
+  } catch (err) {
+    if (err?.code === "ER_BAD_FIELD_ERROR" || /unknown column/i.test(String(err?.message || ""))) {
+      const [rows] = await connection.query(
+        `SELECT id, contract_code, contract_type,
+                DATE_FORMAT(start_date, '%Y-%m-%d') AS start_date,
+                DATE_FORMAT(end_date, '%Y-%m-%d') AS end_date,
+                DATE_FORMAT(signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
+                signed_salary, insurance_salary, status, approval_status, note,
+                previous_contract_id, renewal_case_id
+           FROM contracts
+          WHERE id = ? LIMIT 1`,
+        [Number(newContractId)],
+      );
+      return rows[0] || null;
+    }
+    throw err;
+  }
+};
+
+const parseJsonSafe = (raw) => {
+  if (!raw) return null;
+  if (typeof raw === "object") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
 };
 
 const DRAFT_CASE_SELECT = `
   SELECT cr.id AS case_id, cr.case_code, cr.status AS case_status,
          cr.current_stage, cr.proposal_status, cr.approval_status,
          cr.employee_intent, cr.manager_recommendation, cr.manager_reason,
+         cr.evaluation_snapshot,
          cr.draft_status, cr.employee_review_status, cr.employee_review_note,
+         cr.decline_reason,
+         DATE_FORMAT(cr.declined_at, '%Y-%m-%d %H:%i:%s') AS declined_at,
+         COALESCE(cr.renewal_round, 1) AS renewal_round,
+         cr.previous_renewal_case_id,
          cr.sign_status,
          DATE_FORMAT(cr.signed_at, '%Y-%m-%d %H:%i:%s') AS signed_at,
          cr.completion_status, cr.new_contract_id,
@@ -116,23 +161,32 @@ const DRAFT_CASE_SELECT = `
          c.id AS old_contract_id, c.contract_code,
          c.contract_type AS old_contract_type,
          DATE_FORMAT(c.start_date, '%Y-%m-%d') AS old_start_date,
-         DATE_FORMAT(c.end_date, '%Y-%m-%d') AS old_end_date,
+         DATE_FORMAT(COALESCE(c.end_date, cr.old_contract_end_date), '%Y-%m-%d') AS old_end_date,
          c.signed_salary AS old_signed_salary,
          c.insurance_salary AS old_insurance_salary,
          c.note AS old_note
     FROM contract_renewals cr
     INNER JOIN employees e ON e.id = cr.employee_id
-    INNER JOIN contracts c ON c.id = cr.old_contract_id
+    LEFT JOIN contracts c ON c.id = cr.old_contract_id
 `;
 
 const mapDraftPayload = async (draft, caseIdValue) => {
   const [versions, assignments, signatures, actors, newContract] = await Promise.all([
-    loadDraftVersions(db, caseIdValue),
-    loadAssignments(db, caseIdValue),
-    readRecordedSignatures(db, caseIdValue),
-    loadDraftActors(db, draft.employee_id),
-    loadNewContractSummary(db, draft.new_contract_id),
+    loadDraftVersions(db, caseIdValue).catch(() => []),
+    loadAssignments(db, caseIdValue).catch(() => []),
+    readRecordedSignatures(db, caseIdValue).catch(() => []),
+    loadDraftActors(db, draft.employee_id).catch(() => ({
+      drafters: [],
+      company_signers: [],
+      default_company_signer: null,
+      employee_user: null,
+    })),
+    loadNewContractSummary(db, draft.new_contract_id).catch(() => null),
   ]);
+  const evalSnapshot = parseJsonSafe(draft.evaluation_snapshot);
+  const managerRecommendation =
+    draft.manager_recommendation || evalSnapshot?.recommendation || null;
+  const conditionalGoals = evalSnapshot?.conditional_goals || null;
   return {
     ...draft,
     case_id: Number(draft.case_id),
@@ -141,6 +195,9 @@ const mapDraftPayload = async (draft, caseIdValue) => {
     new_contract_id: draft.new_contract_id ? Number(draft.new_contract_id) : null,
     new_contract: newContract,
     actors,
+    manager_recommendation: managerRecommendation,
+    conditional_goals: conditionalGoals,
+    is_special_circumstance: Boolean(evalSnapshot?.is_special_circumstance),
     draft_status: normalizeText(draft.draft_status) || null,
     draft_status_label: draftStatusLabel(draft.draft_status),
     sign_status: normalizeText(draft.sign_status) || null,
@@ -156,21 +213,14 @@ const mapDraftPayload = async (draft, caseIdValue) => {
 };
 
 export const getRenewalDraft = async (user, caseId) => {
+  await ensureNormalizedRenewalStages();
+  await ensureDeclineSchema();
   const caseIdValue = parsePositiveInt(caseId, null);
   if (!caseIdValue) throw fail("Mã hồ sơ không hợp lệ.", 400);
   const scope = buildScopeClause(user);
   try {
     const [rows] = await db.query(
-      `SELECT cr.id AS case_id, cr.case_code, cr.status AS case_status,
-              cr.current_stage, cr.proposal_status, cr.approval_status,
-              cr.draft_status, cr.employee_review_status, cr.sign_status,
-              cr.signed_at, cr.completion_status, cr.new_contract_id,
-              DATE_FORMAT(cr.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
-              cr.employee_id, e.employee_code, e.full_name AS employee_name,
-              c.id AS old_contract_id, c.contract_code
-         FROM contract_renewals cr
-         INNER JOIN employees e ON e.id = cr.employee_id
-         INNER JOIN contracts c ON c.id = cr.old_contract_id
+      `${DRAFT_CASE_SELECT}
         WHERE cr.id = ? AND ${scope.clause}
         LIMIT 1`,
       [caseIdValue, ...scope.params],
@@ -191,9 +241,16 @@ export const getRenewalDraft = async (user, caseId) => {
 };
 
 export const getEmployeeRenewalDraft = async (user, caseId) => {
+  await ensureDeclineSchema();
   const caseIdValue = parsePositiveInt(caseId, null);
   if (!caseIdValue) throw fail("Mã hồ sơ không hợp lệ.", 400);
-  const employeeId = parsePositiveInt(user?.employee_id, null);
+  let employeeId = parsePositiveInt(user?.employee_id, null);
+  if (!employeeId && user?.user_id) {
+    const [uRows] = await db
+      .query("SELECT employee_id FROM users WHERE id = ? LIMIT 1", [Number(user.user_id)])
+      .catch(() => [[]]);
+    employeeId = parsePositiveInt(uRows[0]?.employee_id, null);
+  }
   if (!employeeId) throw fail("Tài khoản chưa gắn với hồ sơ nhân viên.", 403);
   try {
     const [rows] = await db.query(
@@ -203,7 +260,7 @@ export const getEmployeeRenewalDraft = async (user, caseId) => {
       [caseIdValue, employeeId],
     );
     if (!rows.length) throw fail("Bạn không có quyền xem hồ sơ hợp đồng này.", 403);
-    return mapDraftPayload(rows[0], caseIdValue);
+    return await mapDraftPayload(rows[0], caseIdValue);
   } catch (error) {
     if (error.status) throw error;
     if (

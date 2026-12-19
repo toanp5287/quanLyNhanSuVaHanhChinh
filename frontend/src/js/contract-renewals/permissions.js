@@ -13,5 +13,13 @@ export const canManageContractRenewals = (user = getCurrentUser()) =>
       hasPermission("HR.CONTRACT_MANAGE", user),
   );
 
+export const canAccessContractRenewals = (user = getCurrentUser()) =>
+  Boolean(
+    canManageContractRenewals(user) ||
+      ["DIRECTOR", "SUPER_ADMIN"].includes(
+        String(user?.role_id || "").trim().toUpperCase(),
+      ),
+  );
+
 export const canEvaluateManagerRenewal = (user = getCurrentUser()) =>
   Boolean(user && hasPermission("contract_renewal.evaluate", user));

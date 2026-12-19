@@ -1,9 +1,12 @@
 import { db } from "../../config/database.js";
 import { hasAnyPermission } from "../../utils/helper.js";
 import {
+  CONDITION_CONFIRM_STAGE_CODE,
+  CONDITION_DISPUTED_STAGE_CODE,
   buildScopeClause,
   fail,
   isContinueEvaluationResult,
+  isStopEvaluationResult,
   normalizeText,
 } from "./contract-renewals-common.js";
 import { assertStageActor } from "./contract-renewals-proposals-access.js";
@@ -59,15 +62,45 @@ export const loadCaseForDraft = async (connection, caseId, user, lock = true) =>
 };
 
 export const assertApprovedProposal = (row) => {
-  const approval = normalizeText(row.approval_status);
-  if (approval === "REJECTED") {
-    throw fail("Đề xuất tái ký đã bị từ chối.", 409);
+  const caseStatus = normalizeText(row.case_status || row.status).toUpperCase();
+  const approval = normalizeText(row.approval_status).toUpperCase();
+  const stage = normalizeText(row.current_stage).toUpperCase();
+  if (approval === "REJECTED" || caseStatus === "REJECTED") {
+    throw fail("Hồ sơ tái ký đã bị Giám đốc từ chối.", 409);
   }
-  const managerApproved =
-    normalizeText(row.employee_intent) === "Đồng ý" &&
-    isContinueEvaluationResult(row.manager_recommendation);
-  if (approval !== "APPROVED" && !managerApproved) {
-    throw fail("Hồ sơ chưa được quản lý đề xuất tiếp tục tái ký hoặc chưa được phê duyệt.", 409);
+  if (
+    caseStatus === "NOT_RENEWED" ||
+    normalizeText(row.employee_intent) === "Không đồng ý" ||
+    isStopEvaluationResult(row.manager_recommendation)
+  ) {
+    throw fail("Hồ sơ đã đóng hoặc không tiếp tục tái ký.", 409);
+  }
+  if (stage === CONDITION_CONFIRM_STAGE_CODE) {
+    throw fail(
+      "Đang chờ nhân viên xác nhận điều kiện / mục tiêu KPI tái ký trước khi soạn hợp đồng mới.",
+      409,
+    );
+  }
+  if (stage === CONDITION_DISPUTED_STAGE_CODE) {
+    throw fail(
+      "Nhân viên đang đề nghị trao đổi thêm về điều kiện tái ký, chưa thể phát hành hợp đồng mới.",
+      409,
+    );
+  }
+  const hasContinueEval = isContinueEvaluationResult(row.manager_recommendation);
+  const alreadyInDraftOrLater = [
+    "STEP_9_DRAFTING",
+    "STEP_10_EMPLOYEE_SIGN",
+    "STEP_10_EMPLOYEE_REVIEW",
+    "STEP_11_HR_REVIEW_SIGNED",
+    "STEP_11_SIGNING",
+    "STEP_12_DIRECTOR_SIGN",
+  ].includes(stage);
+  if (!hasContinueEval && !alreadyInDraftOrLater && !normalizeText(row.draft_status)) {
+    throw fail(
+      "Cần hoàn tất đánh giá Tiếp tục tái ký từ quản lý trực tiếp trước khi soạn hợp đồng mới.",
+      409,
+    );
   }
 };
 

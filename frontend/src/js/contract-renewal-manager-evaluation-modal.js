@@ -111,6 +111,11 @@ const state = {
   result: "",
   proposed_contract_type: PROPOSED_CONTRACT_OPTIONS[0],
   proposed_salary_note: "",
+  conditional_goals: "",
+  is_special_circumstance: false,
+  special_circumstance_reason: "",
+  high_score_reject_reason: "",
+  low_score_confirm: false,
   reject_reason_group: "",
   note: "",
   discrepancy_explanation: "",
@@ -126,6 +131,11 @@ const resetState = () => {
     loading: false,
     busy: false,
     projectRatings: {},
+    is_special_circumstance: false,
+    special_circumstance_reason: "",
+    conditional_goals: "",
+    high_score_reject_reason: "",
+    low_score_confirm: false,
     scores: {
       score_project_deadline: 0,
       score_expertise: 0,
@@ -175,17 +185,8 @@ const ensureContainer = () => {
   return node;
 };
 
-const showToastMessage = (text) => {
-  document.getElementById("hrmMgrEvalToast")?.remove();
-  const toast = document.createElement("div");
-  toast.id = "hrmMgrEvalToast";
-  toast.className =
-    "fixed bottom-5 right-5 z-[260] max-w-md rounded-xl bg-emerald-700 text-white px-4 py-3 text-xs font-medium shadow-2xl";
-  toast.style.zIndex = "260";
-  toast.textContent = text;
-  document.body.appendChild(toast);
-  window.setTimeout(() => toast.remove(), 4500);
-};
+const showToastMessage = (text, type = "success") =>
+  window.showToast?.(text, type);
 
 const dash = (v) => String(v ?? "").trim() || "-";
 
@@ -216,29 +217,34 @@ const computeWeightedSummary = () => {
     }
   }
 
-  const suggested = Number(state.detail?.system_suggested_score ?? 0);
+  const rawSuggested = state.detail?.system_suggested_score;
+  const hasSufficientData =
+    rawSuggested !== null &&
+    rawSuggested !== undefined &&
+    Number.isFinite(Number(rawSuggested)) &&
+    Number(rawSuggested) > 0;
+  const suggested = hasSufficientData ? Number(rawSuggested) : null;
   const scoreGap =
-    totalScore !== null && Number.isFinite(suggested)
-      ? Math.abs(totalScore - suggested) > 1.0
+    totalScore !== null && suggested !== null
+      ? Math.abs(totalScore - suggested) >= 1.5
       : false;
-  const isContinue = state.result === "Tiếp tục tái ký";
-  const isStop = state.result === "Không tiếp tục tái ký";
-  const contradiction =
+  const isSpecial = Boolean(state.is_special_circumstance);
+  const isLowScoreKeep =
+    !isSpecial &&
     totalScore !== null &&
-    ((totalScore >= 3.5 && isStop) || (totalScore < 2.5 && isContinue));
-  const discrepancyFlagged = scoreGap || contradiction;
+    totalScore < 2.5 &&
+    state.result === "Tiếp tục tái ký";
+  const isHighScoreReject =
+    !isSpecial &&
+    totalScore !== null &&
+    totalScore >= 3.5 &&
+    state.result === "Không tiếp tục tái ký";
+  const discrepancyFlagged = scoreGap;
 
   const discrepancyReasons = [];
   if (scoreGap) {
     discrepancyReasons.push(
-      `Điểm quản lý chấm (${totalScore.toFixed(2)}) lệch quá 1.0 điểm so với điểm gợi ý hệ thống (${suggested.toFixed(2)}).`,
-    );
-  }
-  if (contradiction) {
-    discrepancyReasons.push(
-      totalScore >= 3.5
-        ? `Điểm tổng kết đạt chuẩn (${totalScore.toFixed(2)} ≥ 3.5) nhưng đề xuất "Không tiếp tục tái ký".`
-        : `Điểm tổng kết không đạt chuẩn (${totalScore.toFixed(2)} < 2.5) nhưng đề xuất "Tiếp tục tái ký".`,
+      `Điểm quản lý chấm (${totalScore.toFixed(2)}) lệch từ 1.50 điểm trở lên so với điểm dữ liệu hệ thống (${suggested.toFixed(2)}).`,
     );
   }
 
@@ -248,6 +254,9 @@ const computeWeightedSummary = () => {
     grade,
     gradeClass,
     suggested,
+    hasSufficientData,
+    isLowScoreKeep,
+    isHighScoreReject,
     discrepancyFlagged,
     discrepancyReasons,
   };
@@ -691,44 +700,67 @@ const renderBlock4 = (d, existing, alreadyCompleted) => {
           </div>
         </div>
         <div class="md:text-right">
-          <div class="text-[11px] text-on-surface-variant uppercase font-semibold">Đối chiếu điểm gợi ý hệ thống</div>
-          <div class="mt-0.5 text-lg font-bold text-on-surface">
-            ${displaySuggested.toFixed(2)} <span class="text-xs font-normal text-on-surface-variant">/ 5.00</span>
-          </div>
+          <div class="text-[11px] text-on-surface-variant uppercase font-semibold">Đối chiếu dữ liệu hệ thống</div>
           ${
-            displayTotal !== null && Number.isFinite(displayTotal)
-              ? `<div class="text-[11px] ${
-                  Math.abs(displayTotal - displaySuggested) > 1.0
-                    ? "text-rose-600 font-semibold"
-                    : "text-emerald-700"
-                }">Độ lệch: ${(displayTotal - displaySuggested >= 0 ? "+" : "") + (displayTotal - displaySuggested).toFixed(2)} điểm</div>`
-              : ""
+            calc.hasSufficientData && calc.suggested !== null
+              ? `<div class="mt-0.5 text-lg font-bold text-on-surface">
+                   ${calc.suggested.toFixed(2)} <span class="text-xs font-normal text-on-surface-variant">/ 5.00</span>
+                 </div>
+                 ${
+                   displayTotal !== null && Number.isFinite(displayTotal)
+                     ? `<div class="text-[11px] ${
+                         Math.abs(displayTotal - calc.suggested) >= 1.5
+                           ? "text-rose-600 font-semibold"
+                           : "text-emerald-700"
+                       }">Độ lệch: ${(displayTotal - calc.suggested >= 0 ? "+" : "") + (displayTotal - calc.suggested).toFixed(2)} điểm</div>`
+                     : ""
+                 }`
+              : `<div class="mt-1 text-xs font-medium text-amber-700">
+                   ${esc(d.system_score_label || "Chưa có dữ liệu dự án trong kỳ")}
+                 </div>`
           }
         </div>
       </div>
 
-      <!-- Banner cảnh báo đỏ khi lệch số liệu hoặc mâu thuẫn -->
+      <!-- Checkbox Hoàn cảnh đặc biệt / Yếu tố khách quan -->
+      <div class="rounded-xl border border-purple-300/70 bg-purple-50/50 p-3.5">
+        <label class="flex items-start gap-2.5 cursor-pointer">
+          <input type="checkbox" data-special-circumstance ${state.is_special_circumstance ? "checked" : ""} ${alreadyCompleted || state.busy ? "disabled" : ""} class="mt-0.5 w-4 h-4 accent-purple-600" />
+          <div class="text-xs">
+            <span class="font-bold text-purple-900">Ghi nhận hoàn cảnh đặc biệt / Yếu tố khách quan</span>
+            <span class="block text-purple-800/80 mt-0.5">Tích chọn nếu nhân sự gặp sự cố bất khả kháng (ốm đau, gia đình, thay đổi yêu cầu khách hàng...) làm ảnh hưởng chỉ số ngắn hạn.</span>
+          </div>
+        </label>
+        ${
+          state.is_special_circumstance
+            ? `<label class="mt-2.5 block text-xs font-semibold text-purple-900">
+                 Lý do hoàn cảnh đặc biệt <span class="text-error">*</span> (tối thiểu 20 ký tự)
+                 <textarea data-special-reason rows="2" maxlength="3000" ${alreadyCompleted || state.busy ? "disabled" : ""} placeholder="Nêu rõ hoàn cảnh khách quan để HR nắm thông tin khi hậu kiểm..." class="mt-1 w-full px-2.5 py-2 rounded-lg border border-purple-300 bg-white text-xs text-on-surface">${esc(state.special_circumstance_reason)}</textarea>
+               </label>`
+            : ""
+        }
+      </div>
+
+      <!-- Banner cảnh báo khi chênh lệch >= 1.50 điểm so với hệ thống -->
       ${
-        displayFlagged
-          ? `<div class="rounded-xl border-2 border-rose-500 bg-rose-50 p-3.5 text-rose-900">
+        displayFlagged && !state.is_special_circumstance
+          ? `<div class="rounded-xl border-2 border-amber-500 bg-amber-50 p-3.5 text-amber-950">
                <div class="flex items-start gap-2">
                  <span class="text-base leading-none">⚠️</span>
                  <div class="flex-1">
-                   <div class="text-xs font-bold uppercase tracking-wide text-rose-800">Cảnh báo: Chấm điểm lệch số liệu thực tế hoặc mâu thuẫn với đề xuất</div>
+                   <div class="text-xs font-bold uppercase tracking-wide text-amber-900">Cảnh báo chênh lệch điểm đánh giá (≥ 1.50 điểm so với hệ thống)</div>
                    <ul class="mt-1 list-disc list-inside text-xs space-y-0.5">
                      ${
                        calc.discrepancyReasons.length
-                         ? calc.discrepancyReasons
-                             .map((r) => `<li>${esc(r)}</li>`)
-                             .join("")
-                         : `<li>Hồ sơ được gắn cờ kiểm tra chéo (Discrepancy Flag) để HR đối chiếu.</li>`
+                         ? calc.discrepancyReasons.map((r) => `<li>${esc(r)}</li>`).join("")
+                         : `<li>Hồ sơ được gắn cờ chênh lệch để HR đối chiếu.</li>`
                      }
                    </ul>
-                   <label class="mt-2.5 block text-xs font-semibold text-rose-900">
-                     Giải trình bắt buộc gửi HR kiểm tra chéo <span class="text-error">*</span> (tối thiểu 20 ký tự)
+                   <label class="mt-2.5 block text-xs font-semibold text-amber-950">
+                     Giải trình ngắn gửi HR đối chiếu <span class="text-error">*</span> (tối thiểu 20 ký tự)
                      <textarea data-discrepancy-input rows="2" maxlength="3000" ${
                        alreadyCompleted || state.busy ? "disabled" : ""
-                     } placeholder="Giải thích rõ căn cứ thực tế cho sự chênh lệch điểm số / đề xuất..." class="mt-1 w-full px-2.5 py-2 rounded-lg border border-rose-300 bg-white text-xs text-on-surface disabled:bg-rose-100/50">${esc(displayDiscrepancyNote)}</textarea>
+                     } placeholder="Giải thích căn cứ thực tế cho sự chênh lệch điểm số..." class="mt-1 w-full px-2.5 py-2 rounded-lg border border-amber-300 bg-white text-xs text-on-surface">${esc(displayDiscrepancyNote)}</textarea>
                    </label>
                  </div>
                </div>
@@ -741,20 +773,23 @@ const renderBlock4 = (d, existing, alreadyCompleted) => {
         Nhận xét tổng hợp của quản lý trực tiếp <span class="text-error">*</span>
         <textarea data-general-comment rows="3" maxlength="5000" ${
           alreadyCompleted || state.busy ? "disabled" : ""
-        } placeholder="Tóm tắt điểm mạnh nổi bật, điểm cần cải thiện và định hướng công việc giai đoạn tới dựa trên dữ liệu thực tế..." class="mt-1 w-full px-3 py-2 rounded-lg border border-surface-variant bg-surface-container-lowest text-xs text-on-surface disabled:bg-surface-container-low">${esc(currentGeneralComment)}</textarea>
+        } placeholder="Tóm tắt điểm mạnh nổi bật, điểm cần cải thiện và định hướng công việc giai đoạn tới..." class="mt-1 w-full px-3 py-2 rounded-lg border border-surface-variant bg-surface-container-lowest text-xs text-on-surface disabled:bg-surface-container-low">${esc(currentGeneralComment)}</textarea>
       </label>
 
-      <!-- Đề xuất của quản lý -->
+      <!-- Đề xuất của quản lý (3 phương án) -->
       <div class="rounded-xl bg-surface-container-lowest border border-surface-variant p-3.5">
         <div class="text-xs font-bold text-on-surface mb-2">Đề xuất của quản lý trực tiếp <span class="text-error">*</span></div>
         <div class="flex flex-wrap gap-2">
           ${MANAGER_EVALUATION_RESULTS.map((opt) => {
             const selected = currentResult === opt;
             const isContinue = opt === "Tiếp tục tái ký";
+            const isConditional = opt === "Tái ký có điều kiện";
             const cls = selected
               ? isContinue
                 ? "border-emerald-600 bg-emerald-50 text-emerald-800 ring-2 ring-emerald-200"
-                : "border-rose-600 bg-rose-50 text-rose-800 ring-2 ring-rose-200"
+                : isConditional
+                  ? "border-amber-600 bg-amber-50 text-amber-800 ring-2 ring-amber-200"
+                  : "border-rose-600 bg-rose-50 text-rose-800 ring-2 ring-rose-200"
               : "border-surface-variant text-on-surface hover:bg-surface-container-low";
             return `<button type="button" data-mgr-eval-result="${esc(opt)}" ${
               alreadyCompleted || state.busy ? "disabled" : ""
@@ -763,25 +798,47 @@ const renderBlock4 = (d, existing, alreadyCompleted) => {
         </div>
 
         ${
-          currentResult === "Tiếp tục tái ký"
-            ? `<div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3 pt-3 border-t border-surface-variant/70">
-                 <label class="block text-xs text-on-surface-variant">
-                   Loại hợp đồng đề xuất <span class="text-error">*</span>
-                   <select data-proposed-contract-type ${
-                     alreadyCompleted || state.busy ? "disabled" : ""
-                   } class="mt-1 w-full h-9 px-2.5 rounded-lg border border-surface-variant bg-surface-container-lowest text-xs text-on-surface disabled:bg-surface-container-low">
-                     ${PROPOSED_CONTRACT_OPTIONS.map(
-                       (opt) =>
-                         `<option value="${esc(opt)}" ${currentProposedType === opt ? "selected" : ""}>${esc(opt)}</option>`,
-                     ).join("")}
-                   </select>
+          calc.isLowScoreKeep
+            ? `<div class="mt-3 rounded-lg border border-amber-400 bg-amber-50 p-3 text-xs text-amber-950">
+                 <div class="font-bold">Nhắc nhở: Điểm tổng kết (${calc.totalScore.toFixed(2)}/5.00) đang dưới 2.50 nhưng bạn chọn "Tiếp tục tái ký".</div>
+                 <label class="mt-2 flex items-center gap-2 cursor-pointer">
+                   <input type="checkbox" data-low-score-confirm ${state.low_score_confirm ? "checked" : ""} class="w-4 h-4 accent-amber-600" />
+                   <span>Tôi xác nhận vẫn đề xuất tiếp tục tái ký (hoặc có thể chọn "Tái ký có điều kiện" / tích "Hoàn cảnh đặc biệt" ở trên).</span>
                  </label>
-                 <label class="block text-xs text-on-surface-variant">
-                   Đề xuất lương / vị trí (nếu có)
-                   <input type="text" data-proposed-salary-note maxlength="255" ${
-                     alreadyCompleted || state.busy ? "disabled" : ""
-                   } value="${esc(currentProposedSalary)}" placeholder="VD: Giữ nguyên bậc lương hoặc đề xuất tăng 10%..." class="mt-1 w-full h-9 px-2.5 rounded-lg border border-surface-variant bg-surface-container-lowest text-xs text-on-surface disabled:bg-surface-container-low" />
-                 </label>
+               </div>`
+            : ""
+        }
+
+        ${
+          currentResult === "Tiếp tục tái ký" || currentResult === "Tái ký có điều kiện"
+            ? `<div class="mt-3 space-y-3 pt-3 border-t border-surface-variant/70">
+                 ${
+                   currentResult === "Tái ký có điều kiện"
+                     ? `<label class="block text-xs font-semibold text-amber-900">
+                          Mục tiêu / KPI cần cải thiện trong kỳ tới <span class="text-error">*</span> (tối thiểu 10 ký tự)
+                          <textarea data-conditional-goals rows="2" maxlength="3000" ${alreadyCompleted || state.busy ? "disabled" : ""} placeholder="VD: Đảm bảo 95% task đúng deadline và hoàn thành chứng chỉ chuyên môn trong 3 tháng đầu..." class="mt-1 w-full px-2.5 py-2 rounded-lg border border-amber-300 bg-amber-50/40 text-xs text-on-surface">${esc(state.conditional_goals)}</textarea>
+                        </label>`
+                     : ""
+                 }
+                 <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                   <label class="block text-xs text-on-surface-variant">
+                     Loại hợp đồng đề xuất <span class="text-error">*</span>
+                     <select data-proposed-contract-type ${
+                       alreadyCompleted || state.busy ? "disabled" : ""
+                     } class="mt-1 w-full h-9 px-2.5 rounded-lg border border-surface-variant bg-surface-container-lowest text-xs text-on-surface disabled:bg-surface-container-low">
+                       ${PROPOSED_CONTRACT_OPTIONS.map(
+                         (opt) =>
+                           `<option value="${esc(opt)}" ${currentProposedType === opt ? "selected" : ""}>${esc(opt)}</option>`,
+                       ).join("")}
+                     </select>
+                   </label>
+                   <label class="block text-xs text-on-surface-variant">
+                     Đề xuất lương / vị trí (nếu có)
+                     <input type="text" data-proposed-salary-note maxlength="255" ${
+                       alreadyCompleted || state.busy ? "disabled" : ""
+                     } value="${esc(currentProposedSalary)}" placeholder="VD: Giữ nguyên bậc lương hoặc đề xuất tăng 10%..." class="mt-1 w-full h-9 px-2.5 rounded-lg border border-surface-variant bg-surface-container-lowest text-xs text-on-surface disabled:bg-surface-container-low" />
+                   </label>
+                 </div>
                </div>`
             : ""
         }
@@ -789,6 +846,14 @@ const renderBlock4 = (d, existing, alreadyCompleted) => {
         ${
           currentResult === "Không tiếp tục tái ký"
             ? `<div class="mt-3 space-y-3 pt-3 border-t border-surface-variant/70">
+                 ${
+                   calc.isHighScoreReject
+                     ? `<label class="block text-xs font-semibold text-rose-900 rounded-lg border border-rose-300 bg-rose-50 p-3">
+                          Nhân sự đạt điểm cao (${calc.totalScore.toFixed(2)}/5.00 ≥ 3.50) — Bắt buộc nhập Lý do từ chối tái ký <span class="text-error">*</span> (tối thiểu 20 ký tự)
+                          <textarea data-high-score-reject-reason rows="2" maxlength="3000" ${alreadyCompleted || state.busy ? "disabled" : ""} placeholder="VD: Cơ cấu lại phòng ban, cắt giảm định biên vị trí..." class="mt-1.5 w-full px-2.5 py-2 rounded-lg border border-rose-300 bg-white text-xs text-on-surface">${esc(state.high_score_reject_reason)}</textarea>
+                        </label>`
+                     : ""
+                 }
                  <label class="block text-xs text-on-surface-variant">
                    Nhóm lý do chính <span class="text-error">*</span>
                    <select data-reject-reason-group ${
@@ -987,6 +1052,23 @@ const bindEvents = (node, d, alreadyCompleted) => {
     });
   });
 
+  node.querySelector("[data-special-circumstance]")?.addEventListener("change", (e) => {
+    state.is_special_circumstance = Boolean(e.target.checked);
+    render();
+  });
+  node.querySelector("[data-special-reason]")?.addEventListener("input", (e) => {
+    state.special_circumstance_reason = e.target.value;
+  });
+  node.querySelector("[data-low-score-confirm]")?.addEventListener("change", (e) => {
+    state.low_score_confirm = Boolean(e.target.checked);
+  });
+  node.querySelector("[data-conditional-goals]")?.addEventListener("input", (e) => {
+    state.conditional_goals = e.target.value;
+  });
+  node.querySelector("[data-high-score-reject-reason]")?.addEventListener("input", (e) => {
+    state.high_score_reject_reason = e.target.value;
+  });
+
   node.querySelector("[data-proposed-contract-type]")?.addEventListener("change", (e) => {
     state.proposed_contract_type = e.target.value;
   });
@@ -1035,117 +1117,148 @@ const loadDetail = async () => {
   }
 };
 
+const showValidationError = (msg) => {
+  state.message = msg;
+  state.isError = true;
+  const node = container();
+  const bodyEl = node?.querySelector(".overflow-y-auto");
+  const prevScroll = bodyEl ? bodyEl.scrollTop : 0;
+  render();
+  const nextBodyEl = container()?.querySelector(".overflow-y-auto");
+  if (nextBodyEl) nextBodyEl.scrollTop = prevScroll;
+  showToastMessage(msg, "error");
+};
+
 const submitModal = async () => {
   if (state.busy || !state.caseId) return;
-  const d = state.detail || {};
-  const projects = Array.isArray(d.projects) ? d.projects : [];
+  try {
+    const d = state.detail || {};
+    const projects = Array.isArray(d.projects) ? d.projects : [];
 
-  // Luật 1: Xác nhận 100% dự án
-  const projectRatingsPayload = [];
-  for (const p of projects) {
-    const entry = state.projectRatings[p.id] || {};
-    if (!entry.manager_rating) {
-      state.message = `Vui lòng xác nhận mức độ hoàn thành cho dự án "${p.project_name}".`;
-      state.isError = true;
-      render();
-      return;
+    // Luật 1: Xác nhận 100% dự án
+    const projectRatingsPayload = [];
+    for (const p of projects) {
+      const entry = state.projectRatings[p.id] || {};
+      if (!entry.manager_rating) {
+        showValidationError(`Vui lòng xác nhận mức độ hoàn thành cho dự án "${p.project_name}".`);
+        return;
+      }
+      if (entry.manager_rating === "NOT_MET" && String(entry.manager_note || "").trim().length < 5) {
+        showValidationError(`Dự án "${p.project_name}" chọn "Chưa đạt" — bắt buộc nhập ghi chú lý do.`);
+        return;
+      }
+      projectRatingsPayload.push({
+        project_member_id: Number(p.id),
+        project_id: Number(p.project_id),
+        manager_rating: entry.manager_rating,
+        manager_note: String(entry.manager_note || "").trim(),
+      });
     }
-    if (entry.manager_rating === "NOT_MET" && String(entry.manager_note || "").trim().length < 5) {
-      state.message = `Dự án "${p.project_name}" chọn "Chưa đạt" — bắt buộc nhập ghi chú lý do.`;
-      state.isError = true;
-      render();
-      return;
-    }
-    projectRatingsPayload.push({
-      project_member_id: Number(p.id),
-      project_id: Number(p.project_id),
-      manager_rating: entry.manager_rating,
-      manager_note: String(entry.manager_note || "").trim(),
-    });
-  }
 
-  // Luật 2 & 3a: Chấm điểm 4 tiêu chí & dẫn chứng cho 1-2 hoặc 5
-  for (const c of SCORE_CRITERIA) {
-    const val = Number(state.scores[c.key] || 0);
-    if (val < 1 || val > 5) {
-      state.message = `Vui lòng chọn điểm (1–5) cho tiêu chí "${c.label}".`;
-      state.isError = true;
-      render();
+    // Luật 2 & 3a: Chấm điểm 4 tiêu chí & dẫn chứng cho 1-2 hoặc 5
+    for (const c of SCORE_CRITERIA) {
+      const val = Number(state.scores[c.key] || 0);
+      if (val < 1 || val > 5) {
+        showValidationError(`Vui lòng chọn điểm (1–5) cho tiêu chí "${c.label}".`);
+        return;
+      }
+      if (val <= 2 || val >= 5) {
+        const ev = String(state.criterionEvidences[c.key] || "").trim();
+        if (ev.length < 20) {
+          showValidationError(`Tiêu chí "${c.label}" chấm ${val} điểm — bắt buộc nhập dẫn chứng tối thiểu 20 ký tự.`);
+          return;
+        }
+      }
+    }
+
+    if (!MANAGER_EVALUATION_RESULTS.includes(state.result)) {
+      showValidationError(
+        "Vui lòng chọn đề xuất: Tiếp tục tái ký, Tái ký có điều kiện hoặc Không tiếp tục tái ký.",
+      );
       return;
     }
-    if (val <= 2 || val >= 5) {
-      const ev = String(state.criterionEvidences[c.key] || "").trim();
-      if (ev.length < 20) {
-        state.message = `Tiêu chí "${c.label}" chấm ${val} điểm — bắt buộc nhập dẫn chứng tối thiểu 20 ký tự.`;
-        state.isError = true;
-        render();
+
+    if (
+      state.is_special_circumstance &&
+      String(state.special_circumstance_reason || "").trim().length < 20
+    ) {
+      showValidationError("Vui lòng nhập Lý do hoàn cảnh đặc biệt tối thiểu 20 ký tự.");
+      return;
+    }
+
+    const calc = computeWeightedSummary();
+    if (calc.isLowScoreKeep && !state.low_score_confirm) {
+      showValidationError(
+        "Điểm dưới 2.50 nhưng chọn Tiếp tục tái ký — vui lòng tích xác nhận hoặc chọn Hoàn cảnh đặc biệt.",
+      );
+      return;
+    }
+    if (
+      calc.isHighScoreReject &&
+      String(state.high_score_reject_reason || "").trim().length < 20
+    ) {
+      showValidationError(
+        "Điểm >= 3.50 nhưng đề xuất Không tiếp tục tái ký — bắt buộc nhập Lý do từ chối tái ký (tối thiểu 20 ký tự).",
+      );
+      return;
+    }
+    if (
+      calc.discrepancyFlagged &&
+      !state.is_special_circumstance &&
+      String(state.discrepancy_explanation || "").trim().length < 20
+    ) {
+      showValidationError(
+        "Điểm đánh giá lệch từ 1.50 điểm trở lên so với dữ liệu hệ thống — vui lòng nhập giải trình tối thiểu 20 ký tự.",
+      );
+      return;
+    }
+
+    const generalComment = String(state.general_comment || "").trim();
+    if (!generalComment) {
+      showValidationError("Vui lòng nhập nhận xét tổng hợp của quản lý trực tiếp.");
+      return;
+    }
+
+    const isContinueChoice =
+      state.result === "Tiếp tục tái ký" || state.result === "Tái ký có điều kiện";
+    if (state.result === "Tái ký có điều kiện") {
+      if (String(state.conditional_goals || "").trim().length < 10) {
+        showValidationError(
+          "Vui lòng nhập Mục tiêu / KPI cần cải thiện trong kỳ tới (tối thiểu 10 ký tự).",
+        );
         return;
       }
     }
-  }
-
-  if (!MANAGER_EVALUATION_RESULTS.includes(state.result)) {
-    state.message =
-      "Vui lòng chọn đề xuất: Tiếp tục tái ký hoặc Không tiếp tục tái ký.";
-    state.isError = true;
-    render();
-    return;
-  }
-
-  const calc = computeWeightedSummary();
-  if (
-    calc.discrepancyFlagged &&
-    String(state.discrepancy_explanation || "").trim().length < 20
-  ) {
-    state.message =
-      "Điểm đánh giá lệch số liệu thực tế hoặc mâu thuẫn đề xuất — bắt buộc nhập giải trình tối thiểu 20 ký tự.";
-    state.isError = true;
-    render();
-    return;
-  }
-
-  const generalComment = String(state.general_comment || "").trim();
-  if (!generalComment) {
-    state.message = "Vui lòng nhập nhận xét tổng hợp của quản lý trực tiếp.";
-    state.isError = true;
-    render();
-    return;
-  }
-
-  if (state.result === "Tiếp tục tái ký") {
-    if (!String(state.proposed_contract_type || "").trim()) {
-      state.message = "Vui lòng chọn loại hợp đồng đề xuất.";
-      state.isError = true;
-      render();
-      return;
+    if (isContinueChoice) {
+      if (!String(state.proposed_contract_type || "").trim()) {
+        showValidationError("Vui lòng chọn loại hợp đồng đề xuất.");
+        return;
+      }
+    } else {
+      if (!String(state.reject_reason_group || "").trim()) {
+        showValidationError("Vui lòng chọn nhóm lý do chính khi không tiếp tục tái ký.");
+        return;
+      }
+      if (
+        String(state.note || "").trim().length < 10 &&
+        String(state.high_score_reject_reason || "").trim().length < 10
+      ) {
+        showValidationError("Vui lòng nhập lý do chi tiết không tái ký (tối thiểu 10 ký tự).");
+        return;
+      }
     }
-  } else {
-    if (!String(state.reject_reason_group || "").trim()) {
-      state.message = "Vui lòng chọn nhóm lý do chính khi không tiếp tục tái ký.";
-      state.isError = true;
-      render();
-      return;
-    }
-    if (String(state.note || "").trim().length < 10) {
-      state.message = "Vui lòng nhập lý do chi tiết không tái ký (tối thiểu 10 ký tự).";
-      state.isError = true;
-      render();
-      return;
-    }
-  }
 
-  const confirmed = await confirmAction(
-    `Xác nhận gửi phiếu đánh giá (${calc.totalScore?.toFixed(2)}/5.0 · ${calc.grade}) với đề xuất “${state.result}” về HR phụ trách hồ sơ ${d.case_code || state.caseId}? Dữ liệu quá trình, chấm công & dự án sẽ được đóng băng.`,
-    "Xác nhận duyệt & gửi về HR",
-  );
-  if (!confirmed) return;
+    const confirmed = await confirmAction(
+      `Xác nhận gửi phiếu đánh giá (${calc.totalScore?.toFixed(2)}/5.0 · ${calc.grade}) với đề xuất “${state.result}” về HR phụ trách hồ sơ ${d.case_code || state.caseId}?`,
+      "Xác nhận duyệt & gửi về HR",
+    );
+    if (!confirmed) return;
 
-  state.busy = true;
-  state.message = "Đang lưu đánh giá, đóng băng dữ liệu & gửi về HR...";
-  state.isError = false;
-  render();
+    state.busy = true;
+    state.message = "Đang lưu đánh giá, đóng băng dữ liệu & gửi về HR...";
+    state.isError = false;
+    render();
 
-  try {
     const res = await api.post(
       `/contract-renewals/evaluations/${encodeURIComponent(state.caseId)}/manager`,
       {
@@ -1153,27 +1266,38 @@ const submitModal = async () => {
         scores: { ...state.scores },
         criterion_evidences: { ...state.criterionEvidences },
         project_ratings: projectRatingsPayload,
+        is_special_circumstance: Boolean(state.is_special_circumstance),
+        special_circumstance_reason: state.is_special_circumstance
+          ? String(state.special_circumstance_reason || "").trim()
+          : null,
+        conditional_goals:
+          state.result === "Tái ký có điều kiện"
+            ? String(state.conditional_goals || "").trim()
+            : null,
+        high_score_reject_reason: calc.isHighScoreReject
+          ? String(state.high_score_reject_reason || "").trim()
+          : null,
+        low_score_confirm: Boolean(state.low_score_confirm),
         discrepancy_explanation: calc.discrepancyFlagged
-          ? String(state.discrepancy_explanation || "").trim()
+          ? String(state.discrepancy_explanation || "").trim() || null
           : null,
         general_comment: generalComment,
-        proposed_contract_type:
-          state.result === "Tiếp tục tái ký"
-            ? state.proposed_contract_type
-            : null,
-        proposed_salary_note:
-          state.result === "Tiếp tục tái ký"
-            ? String(state.proposed_salary_note || "").trim() || null
-            : null,
+        proposed_contract_type: isContinueChoice
+          ? state.proposed_contract_type
+          : null,
+        proposed_salary_note: isContinueChoice
+          ? String(state.proposed_salary_note || "").trim() || null
+          : null,
         reject_reason_group:
           state.result === "Không tiếp tục tái ký"
             ? state.reject_reason_group
             : null,
         note:
           state.result === "Không tiếp tục tái ký"
-            ? String(state.note || "").trim()
+            ? String(state.note || state.high_score_reject_reason || "").trim()
             : generalComment,
       },
+      { timeout: 30000 },
     );
 
     const notifId = state.item?.id;
@@ -1201,11 +1325,16 @@ const submitModal = async () => {
       }),
     );
   } catch (error) {
+    console.error("[manager-evaluation-modal] submit failed:", error);
     state.busy = false;
     state.message =
-      error.response?.data?.message || "Không thể gửi kết quả đánh giá.";
+      error?.response?.data?.message ||
+      (error?.code === "ECONNABORTED"
+        ? "Hết thời gian chờ máy chủ khi gửi kết quả đánh giá. Vui lòng thử lại."
+        : "Không thể gửi kết quả đánh giá. Vui lòng thử lại.");
     state.isError = true;
     render();
+    showToastMessage(state.message, "error");
   }
 };
 

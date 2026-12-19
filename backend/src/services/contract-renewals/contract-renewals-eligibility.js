@@ -4,6 +4,12 @@ import {
   fail,
   isSchemaMissingError,
 } from "./contract-renewals-common.js";
+import {
+  deriveEffectiveContractStatus,
+  getExpiringThresholdDays,
+  isIndefiniteContract,
+  isTimeLimitedContract,
+} from "../contracts/contract-lifecycle-rules.js";
 
 const CONTRACT_COLUMNS = [
   "previous_contract_id",
@@ -11,6 +17,7 @@ const CONTRACT_COLUMNS = [
   "actual_end_at",
   "effective_date",
   "signed_at",
+  "is_renewal_declined",
 ];
 
 const RENEWAL_COLUMNS = ["new_contract_id", "completion_status", "is_open"];
@@ -118,23 +125,32 @@ export const assertStartRenewalSchema = async () => {
   );
 };
 
-const isFixedTerm = (value) =>
-  String(value ?? "").trim() === "FIXED_TERM" ||
-  /^xác định thời hạn/i.test(String(value ?? "").trim());
-
 const isUnsafeStatus = (value) =>
-  ["DRAFT", "REJECTED", "TERMINATED", "EXPIRED"].includes(
+  ["DRAFT", "REJECTED", "TERMINATED", "CANCELLED"].includes(
     String(value ?? "").trim().toUpperCase(),
   );
 
 export const appendRenewalReadinessConditions = async (conditions, params) => {
   const schema = await loadSchemaCapabilities();
-  conditions.push("c.status NOT IN ('DRAFT', 'REJECTED', 'TERMINATED', 'EXPIRED')");
+  conditions.push("c.status NOT IN ('DRAFT', 'REJECTED', 'TERMINATED', 'CANCELLED')");
   if (schema.contractColumns.has("superseded_at")) {
     conditions.push("c.superseded_at IS NULL");
   }
   if (schema.contractColumns.has("actual_end_at")) {
     conditions.push("c.actual_end_at IS NULL");
+  }
+  if (schema.contractColumns.has("is_renewal_declined")) {
+    if (schema.renewalTable && schema.renewalColumns.has("is_open")) {
+      conditions.push(
+        `(COALESCE(c.is_renewal_declined, 0) = 0 OR EXISTS (
+           SELECT 1 FROM contract_renewals open_declined
+            WHERE open_declined.old_contract_id = c.id
+              AND open_declined.is_open = 1
+         ))`,
+      );
+    } else {
+      conditions.push("COALESCE(c.is_renewal_declined, 0) = 0");
+    }
   }
   if (schema.contractColumns.has("previous_contract_id")) {
     conditions.push(
@@ -207,18 +223,67 @@ export const evaluateRenewalEligibility = async (
   }
   const schema = await loadSchemaCapabilities();
   const reasons = [];
-  if (!isFixedTerm(row.contract_type)) {
-    reasons.push("Hợp đồng không phải hợp đồng xác định thời hạn.");
-  }
-  if (/không xác định/i.test(String(row.contract_type ?? ""))) {
+  const effectiveStatus = deriveEffectiveContractStatus({
+    status: row.contract_status,
+    contract_type: row.contract_type,
+    end_date: row.end_date,
+    days_until_end: row.days_until_end,
+  });
+
+  if (isIndefiniteContract(row.contract_type, row.end_date)) {
     reasons.push("Hợp đồng không xác định thời hạn không thuộc diện tái ký.");
+  } else if (!isTimeLimitedContract(row.contract_type, row.end_date)) {
+    reasons.push("Loại hợp đồng này không thuộc nhóm có thời hạn để tái ký.");
   }
   if (isUnsafeStatus(row.contract_status)) {
-    reasons.push("Hợp đồng ở trạng thái nháp, bị từ chối, đã hủy hoặc đã hết hiệu lực.");
+    reasons.push("Hợp đồng ở trạng thái nháp, bị từ chối, đã hủy hoặc đã chấm dứt.");
   }
   const days = Number(row.days_until_end);
-  if (!Number.isFinite(days) || days < 0 || days > Number(windowDays || 90)) {
-    reasons.push("Hợp đồng không nằm trong khoảng sắp hết hạn cần tái ký.");
+  const typeThreshold = getExpiringThresholdDays(row.contract_type) ?? 45;
+  const maxAllowedDays = Math.max(typeThreshold, Number(windowDays || 0));
+  if (
+    !isIndefiniteContract(row.contract_type, row.end_date) &&
+    (!Number.isFinite(days) || days > maxAllowedDays)
+  ) {
+    reasons.push(
+      `Hợp đồng còn ${days} ngày (ngưỡng sắp hết hạn của loại hợp đồng này là <= ${typeThreshold} ngày).`,
+    );
+  }
+
+  let openRenewal = null;
+  let openTermination = null;
+  if (schema.renewalTable) {
+    try {
+      const [openRenRows] = await db.query(
+        `SELECT id, case_code, status, current_stage
+           FROM contract_renewals
+          WHERE old_contract_id = ? AND is_open = 1
+          ORDER BY id DESC LIMIT 1`,
+        [contractId],
+      );
+      if (openRenRows.length) {
+        openRenewal = openRenRows[0];
+      }
+    } catch {
+      // ignore if table not ready
+    }
+  }
+  try {
+    const [openTermRows] = await db.query(
+      `SELECT id, termination_code, status
+         FROM contract_terminations
+        WHERE contract_id = ? AND status NOT IN ('COMPLETED', 'CANCELLED')
+        ORDER BY id DESC LIMIT 1`,
+      [contractId],
+    );
+    if (openTermRows.length) {
+      openTermination = openTermRows[0];
+      reasons.push(
+        `Hợp đồng đang có phiếu thanh lý ${openTermination.termination_code} (${openTermination.status}) đang chờ xử lý.`,
+      );
+    }
+  } catch {
+    // ignore if contract_terminations not migrated yet
   }
   if (schema.contractColumns.has("superseded_at") || schema.contractColumns.has("actual_end_at")) {
     const fields = [
@@ -272,8 +337,11 @@ export const evaluateRenewalEligibility = async (
     full_name: row.full_name,
     contract_type: row.contract_type,
     contract_status: row.contract_status,
+    effective_status: effectiveStatus,
     start_date: row.start_date,
     end_date: row.end_date,
     days_until_end: days,
+    open_renewal: openRenewal,
+    open_termination: openTermination,
   };
 };

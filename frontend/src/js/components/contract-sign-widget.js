@@ -88,6 +88,40 @@ export const detectPartySignaturePlacement = async (pdf, party = "B") => {
       })
       .sort((a, b) => b.y - a.y);
 
+    // Ưu tiên tìm đúng dòng placeholder "(Chờ phê duyệt / Ký xác nhận)" (Bên A) hoặc "(Chờ người lao động xác nhận)" (Bên B) để thay thế trực tiếp
+    const placeholderMatch = parsedLines.find((line) => {
+      if (isPartyB) {
+        return (
+          line.col === "right" &&
+          (line.norm.includes("CHO NGUOI LAO DONG XAC NHAN") ||
+            line.norm.includes("CHO KY XAC NHAN") ||
+            line.norm.includes("CHO PHE DUYET"))
+        );
+      }
+      return (
+        line.col === "left" &&
+        (line.norm.includes("CHO PHE DUYET") ||
+          line.norm.includes("KY XAC NHAN"))
+      );
+    });
+
+    if (placeholderMatch) {
+      const lineWidth = Math.max(0, placeholderMatch.maxX - placeholderMatch.minX);
+      const boxW = clamp(Math.max(defaultW, lineWidth + 24), defaultW, Math.max(defaultW, viewport.width * 0.44));
+      const boxH = defaultH;
+      const x = clamp(
+        placeholderMatch.centerX - boxW / 2,
+        16,
+        Math.max(16, viewport.width - boxW - 16),
+      );
+      const y = clamp(
+        placeholderMatch.y - placeholderMatch.height - 6,
+        16,
+        Math.max(16, viewport.height - boxH - 16),
+      );
+      return { page: pageNumber, x, y, width: boxW, height: boxH, found: true };
+    }
+
     const primaryMatch = parsedLines.find((line) => {
       if (isPartyB) {
         return (

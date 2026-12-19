@@ -3,6 +3,10 @@ import {
   normalizeText,
   parsePositiveInt,
 } from "./contract-renewals-common.js";
+import {
+  parseDirectorSignatureData,
+  saveDirectorSignatureFile,
+} from "./contract-renewals-signature-helper.js";
 import { PROPOSAL_STAGE_CODE } from "./contract-renewals-proposals-common.js";
 import {
   assignDirectManagerForApproval,
@@ -12,6 +16,7 @@ import {
 } from "./contract-renewals-proposals-resolver.js";
 import {
   createNotification,
+  notify,
   publishNotificationRow,
 } from "../notifications/notification.service.js";
 import { discardRenewalDraftContract } from "./contract-renewals-new-contract.js";
@@ -97,11 +102,22 @@ const recordDecision = async (user, body, options) => {
   const idempotencyKey = requireIdempotencyKey(body);
   const actor = buildActorContext(user, input.caseId);
   const isApprovalStage = stageCode === APPROVAL_STAGE_CODE;
+  const parsedSignature =
+    isApprovalStage && input.decision === "APPROVE"
+      ? parseDirectorSignatureData(body.signature_data || body.signatureData)
+      : null;
+  let savedSignature = null;
+  if (parsedSignature) {
+    savedSignature = await saveDirectorSignatureFile({
+      ...parsedSignature,
+      prefix: `proposal-case-${input.caseId}`,
+    });
+  }
 
   const result = await runProposalWrite(
     async (connection) => {
       const row = await loadCaseForProposal(connection, input.caseId, user, {
-        directManagerOnly: isApprovalStage,
+        directManagerOnly: false,
       });
       assertProposalStage(row.proposal_status, stageCode);
       if (!normalizeText(body.expected_updated_at)) {
@@ -109,18 +125,16 @@ const recordDecision = async (user, body, options) => {
       }
       assertExpectedUpdate(row, body.expected_updated_at);
       if (isApprovalStage) {
+        const actorRole = String(user?.role_id || "").trim().toUpperCase();
         const actorEmployeeId = parsePositiveInt(user?.employee_id, null);
-        const directManagerId = parsePositiveInt(row.direct_manager_employee_id, null);
-        if (
-          !actorEmployeeId ||
-          !directManagerId ||
-          actorEmployeeId !== directManagerId ||
-          actorEmployeeId === Number(row.employee_id)
-        ) {
+        if (!["DIRECTOR", "SUPER_ADMIN"].includes(actorRole)) {
           throw fail(
-            "Chỉ quản lý trực tiếp của nhân viên mới có quyền duyệt đơn tái ký này.",
+            "Chỉ Giám đốc (DIRECTOR) mới có quyền phê duyệt đề xuất tái ký này.",
             403,
           );
+        }
+        if (actorEmployeeId && actorEmployeeId === Number(row.employee_id)) {
+          throw fail("Không thể tự phê duyệt đề xuất tái ký của chính mình.", 403);
         }
       } else {
         await assertStageActor(
@@ -208,27 +222,26 @@ const recordDecision = async (user, body, options) => {
       const realtimeNotificationRows = [];
       let nextApprover = null;
       if (stageCode === CB_STAGE_CODE && input.decision === "CONFIRM") {
-        nextApprover = await assignDirectManagerForApproval(connection, {
-          caseId: input.caseId,
-          actorUserId: actor.actorUserId,
-          reason:
-            "C&B đã xác nhận chế độ lương; chuyển quản lý trực tiếp phê duyệt đơn tái ký.",
-        });
-        const managerNotif = await createDirectManagerApprovalNotification(
-          connection,
-          {
-            caseId: input.caseId,
-            caseCode: row.case_code,
-            contractId: row.old_contract_id,
-            contractCode: row.contract_code,
-            employeeId: row.employee_id,
-            employeeCode: row.employee_code,
-            employeeName: row.employee_name,
-            manager: nextApprover,
-            actorUserId: actor.actorUserId,
+        const detailUrl = `#/contract-renewals/${Number(row.old_contract_id)}/detail?case=${input.caseId}`;
+        await notify(connection, {
+          roles: ["DIRECTOR"],
+          type: "CONTRACT_RENEWAL_STEP_8_APPROVAL_REQUEST",
+          title: `Đề xuất tái ký ${row.case_code} chờ Giám đốc duyệt`,
+          message: `C&B đã xác nhận chế độ lương cho ${row.employee_name} (${row.contract_code}); đề xuất đang chờ Giám đốc phê duyệt.`,
+          priority: "HIGH",
+          require_action: true,
+          action_label: "Xem & duyệt đề xuất",
+          target_type: "CONTRACT_RENEWAL",
+          target_id: input.caseId,
+          dedupe_key: `RENEWAL_DIR_APPROVE:${input.caseId}:${Date.now()}`,
+          urls: { approver: detailUrl, hr: detailUrl, employee: "#/ho-so-ca-nhan" },
+          payload: {
+            renewal_case_id: input.caseId,
+            case_code: row.case_code,
+            contract_id: Number(row.old_contract_id),
+            employee_id: Number(row.employee_id),
           },
-        );
-        if (managerNotif) realtimeNotificationRows.push(managerNotif);
+        });
       }
 
       if (isApprovalStage) {
@@ -246,13 +259,42 @@ const recordDecision = async (user, body, options) => {
                   is_read = 1,
                   read_at = COALESCE(read_at, NOW()),
                   resolved_at = NOW()
-            WHERE recipient_user_id = ?
-              AND target_type = 'CONTRACT_RENEWAL'
+            WHERE target_type = 'CONTRACT_RENEWAL'
               AND target_id = ?
               AND type = 'CONTRACT_RENEWAL_STEP_8_APPROVAL_REQUEST'
               AND is_resolved = 0`,
-          [actor.actorUserId, input.caseId],
+          [input.caseId],
         );
+        const detailUrl = `#/contract-renewals/${Number(row.old_contract_id)}/detail?case=${input.caseId}`;
+        const decisionTitleMap = {
+          APPROVE: `Giám đốc đã duyệt đề xuất tái ký ${row.case_code}`,
+          REJECT: `Giám đốc từ chối đề xuất tái ký ${row.case_code}`,
+          RETURN: `Giám đốc yêu cầu chỉnh sửa đề xuất tái ký ${row.case_code}`,
+        };
+        const decisionMsgMap = {
+          APPROVE: `Đề xuất tái ký cho ${row.employee_name} (${row.contract_code}) đã được Giám đốc phê duyệt. HR có thể soạn và gửi dự thảo hợp đồng mới cho nhân viên ký.`,
+          REJECT: `Đề xuất tái ký cho ${row.employee_name} (${row.contract_code}) bị từ chối: ${input.reason || "Không có lý do"}. HR vui lòng xử lý kết thúc/thanh lý hợp đồng.`,
+          RETURN: `Đề xuất tái ký cho ${row.employee_name} (${row.contract_code}) được trả về HR chỉnh sửa: ${input.reason || ""}`,
+        };
+        await notify(connection, {
+          hrContractManagers: true,
+          type: "CONTRACT_RENEWAL_DIRECTOR_DECISION",
+          title: decisionTitleMap[input.decision] || `Cập nhật đề xuất tái ký ${row.case_code}`,
+          message: decisionMsgMap[input.decision] || "",
+          priority: input.decision === "APPROVE" ? "MEDIUM" : "HIGH",
+          require_action: true,
+          action_label: "Mở hồ sơ tái ký",
+          target_type: "CONTRACT_RENEWAL",
+          target_id: input.caseId,
+          dedupe_key: `RENEWAL_DIR_DECISION:${input.caseId}:${input.decision}:${Date.now()}`,
+          urls: { hr: detailUrl, approver: detailUrl, employee: "#/ho-so-ca-nhan" },
+          payload: {
+            renewal_case_id: input.caseId,
+            case_code: row.case_code,
+            decision: input.decision,
+            reason: input.reason || null,
+          },
+        });
       }
 
       const returnedTo = ["RETURN", "CANNOT_CONFIRM"].includes(input.decision)
@@ -275,6 +317,13 @@ const recordDecision = async (user, body, options) => {
         decision: input.decision,
         action_code: actionCode,
         proposal_status: nextStatus,
+        ...(savedSignature
+          ? {
+              signed: true,
+              signature_file_path: savedSignature.relativePath,
+              signed_at: new Date().toISOString().slice(0, 19).replace("T", " "),
+            }
+          : {}),
         ...(nextApprover
           ? {
               next_handler: {
@@ -297,10 +346,10 @@ const recordDecision = async (user, body, options) => {
           recipient_employee_id: hr.employee_id ? Number(hr.employee_id) : null,
           audience_scope: "INDIVIDUAL",
           type: "CONTRACT_RENEWAL_STEP_8_APPROVAL_DECIDED",
-          title: `Quản lý trực tiếp đã ${decisionLabel(input.decision).toLowerCase()} đơn tái ký ${row.case_code}`,
-          message: `${actor.actorName || "Quản lý trực tiếp"} đã ${decisionLabel(input.decision).toLowerCase()} đề xuất tái ký hợp đồng ${row.contract_code || ""} của ${row.employee_name || "nhân viên"} (${row.employee_code || ""}).${input.reason ? ` Ghi chú: ${input.reason}` : ""}`,
-          priority: "NORMAL",
-          display_mode: "TOAST_AND_LIST",
+          title: `Giám đốc đã ${decisionLabel(input.decision).toLowerCase()} đơn tái ký ${row.case_code}`,
+          message: `${actor.actorName || "Giám đốc"} đã ${decisionLabel(input.decision).toLowerCase()} đề xuất tái ký hợp đồng ${row.contract_code || ""} của ${row.employee_name || "nhân viên"} (${row.employee_code || ""}).${input.reason ? ` Ghi chú: ${input.reason}` : ""}`,
+          priority: "MEDIUM",
+          display_mode: "TOAST",
           require_action: 0,
           action_label: "Mở hồ sơ tái ký",
           action_url: row.old_contract_id
@@ -341,6 +390,12 @@ const recordDecision = async (user, body, options) => {
         payloadAfter: {
           decision: input.decision,
           reason: input.reason || null,
+          ...(savedSignature
+            ? {
+                signed: true,
+                signature_file_path: savedSignature.relativePath,
+              }
+            : {}),
           idempotency_key: idempotencyKey,
           returned_to: returnedTo,
           response,

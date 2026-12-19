@@ -131,11 +131,14 @@ export const resolveDetailAccess = async (user, employee, caseId = null) => {
     managerEmployeeId > 0 &&
     managerEmployeeId !== employeeId &&
     directManagerId === managerEmployeeId;
+  const actorRole = String(user.role_id || user.role || "").trim().toUpperCase();
+  const isDirector = ["DIRECTOR", "SUPER_ADMIN"].includes(actorRole);
   const isCb =
     Boolean(caseId) &&
     hasAnyPermission(permissions, DETAIL_CB_PERMISSIONS) &&
     hasStage(assignments, CB_REVIEW_STAGE_CODE);
   const isApprover =
+    isDirector ||
     isManager ||
     (Boolean(caseId) &&
       hasAnyPermission(permissions, DETAIL_APPROVAL_PERMISSIONS) &&

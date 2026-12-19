@@ -64,10 +64,13 @@ export const getUiAccess = (rawUser) => {
     canViewOrganization: isDeptOrAbove && can("HR.PROFILE_VIEW", user),
     canViewAttendance: isDeptOrAbove && can("ATT.VIEW", user),
     canManageShifts: isDeptOrAbove && canAny(UI_PERMISSIONS.shiftManagement, user),
-    canViewOwnProfile: canAny(UI_PERMISSIONS.selfService, user),
+    canViewOwnProfile:
+      Number(user?.employee_id) > 0 || canAny(UI_PERMISSIONS.selfService, user),
     canViewContracts:
       isDeptOrAbove &&
       (canAny(UI_PERMISSIONS.contracts, user) || user?.role_id === "DIRECTOR"),
+    canAccessDirectorSigning:
+      isAllScope && ["DIRECTOR", "SUPER_ADMIN"].includes(user?.role_id),
     canManageRecruitment:
       isDeptOrAbove &&
       (["HR_ADMIN", "SUPER_ADMIN", "DIRECTOR", "MANAGER"].includes(user?.role_id) ||

@@ -1,0 +1,492 @@
+<main class="relative pt-[100px] w-full min-h-screen bg-surface px-space-lg py-space-md">
+  <div class="flex flex-col w-full gap-space-md pb-space-xl" id="contractLifecycleRoot">
+    <!-- Header -->
+    <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-space-sm">
+      <div class="flex flex-col gap-1">
+        <div class="flex items-center gap-1.5 text-on-surface-variant font-label-sm text-label-sm">
+          <a class="hover:text-primary transition-colors" href="#/hop-dong">Hợp đồng lao động</a>
+          <span class="material-symbols-outlined text-[14px]">chevron_right</span>
+          <span class="text-on-surface font-semibold" id="clBreadcrumb">Phụ lục &amp; Thanh lý</span>
+        </div>
+        <h1 class="font-headline-lg text-headline-lg text-on-surface flex items-center gap-2">
+          <span class="material-symbols-outlined text-primary text-[26px]" id="clTitleIcon">description</span>
+          <span id="clTitle">Phụ lục &amp; Thanh lý hợp đồng</span>
+        </h1>
+      </div>
+
+      <div class="flex items-center flex-wrap gap-2">
+        <div class="inline-flex p-1 rounded-lg bg-surface-container-high/80 backdrop-blur-md border border-surface-variant">
+          <button
+            class="h-8 px-3 rounded-md font-label-md text-label-md flex items-center gap-1.5 transition-all"
+            data-cl-tab="appendices"
+            id="btnTabAppendices"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[16px]">post_add</span>
+            <span>Phụ lục HĐ</span>
+          </button>
+          <button
+            class="h-8 px-3 rounded-md font-label-md text-label-md flex items-center gap-1.5 transition-all"
+            data-cl-tab="terminations"
+            id="btnTabTerminations"
+            type="button"
+          >
+            <span class="material-symbols-outlined text-[16px]">contract_delete</span>
+            <span>Thanh lý HĐ</span>
+          </button>
+        </div>
+
+        <button
+          class="h-9 px-3 rounded-lg bg-surface-container-lowest/80 backdrop-blur-md text-on-surface hover:bg-surface-container border border-surface-variant font-label-md text-label-md flex items-center gap-1.5 transition-colors"
+          id="btnClRefresh"
+          type="button"
+          title="Làm mới"
+        >
+          <span class="material-symbols-outlined text-[18px]">sync</span>
+        </button>
+
+        <button
+          class="h-9 px-3.5 rounded-lg bg-primary text-on-primary hover:bg-primary-container font-label-md text-label-md flex items-center gap-1.5 shadow-sm transition-colors"
+          id="btnClCreate"
+          type="button"
+        >
+          <span class="material-symbols-outlined text-[18px]">add</span>
+          <span id="btnClCreateLabel">Tạo phụ lục</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Notice banner -->
+    <div class="hidden items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 font-body-sm text-body-sm" id="clNotice"></div>
+
+    <!-- TAB 1: APPENDICES -->
+    <section class="flex flex-col gap-space-md" id="panelAppendices">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-space-sm">
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Tổng phụ lục</p>
+            <p class="font-headline-md text-headline-md font-bold text-primary" id="appStatTotal">0</p>
+          </div>
+          <span class="material-symbols-outlined text-primary/70 text-[26px]">folder_copy</span>
+        </div>
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Nháp / Từ chối</p>
+            <p class="font-headline-md text-headline-md font-bold text-on-surface" id="appStatDraft">0</p>
+          </div>
+          <span class="material-symbols-outlined text-outline text-[26px]">edit_note</span>
+        </div>
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Chờ duyệt / Đã ký</p>
+            <p class="font-headline-md text-headline-md font-bold text-amber-500" id="appStatPending">0</p>
+          </div>
+          <span class="material-symbols-outlined text-amber-500/80 text-[26px]">pending_actions</span>
+        </div>
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Đang hiệu lực</p>
+            <p class="font-headline-md text-headline-md font-bold text-emerald-500" id="appStatActive">0</p>
+          </div>
+          <span class="material-symbols-outlined text-emerald-500/80 text-[26px]">verified</span>
+        </div>
+      </div>
+
+      <div class="rounded-xl bg-surface-container-lowest/85 backdrop-blur-md border border-surface-variant shadow-sm overflow-hidden">
+        <div class="p-3 flex flex-wrap items-center gap-2 border-b border-surface-variant/70">
+          <div class="relative flex-1 min-w-[200px] max-w-[300px]">
+            <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[17px] text-outline">search</span>
+            <input class="w-full h-9 pl-8 pr-3 rounded-lg bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appSearch" placeholder="Mã phụ lục, số HĐ, nhân viên..." type="search" />
+          </div>
+          <select class="h-9 px-2.5 rounded-lg bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appTypeFilter">
+            <option value="ALL">Loại: Tất cả</option>
+            <option value="SALARY_CHANGE">Điều chỉnh lương</option>
+            <option value="POSITION_CHANGE">Đổi chức danh</option>
+            <option value="DEPARTMENT_CHANGE">Điều chuyển phòng ban</option>
+            <option value="OTHER">Điều khoản khác</option>
+          </select>
+          <select class="h-9 px-2.5 rounded-lg bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appStatusFilter">
+            <option value="ALL">Trạng thái: Tất cả</option>
+            <option value="DRAFT">Nháp</option>
+            <option value="PENDING_APPROVAL">Chờ duyệt</option>
+            <option value="APPROVED">Đã duyệt</option>
+            <option value="SIGNED">Đã ký</option>
+            <option value="ACTIVE">Hiệu lực</option>
+            <option value="REJECTED">Từ chối</option>
+            <option value="CANCELLED">Đã hủy</option>
+          </select>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-surface-container-high/70 text-on-surface-variant font-label-sm text-label-sm uppercase">
+                <th class="px-3 py-2.5">Mã PL</th>
+                <th class="px-3 py-2.5">HĐ gốc / Nhân viên</th>
+                <th class="px-3 py-2.5">Loại</th>
+                <th class="px-3 py-2.5">Biến động (Cũ → Mới)</th>
+                <th class="px-3 py-2.5">Hiệu lực</th>
+                <th class="px-3 py-2.5 text-center">File</th>
+                <th class="px-3 py-2.5 text-center">Trạng thái</th>
+                <th class="px-3 py-2.5 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-surface-variant/50 font-body-sm text-body-sm" id="appTableBody">
+              <tr><td class="px-3 py-8 text-center text-on-surface-variant" colspan="8">Đang tải dữ liệu...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: TERMINATIONS -->
+    <section class="hidden flex-col gap-space-md" id="panelTerminations">
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-space-sm">
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Tổng phiếu</p>
+            <p class="font-headline-md text-headline-md font-bold text-primary" id="termStatTotal">0</p>
+          </div>
+          <span class="material-symbols-outlined text-primary/70 text-[26px]">assignment</span>
+        </div>
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Đang xử lý</p>
+            <p class="font-headline-md text-headline-md font-bold text-amber-500" id="termStatInProgress">0</p>
+          </div>
+          <span class="material-symbols-outlined text-amber-500/80 text-[26px]">hourglass_top</span>
+        </div>
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Hoàn tất</p>
+            <p class="font-headline-md text-headline-md font-bold text-emerald-500" id="termStatCompleted">0</p>
+          </div>
+          <span class="material-symbols-outlined text-emerald-500/80 text-[26px]">task_alt</span>
+        </div>
+        <div class="rounded-xl p-3.5 bg-surface-container-lowest/80 backdrop-blur-md border border-surface-variant shadow-sm flex items-center justify-between">
+          <div>
+            <p class="font-label-sm text-label-sm text-on-surface-variant uppercase">Đã hủy</p>
+            <p class="font-headline-md text-headline-md font-bold text-on-surface-variant" id="termStatCancelled">0</p>
+          </div>
+          <span class="material-symbols-outlined text-outline text-[26px]">cancel</span>
+        </div>
+      </div>
+
+      <div class="rounded-xl bg-surface-container-lowest/85 backdrop-blur-md border border-surface-variant shadow-sm overflow-hidden">
+        <div class="p-3 flex flex-wrap items-center gap-2 border-b border-surface-variant/70">
+          <div class="relative flex-1 min-w-[200px] max-w-[300px]">
+            <span class="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[17px] text-outline">search</span>
+            <input class="w-full h-9 pl-8 pr-3 rounded-lg bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termSearch" placeholder="Mã phiếu, số HĐ, nhân viên..." type="search" />
+          </div>
+          <select class="h-9 px-2.5 rounded-lg bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termTypeFilter">
+            <option value="ALL">Phân loại: Tất cả</option>
+            <option value="RESIGNATION">Nhân viên xin nghỉ</option>
+            <option value="EXPIRED_NO_RENEW">Hết hạn không tái ký</option>
+            <option value="MUTUAL_AGREEMENT">Thỏa thuận chấm dứt</option>
+            <option value="DISMISSAL">Sa thải / Kỷ luật</option>
+          </select>
+          <select class="h-9 px-2.5 rounded-lg bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termStatusFilter">
+            <option value="ALL">Trạng thái: Tất cả</option>
+            <option value="DRAFT">Nháp</option>
+            <option value="PENDING_APPROVAL">Chờ duyệt</option>
+            <option value="HANDOVER_IN_PROGRESS">Đang bàn giao</option>
+            <option value="READY_TO_SIGN">Sẵn sàng ký</option>
+            <option value="COMPLETED">Hoàn tất</option>
+            <option value="CANCELLED">Đã hủy</option>
+          </select>
+        </div>
+
+        <div class="w-full overflow-x-auto">
+          <table class="w-full text-left border-collapse">
+            <thead>
+              <tr class="bg-surface-container-high/70 text-on-surface-variant font-label-sm text-label-sm uppercase">
+                <th class="px-3 py-2.5">Mã phiếu</th>
+                <th class="px-3 py-2.5">Hợp đồng / Nhân viên</th>
+                <th class="px-3 py-2.5">Phân loại</th>
+                <th class="px-3 py-2.5">Ngày nghỉ</th>
+                <th class="px-3 py-2.5 text-center">Bàn giao</th>
+                <th class="px-3 py-2.5 text-right">Tất toán</th>
+                <th class="px-3 py-2.5 text-center">Trạng thái</th>
+                <th class="px-3 py-2.5 text-right">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-surface-variant/50 font-body-sm text-body-sm" id="termTableBody">
+              <tr><td class="px-3 py-8 text-center text-on-surface-variant" colspan="8">Đang tải dữ liệu...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+<!-- Hidden file input for quick uploads -->
+<input class="hidden" id="clHiddenFileInput" type="file" accept=".pdf,.docx" />
+
+<!-- MODAL: TẠO / SỬA PHỤ LỤC -->
+<div class="fixed inset-0 z-[130] hidden items-center justify-center bg-black/50 backdrop-blur-xs p-3" id="modalAppendixForm">
+  <div class="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-surface-container-lowest border border-surface-variant shadow-2xl">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-surface-variant sticky top-0 bg-surface-container-lowest/95 backdrop-blur-md">
+      <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface flex items-center gap-2" id="appModalTitle">
+        <span class="material-symbols-outlined text-primary text-[20px]">post_add</span>
+        <span>Tạo phụ lục hợp đồng</span>
+      </h2>
+      <button class="w-8 h-8 rounded-lg hover:bg-surface-container-high flex items-center justify-center text-on-surface-variant" data-close-modal="modalAppendixForm" type="button">
+        <span class="material-symbols-outlined text-[20px]">close</span>
+      </button>
+    </div>
+    <form class="p-4 flex flex-col gap-3" id="appendixForm">
+      <input id="appFormId" type="hidden" />
+      <div class="hidden rounded-lg border border-error/40 bg-error-container px-3 py-2 text-body-sm text-on-error-container" id="appFormError"></div>
+
+      <div class="flex flex-col gap-1">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appContractId">Hợp đồng gốc (ACTIVE) *</label>
+        <select class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appContractId" required></select>
+      </div>
+
+      <div class="hidden rounded-lg bg-surface-container-low border border-surface-variant/80 px-3 py-2 text-body-sm text-on-surface-variant grid grid-cols-3 gap-2" id="appCurrentSnapshot"></div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appType">Loại biến động *</label>
+          <select class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appType" required>
+            <option value="SALARY_CHANGE">Điều chỉnh lương</option>
+            <option value="POSITION_CHANGE">Thay đổi chức danh</option>
+            <option value="DEPARTMENT_CHANGE">Điều chuyển phòng ban</option>
+            <option value="OTHER">Điều khoản khác</option>
+          </select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appEffectiveDate">Ngày hiệu lực *</label>
+          <input class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appEffectiveDate" type="date" required />
+        </div>
+      </div>
+
+      <!-- Dynamic field by type -->
+      <div class="flex flex-col gap-1" id="appFieldSalary">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appNewSalary">Mức lương mới (VNĐ) *</label>
+        <input class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appNewSalary" min="0" step="1000" type="number" placeholder="VD: 18000000" />
+      </div>
+
+      <div class="hidden flex-col gap-1" id="appFieldPosition">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appNewPosition">Chức danh mới *</label>
+        <select class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appNewPosition"></select>
+      </div>
+
+      <div class="hidden flex-col gap-1" id="appFieldDepartment">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appNewDepartment">Phòng ban mới *</label>
+        <select class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appNewDepartment"></select>
+      </div>
+
+      <div class="hidden flex-col gap-1" id="appFieldOther">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appNewOther">Nội dung điều khoản thay đổi *</label>
+        <textarea class="px-3 py-2 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appNewOther" rows="2" placeholder="Mô tả điều khoản bổ sung / điều chỉnh..."></textarea>
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="appReason">Lý do / Ghi chú</label>
+        <input class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="appReason" placeholder="VD: Tăng lương định kỳ năm 2026" />
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-variant/60">
+        <button class="h-9 px-3.5 rounded-lg border border-surface-variant text-on-surface hover:bg-surface-container text-label-md" data-close-modal="modalAppendixForm" type="button">Hủy</button>
+        <button class="h-9 px-4 rounded-lg bg-primary text-on-primary hover:bg-primary-container text-label-md font-semibold flex items-center gap-1.5" id="btnSubmitAppendix" type="submit">
+          <span class="material-symbols-outlined text-[17px]">save</span>
+          <span>Lưu nháp</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL: TẠO PHIẾU THANH LÝ -->
+<div class="fixed inset-0 z-[130] hidden items-center justify-center bg-black/50 backdrop-blur-xs p-3" id="modalTerminationCreate">
+  <div class="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-xl bg-surface-container-lowest border border-surface-variant shadow-2xl">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-surface-variant sticky top-0 bg-surface-container-lowest/95 backdrop-blur-md">
+      <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface flex items-center gap-2">
+        <span class="material-symbols-outlined text-error text-[20px]">contract_delete</span>
+        <span>Tạo phiếu thanh lý hợp đồng</span>
+      </h2>
+      <button class="w-8 h-8 rounded-lg hover:bg-surface-container-high flex items-center justify-center text-on-surface-variant" data-close-modal="modalTerminationCreate" type="button">
+        <span class="material-symbols-outlined text-[20px]">close</span>
+      </button>
+    </div>
+    <form class="p-4 flex flex-col gap-3" id="terminationCreateForm">
+      <div class="hidden rounded-lg border border-error/40 bg-error-container px-3 py-2 text-body-sm text-on-error-container" id="termFormError"></div>
+
+      <div class="flex flex-col gap-1">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="termContractId">Hợp đồng cần thanh lý *</label>
+        <select class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termContractId" required></select>
+      </div>
+
+      <!-- Renewal Conflict Warning -->
+      <div class="hidden rounded-lg border border-amber-500/50 bg-amber-500/10 p-3 flex flex-col gap-2 text-body-sm" id="termRenewalConflictBox">
+        <div class="flex items-start gap-2 text-amber-600 dark:text-amber-400 font-semibold">
+          <span class="material-symbols-outlined text-[19px] shrink-0">warning</span>
+          <span id="termRenewalConflictText">Hợp đồng đang có phiếu tái ký chưa đóng.</span>
+        </div>
+        <label class="flex items-center gap-2 cursor-pointer text-on-surface">
+          <input class="w-4 h-4 accent-amber-500" id="termCancelConflictCheck" type="checkbox" />
+          <span>Xác nhận tự động chuyển phiếu tái ký sang <strong>CANCELLED</strong> khi tạo thanh lý</span>
+        </label>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="termType">Phân loại *</label>
+          <select class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termType" required>
+            <option value="RESIGNATION">Nhân viên xin nghỉ</option>
+            <option value="EXPIRED_NO_RENEW">Hết hạn không tái ký</option>
+            <option value="MUTUAL_AGREEMENT">Thỏa thuận chấm dứt</option>
+            <option value="DISMISSAL">Sa thải / Kỷ luật</option>
+          </select>
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="termSettlementAmount">Số tiền tất toán (VNĐ)</label>
+          <input class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termSettlementAmount" min="0" step="1000" type="number" value="0" />
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="flex flex-col gap-1">
+          <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="termNoticeDate">Ngày báo nghỉ</label>
+          <input class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termNoticeDate" type="date" />
+        </div>
+        <div class="flex flex-col gap-1">
+          <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="termEffectiveDate">Ngày nghỉ chính thức *</label>
+          <input class="h-10 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termEffectiveDate" type="date" required />
+        </div>
+      </div>
+
+      <div class="flex flex-col gap-1">
+        <label class="font-label-sm text-label-sm font-semibold text-on-surface" for="termReason">Lý do thanh lý *</label>
+        <textarea class="px-3 py-2 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termReason" rows="2" required placeholder="Nhập căn cứ, lý do chấm dứt hợp đồng..."></textarea>
+      </div>
+
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-surface-variant/60">
+        <button class="h-9 px-3.5 rounded-lg border border-surface-variant text-on-surface hover:bg-surface-container text-label-md" data-close-modal="modalTerminationCreate" type="button">Hủy</button>
+        <button class="h-9 px-4 rounded-lg bg-error text-on-error hover:opacity-90 text-label-md font-semibold flex items-center gap-1.5" id="btnSubmitTerminationCreate" type="submit">
+          <span class="material-symbols-outlined text-[17px]">add_task</span>
+          <span>Tạo phiếu</span>
+        </button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- MODAL: CHI TIẾT & XỬ LÝ THANH LÝ -->
+<div class="fixed inset-0 z-[130] hidden items-center justify-center bg-black/50 backdrop-blur-xs p-3" id="modalTerminationDetail">
+  <div class="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-xl bg-surface-container-lowest border border-surface-variant shadow-2xl">
+    <div class="flex items-center justify-between px-4 py-3 border-b border-surface-variant sticky top-0 bg-surface-container-lowest/95 backdrop-blur-md z-10">
+      <div class="flex items-center gap-2 min-w-0">
+        <span class="material-symbols-outlined text-primary text-[20px]">assignment_turned_in</span>
+        <h2 class="font-headline-sm text-headline-sm font-bold text-on-surface truncate" id="termDetailTitle">Chi tiết thanh lý</h2>
+        <span class="px-2 py-0.5 rounded-full text-label-sm font-semibold" id="termDetailBadge">—</span>
+      </div>
+      <button class="w-8 h-8 rounded-lg hover:bg-surface-container-high flex items-center justify-center text-on-surface-variant" data-close-modal="modalTerminationDetail" type="button">
+        <span class="material-symbols-outlined text-[20px]">close</span>
+      </button>
+    </div>
+
+    <div class="p-4 flex flex-col gap-4" id="termDetailBody">
+      <!-- Progress stepper -->
+      <div class="grid grid-cols-5 gap-1.5" id="termDetailStepper"></div>
+
+      <!-- Meta summary -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 rounded-xl bg-surface-container-low/80 border border-surface-variant/70 p-3 text-body-sm" id="termDetailMeta"></div>
+
+      <!-- Handover Gate (Chỉ hiển thị khi phiếu thanh lý có liên kết Bàn giao công việc / Tài sản) -->
+      <div class="hidden rounded-xl border border-primary/30 bg-primary-fixed/15 p-3.5 flex flex-col gap-3" id="termHandoverGateBox"></div>
+
+      <!-- Handover Checklist -->
+      <div class="rounded-xl border border-surface-variant/80 p-3.5 flex flex-col gap-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <h3 class="font-label-md text-label-md font-bold text-on-surface flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-primary text-[18px]">checklist</span>
+            <span>Checklist bàn giao</span>
+            <span class="text-label-sm font-normal text-on-surface-variant" id="termChecklistCounter"></span>
+          </h3>
+          <div class="flex items-center gap-1.5" id="termChecklistHeaderBtns">
+            <button class="h-7 px-2.5 rounded-md border border-surface-variant text-label-sm text-on-surface hover:bg-surface-container flex items-center gap-1" id="btnAddChecklistItem" type="button">
+              <span class="material-symbols-outlined text-[15px]">add</span>
+              <span>Thêm mục</span>
+            </button>
+            <button class="h-7 px-2.5 rounded-md bg-primary text-on-primary text-label-sm font-semibold flex items-center gap-1" id="btnSaveChecklist" type="button">
+              <span class="material-symbols-outlined text-[15px]">save</span>
+              <span>Lưu</span>
+            </button>
+          </div>
+        </div>
+        <div class="flex flex-col gap-2" id="termChecklistContainer"></div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-surface-variant/50">
+          <div class="flex flex-col gap-1">
+            <label class="font-label-sm text-label-sm text-on-surface-variant" for="termDetailSettlementInput">Số tiền tất toán cuối cùng (VNĐ)</label>
+            <input class="h-9 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termDetailSettlementInput" min="0" step="1000" type="number" />
+          </div>
+          <div class="flex flex-col gap-1">
+            <label class="font-label-sm text-label-sm text-on-surface-variant" for="termDetailSettlementNote">Ghi chú tất toán</label>
+            <input class="h-9 px-3 rounded-lg border border-surface-variant bg-surface-container-low text-body-sm text-on-surface outline-none focus:ring-1 focus:ring-primary" id="termDetailSettlementNote" placeholder="Lương còn lại, phép năm, khấu trừ..." />
+          </div>
+        </div>
+      </div>
+
+      <!-- Files -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div class="rounded-xl border border-surface-variant/80 bg-surface-container-low/60 p-3 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="font-label-sm text-label-sm font-semibold text-on-surface flex items-center gap-1">
+              <span class="material-symbols-outlined text-[16px] text-primary">gavel</span>
+              <span>Quyết định nghỉ việc</span>
+            </p>
+            <p class="text-body-sm text-on-surface-variant truncate" id="termDecisionFileName">Chưa tải lên</p>
+          </div>
+          <div class="flex items-center gap-1 shrink-0" id="termDecisionFileActions"></div>
+        </div>
+        <div class="rounded-xl border border-surface-variant/80 bg-surface-container-low/60 p-3 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="font-label-sm text-label-sm font-semibold text-on-surface flex items-center gap-1">
+              <span class="material-symbols-outlined text-[16px] text-emerald-500">description</span>
+              <span>Biên bản thanh lý</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded bg-error/15 text-error font-semibold">Bắt buộc</span>
+            </p>
+            <p class="text-body-sm text-on-surface-variant truncate" id="termLiquidationFileName">Chưa tải lên</p>
+          </div>
+          <div class="flex items-center gap-1 shrink-0" id="termLiquidationFileActions"></div>
+        </div>
+        <div class="hidden rounded-xl border border-surface-variant/80 bg-surface-container-low/60 p-3 items-center justify-between gap-2" id="termWorkHandoverFileCard">
+          <div class="min-w-0">
+            <p class="font-label-sm text-label-sm font-semibold text-on-surface flex items-center gap-1">
+              <span class="material-symbols-outlined text-[16px] text-blue-600">assignment_turned_in</span>
+              <span>Biên bản bàn giao công việc (PDF)</span>
+            </p>
+            <p class="text-body-sm text-on-surface-variant truncate" id="termWorkHandoverFileName">Chưa xuất PDF</p>
+          </div>
+          <div class="flex items-center gap-1 shrink-0" id="termWorkHandoverFileActions"></div>
+        </div>
+        <div class="hidden rounded-xl border border-surface-variant/80 bg-surface-container-low/60 p-3 items-center justify-between gap-2" id="termAssetHandoverFileCard">
+          <div class="min-w-0">
+            <p class="font-label-sm text-label-sm font-semibold text-on-surface flex items-center gap-1">
+              <span class="material-symbols-outlined text-[16px] text-amber-600">inventory_2</span>
+              <span>Biên bản bàn giao tài sản (PDF)</span>
+            </p>
+            <p class="text-body-sm text-on-surface-variant truncate" id="termAssetHandoverFileName">Chưa xuất PDF</p>
+          </div>
+          <div class="flex items-center gap-1 shrink-0" id="termAssetHandoverFileActions"></div>
+        </div>
+      </div>
+
+      <!-- Override Gate Box (chỉ hiển thị khi READY_TO_SIGN & chưa đạt Handover Gate) -->
+      <div class="hidden rounded-xl border border-amber-400/70 bg-amber-50/80 p-3.5 space-y-2 text-body-sm" id="termOverrideGateBox"></div>
+
+      <!-- Actions bar -->
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-surface-variant/70" id="termDetailActions"></div>
+
+      <!-- Logs -->
+      <div class="rounded-xl border border-surface-variant/60 bg-surface-container-low/40 p-3">
+        <p class="font-label-sm text-label-sm font-semibold text-on-surface-variant uppercase mb-2">Lịch sử xử lý</p>
+        <div class="flex flex-col gap-1.5 max-h-40 overflow-y-auto text-body-sm" id="termDetailLogs"></div>
+      </div>
+    </div>
+  </div>
+</div>

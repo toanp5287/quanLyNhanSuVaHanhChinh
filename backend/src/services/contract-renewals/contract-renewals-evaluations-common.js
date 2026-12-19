@@ -272,23 +272,56 @@ export const normalizeManagerTransparentEvaluationInput = (
 
   const totalScore = Math.round(weightedSum * 100) / 100;
   const ratingGrade = computeRatingGrade(totalScore);
-  const suggestedScore = Math.round((Number(systemSuggestedScore) || 0) * 100) / 100;
+  const hasSufficientSystemData =
+    systemSuggestedScore !== null &&
+    systemSuggestedScore !== undefined &&
+    Number.isFinite(Number(systemSuggestedScore)) &&
+    Number(systemSuggestedScore) > 0;
+  const suggestedScore = hasSufficientSystemData
+    ? Math.round(Number(systemSuggestedScore) * 100) / 100
+    : null;
 
-  // Luật 3b: Phát hiện chấm lệch số liệu thực tế hoặc mâu thuẫn điểm - đề xuất
-  const scoreDiff = Math.abs(totalScore - suggestedScore);
-  const isScoreGap = scoreDiff > 1.0;
-  const isContradiction =
-    (totalScore >= 3.5 && isStopEvaluationResult(result)) ||
-    (totalScore < 2.5 && isContinueEvaluationResult(result));
-  const isDiscrepancyFlagged = isScoreGap || isContradiction;
-
-  const discrepancyExplanation = normalizeText(
-    payload?.discrepancy_explanation,
+  // Hoàn cảnh đặc biệt / Yếu tố khách quan
+  const isSpecialCircumstance = Boolean(payload?.is_special_circumstance);
+  const specialCircumstanceReason = normalizeText(
+    payload?.special_circumstance_reason,
   ).slice(0, 3000);
-
-  if (isDiscrepancyFlagged && discrepancyExplanation.length < 20) {
+  if (isSpecialCircumstance && specialCircumstanceReason.length < 20) {
     throw fail(
-      "Điểm đánh giá lệch quá 1.0 điểm so với dữ liệu thực tế hoặc mâu thuẫn với đề xuất tái ký — bắt buộc nhập giải trình tối thiểu 20 ký tự để HR kiểm tra chéo.",
+      "Khi tích chọn Hoàn cảnh đặc biệt / Yếu tố khách quan, bắt buộc nhập lý do tối thiểu 20 ký tự.",
+    );
+  }
+
+  // Cảnh báo mềm đối chiếu Điểm số & Đề xuất (chỉ áp dụng khi KHÔNG tích hoàn cảnh đặc biệt)
+  const highScoreRejectReason = normalizeText(
+    payload?.high_score_reject_reason,
+  ).slice(0, 3000);
+  if (!isSpecialCircumstance) {
+    if (totalScore < 2.5 && result === "Tiếp tục tái ký" && !payload?.low_score_confirm) {
+      throw fail(
+        "Điểm đánh giá dưới 2.50 nhưng chọn Tiếp tục tái ký — vui lòng xác nhận lại hoặc tích chọn Hoàn cảnh đặc biệt để giải trình lý do giữ nhân sự.",
+      );
+    }
+    if (totalScore >= 3.5 && isStopEvaluationResult(result) && highScoreRejectReason.length < 20) {
+      throw fail(
+        "Nhân sự đạt điểm tổng kết >= 3.50/5.00 nhưng đề xuất Không tiếp tục tái ký — bắt buộc nhập Lý do từ chối tái ký tối thiểu 20 ký tự.",
+      );
+    }
+  }
+
+  // Cờ hậu kiểm HR: chỉ bật khi có đủ dữ liệu so sánh và độ lệch >= 1.50 điểm
+  const scoreDiff =
+    suggestedScore !== null ? Math.abs(totalScore - suggestedScore) : 0;
+  const isDiscrepancyFlagged = hasSufficientSystemData && scoreDiff >= 1.5;
+
+  const discrepancyExplanation =
+    normalizeText(payload?.discrepancy_explanation).slice(0, 3000) ||
+    (isSpecialCircumstance ? specialCircumstanceReason : "") ||
+    (highScoreRejectReason || "");
+
+  if (isDiscrepancyFlagged && !isSpecialCircumstance && discrepancyExplanation.length < 20) {
+    throw fail(
+      "Điểm đánh giá lệch từ 1.50 điểm trở lên so với dữ liệu thực tế hệ thống — vui lòng nhập giải trình tối thiểu 20 ký tự để HR đối chiếu.",
     );
   }
 
@@ -303,8 +336,18 @@ export const normalizeManagerTransparentEvaluationInput = (
   // Thông tin theo đề xuất
   let proposedContractType = null;
   let proposedSalaryNote = null;
+  let conditionalGoals = null;
   let rejectReasonGroup = null;
   let note = normalizeText(payload?.note).slice(0, MAX_EVALUATION_NOTE_LENGTH);
+
+  if (result === "Tái ký có điều kiện") {
+    conditionalGoals = normalizeText(payload?.conditional_goals).slice(0, 3000);
+    if (conditionalGoals.length < 10) {
+      throw fail(
+        "Khi chọn Tái ký có điều kiện, bắt buộc nhập Mục tiêu / KPI cần cải thiện trong kỳ tới (tối thiểu 10 ký tự).",
+      );
+    }
+  }
 
   if (isContinueEvaluationResult(result)) {
     proposedContractType = normalizeText(payload?.proposed_contract_type).slice(0, 100);
@@ -320,6 +363,9 @@ export const normalizeManagerTransparentEvaluationInput = (
     rejectReasonGroup = normalizeText(payload?.reject_reason_group).slice(0, 100);
     if (!rejectReasonGroup) {
       throw fail("Vui lòng chọn nhóm lý do chính khi đề xuất không tiếp tục tái ký.");
+    }
+    if (!note && highScoreRejectReason) {
+      note = highScoreRejectReason;
     }
     if (note.length < 10) {
       throw fail(
@@ -345,8 +391,15 @@ export const normalizeManagerTransparentEvaluationInput = (
     rating_grade: ratingGrade,
     criterion_evidences: criterionEvidences,
     project_ratings: normalizedProjectRatings,
+    is_special_circumstance: isSpecialCircumstance,
+    special_circumstance_reason: isSpecialCircumstance ? specialCircumstanceReason : null,
+    conditional_goals: conditionalGoals,
+    high_score_reject_reason: highScoreRejectReason || null,
     is_discrepancy_flagged: isDiscrepancyFlagged ? 1 : 0,
-    discrepancy_explanation: isDiscrepancyFlagged ? discrepancyExplanation : null,
+    discrepancy_explanation:
+      isDiscrepancyFlagged || isSpecialCircumstance
+        ? discrepancyExplanation || null
+        : null,
     proposed_contract_type: proposedContractType,
     proposed_salary_note: proposedSalaryNote,
     reject_reason_group: rejectReasonGroup,
@@ -362,6 +415,10 @@ export const buildEvaluationPayload = (role, input) => {
       rating_grade: input.rating_grade,
       criterion_evidences: input.criterion_evidences || {},
       project_ratings: input.project_ratings || [],
+      is_special_circumstance: Boolean(input.is_special_circumstance),
+      special_circumstance_reason: input.special_circumstance_reason || null,
+      conditional_goals: input.conditional_goals || null,
+      high_score_reject_reason: input.high_score_reject_reason || null,
       is_discrepancy_flagged: Boolean(input.is_discrepancy_flagged),
       discrepancy_explanation: input.discrepancy_explanation || null,
       proposed_contract_type: input.proposed_contract_type || null,

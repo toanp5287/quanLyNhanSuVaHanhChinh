@@ -1,6 +1,7 @@
 import { getContractRenewalCaseDetail } from "./contract-renewals-case-detail.js";
 import {
   EVALUATION_STAGE_CODE,
+  ensureNormalizedRenewalStages,
   fail,
   isHrRenewalRole,
   isSchemaMissingError,
@@ -61,6 +62,7 @@ const SIGNED_FILE_SQL = `
 `;
 
 export const getRenewalContractSource = async (user, params = {}) => {
+  await ensureNormalizedRenewalStages();
   const contractId = parsePositiveInt(params.contract_id, null);
   const caseId = parsePositiveInt(params.case_id, null);
   if (!contractId) throw fail("Thiếu mã hợp đồng cần xem.", 400);
@@ -106,9 +108,6 @@ export const getRenewalContractSource = async (user, params = {}) => {
     "contracts (bản dự thảo tái ký)",
   );
   const proposalRow = approvedProposal.items?.[0] || null;
-  if (proposalRow && proposalRow.approval_status !== "APPROVED") {
-    approvedProposal.message = "Đề xuất chưa được phê duyệt để tạo hợp đồng mới.";
-  }
   const oldCompensation = detail.compensation?.items?.[0] || {};
   const currentCase = detail.current_renewal?.items?.[0] || {};
   const isHr = isHrRenewalRole(user);

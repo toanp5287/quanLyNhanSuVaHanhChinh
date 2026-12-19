@@ -20,7 +20,10 @@ import {
   readProposalEligibility,
   resolveProposalRecipient,
 } from "./contract-renewals-proposals-resolver.js";
-import { publishNotificationRow } from "../notifications/notification.service.js";
+import {
+  notify,
+  publishNotificationRow,
+} from "../notifications/notification.service.js";
 import {
   assertEditable,
   assertExpectedUpdate,
@@ -114,13 +117,9 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
       );
       if (existing) return existing;
 
-      const nextStage = hasCompensationChange(input, row)
-        ? CB_REVIEW_STAGE_CODE
-        : APPROVAL_STAGE_CODE;
-      const nextStatus =
-        nextStage === CB_REVIEW_STAGE_CODE ? "CB_REVIEW" : "APPROVAL";
-      const caseStatus =
-        nextStage === CB_REVIEW_STAGE_CODE ? "CB_REVIEW" : "PENDING_APPROVAL";
+      const nextStage = APPROVAL_STAGE_CODE;
+      const nextStatus = "APPROVAL";
+      const caseStatus = "PENDING_APPROVAL";
       const update = buildUpdateClause(input);
       await connection.query(
         `UPDATE contract_renewals SET ${update.sql}, current_stage = ?, status = ? WHERE id = ?`,
@@ -130,28 +129,67 @@ export const submitContractRenewalProposal = async (user, body = {}) => {
       let realtimeNotificationRow = null;
       let notification = null;
       if (nextStage === APPROVAL_STAGE_CODE) {
-        recipient = await assignDirectManagerForApproval(connection, {
-          caseId,
-          actorUserId: actor.actorUserId,
-          reason: "HR gửi đề xuất tái ký cho quản lý trực tiếp phê duyệt.",
-        });
-        realtimeNotificationRow = await createDirectManagerApprovalNotification(
-          connection,
-          {
-            caseId,
-            caseCode: row.case_code,
-            contractId: row.old_contract_id,
-            contractCode: row.contract_code,
-            employeeId: row.employee_id,
-            employeeCode: row.employee_code,
-            employeeName: row.employee_name,
-            manager: recipient,
-            actorUserId: actor.actorUserId,
-          },
+        const [dirRows] = await connection.query(
+          `SELECT u.id AS user_id, u.employee_id, COALESCE(e.full_name, u.username) AS full_name
+             FROM users u
+             LEFT JOIN employees e ON e.id = u.employee_id
+            WHERE u.is_active = 1 AND UPPER(u.role_id) = 'DIRECTOR'
+            ORDER BY u.id ASC LIMIT 1`,
         );
+        recipient = dirRows[0] || null;
+        if (recipient) {
+          await connection.query(
+            `UPDATE contract_renewal_assignments
+                SET is_current = 0, assignment_status = 'COMPLETED', completed_at = NOW()
+              WHERE renewal_case_id = ? AND is_current = 1`,
+            [caseId],
+          );
+          await connection.query(
+            `INSERT INTO contract_renewal_assignments
+               (renewal_case_id, stage_code, assignee_user_id, assignee_employee_id,
+                assigned_by_user_id, assignment_status, is_current, assigned_at, note)
+             VALUES (?, ?, ?, ?, ?, 'ASSIGNED', 1, NOW(), ?)`,
+            [
+              caseId,
+              APPROVAL_STAGE_CODE,
+              Number(recipient.user_id),
+              recipient.employee_id ? Number(recipient.employee_id) : null,
+              actor.actorUserId,
+              "HR trình đề xuất tái ký lên Giám đốc phê duyệt.",
+            ],
+          );
+          await connection.query(
+            `UPDATE contract_renewals
+                SET current_assignee_user_id = ?, assignment_status = 'ASSIGNED'
+              WHERE id = ?`,
+            [Number(recipient.user_id), caseId],
+          );
+        }
+        const detailUrl = `#/contract-renewals/${Number(row.old_contract_id)}/detail?case=${caseId}`;
+        const notifiedRows = await notify(connection, {
+          roles: ["DIRECTOR"],
+          type: "CONTRACT_RENEWAL_STEP_8_APPROVAL_REQUEST",
+          title: `Đề xuất tái ký ${row.case_code} chờ Giám đốc duyệt`,
+          message: `HR đã trình đề xuất tái ký cho ${row.employee_name} (${row.contract_code}). Vui lòng xem chi tiết và phê duyệt trước khi phát hành hợp đồng mới.`,
+          priority: "HIGH",
+          require_action: true,
+          action_label: "Xem & duyệt đề xuất",
+          target_type: "CONTRACT_RENEWAL",
+          target_id: caseId,
+          dedupe_key: `RENEWAL_DIR_APPROVE:${caseId}:${Date.now()}`,
+          urls: { approver: detailUrl, hr: detailUrl, employee: "#/ho-so-ca-nhan" },
+          payload: {
+            renewal_case_id: caseId,
+            case_code: row.case_code,
+            contract_id: Number(row.old_contract_id),
+            contract_code: row.contract_code,
+            employee_id: Number(row.employee_id),
+            employee_name: row.employee_name,
+          },
+        });
         notification = {
-          sent: Boolean(realtimeNotificationRow),
-          recipient_user_id: Number(recipient.user_id),
+          sent: notifiedRows.length > 0,
+          recipient_user_id: recipient ? Number(recipient.user_id) : null,
         };
       } else {
         recipient = await resolveProposalRecipient(

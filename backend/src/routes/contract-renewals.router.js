@@ -19,6 +19,7 @@ import {
   getEvaluationDetail,
   listHrEvaluations,
   listManagerEvaluations,
+  postEmployeeEvaluationFeedback,
   requestEvaluation,
   submitHrEvaluation,
   submitManagerEvaluation,
@@ -37,6 +38,8 @@ import {
   assignContractSigners,
   assignDraft,
   completeSigning,
+  directorSignRenewal,
+  getPendingDirectorRenewals,
   downloadDraftFile,
   employeeDraftReview,
   getDraft,
@@ -47,7 +50,13 @@ import {
   respondAssignment,
   saveDraftVersion,
   submitDraftReview,
+  submitDraftToDirector,
 } from "../controllers/contract-renewals/contract-renewals-draft.controller.js";
+import {
+  confirmExpiryHandler,
+  counterOfferRenewalHandler,
+  declineRenewalHandler,
+} from "../controllers/contract-renewals/contract-renewals-decline.controller.js";
 import { uploadDraftContractFile } from "../middlewares/contract-renewals-draft-upload.js";
 import {
   requireAnyPermission,
@@ -98,6 +107,12 @@ routerContractRenewals.post(
   "/me/requests/:caseId/response",
   verifyToken,
   submitEmployeeResponse,
+);
+
+routerContractRenewals.post(
+  "/:caseId/evaluation-feedback",
+  verifyToken,
+  postEmployeeEvaluationFeedback,
 );
 
 routerContractRenewals.post(
@@ -201,6 +216,12 @@ routerContractRenewals.post(
 );
 
 routerContractRenewals.get(
+  "/drafts/pending-director",
+  verifyToken,
+  getPendingDirectorRenewals,
+);
+
+routerContractRenewals.get(
   "/drafts/:caseId",
   verifyToken,
   requireAnyPermission([
@@ -282,6 +303,37 @@ routerContractRenewals.post(
   verifyToken,
   optionalSignedFileUpload,
   completeSigning,
+);
+
+routerContractRenewals.post(
+  "/drafts/:caseId/submit-director",
+  verifyToken,
+  submitDraftToDirector,
+);
+
+routerContractRenewals.post(
+  "/drafts/:caseId/director-approve-sign",
+  verifyToken,
+  directorSignRenewal,
+);
+
+// Luồng Nhân viên từ chối tái ký / HR thương lượng lại / HR chốt không tái ký
+routerContractRenewals.post(
+  "/:caseId/decline",
+  verifyToken,
+  declineRenewalHandler,
+);
+
+routerContractRenewals.post(
+  "/:caseId/counter-offer",
+  verifyToken,
+  counterOfferRenewalHandler,
+);
+
+routerContractRenewals.post(
+  "/:caseId/confirm-expiry",
+  verifyToken,
+  confirmExpiryHandler,
 );
 
 export default routerContractRenewals;

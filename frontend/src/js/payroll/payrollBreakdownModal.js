@@ -45,11 +45,13 @@ export const openPayrollBreakdownModal = (record = {}) => {
   );
   const penalty = numeric(record.late_penalty ?? sheet.late_penalty ?? b.late_penalty);
   const net = numeric(record.net_salary ?? sheet.net_salary ?? b.estimated_net_salary);
-  const standardDays = numeric(record.standard_days ?? value("standard_workdays"));
-  const payableDays = numeric(record.total_payable_days ?? value("payable_workdays"));
+  const standardDays = numeric(value("standard_workdays") ?? record.standard_days);
+  const payableDays = numeric(value("payable_workdays") ?? record.total_payable_days);
   const bracket = tax.bracket || b.tax_bracket || "Biểu thuế lũy tiến 5 bậc";
 
+  document.getElementById("hrmPayrollBreakdownModal")?.remove();
   const overlay = document.createElement("div");
+  overlay.id = "hrmPayrollBreakdownModal";
   overlay.className =
     "fixed inset-0 z-[280] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm";
   overlay.innerHTML = `
@@ -95,7 +97,9 @@ export const openPayrollBreakdownModal = (record = {}) => {
             line(
               "Tổng khấu trừ bảo hiểm",
               `${money(totalInsurance)}đ`,
-              insurance.exemption_reason || b.insurance_exemption_reason || "",
+              totalInsurance === 0
+                ? insurance.exemption_reason || b.insurance_exemption_reason || ""
+                : "",
               true,
             ),
         )}

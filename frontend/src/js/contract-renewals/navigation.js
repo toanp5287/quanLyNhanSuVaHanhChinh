@@ -59,7 +59,7 @@ export const takeRenewalListState = () => {
 const navigateToRenewal = (contractId, view, params = {}) => {
   const id = Number(contractId);
   if (!Number.isInteger(id) || id <= 0) {
-    window.alert("Không tìm thấy thông tin hợp đồng để tái ký.");
+    window.showToast?.("Không tìm thấy thông tin hợp đồng để tái ký.", "warning");
     return;
   }
   saveRenewalListState();
@@ -96,7 +96,7 @@ export const armRenewalAutoStart = (contractId) => {
 export const openRenewalStartPage = (contractId, caseId = null) => {
   const id = Number(contractId);
   if (!Number.isInteger(id) || id <= 0) {
-    window.alert("Không tìm thấy thông tin hợp đồng để tái ký.");
+    window.showToast?.("Không tìm thấy thông tin hợp đồng để tái ký.", "warning");
     return;
   }
   armRenewalAutoStart(id);

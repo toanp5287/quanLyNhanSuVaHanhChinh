@@ -1,5 +1,6 @@
 import api from "../services/api.js";
 import { confirmAction } from "./contract-renewals/confirm.js";
+import { openDirectorSignModal } from "./contract-renewals/director-signature-pad.js";
 import { esc, fmtDate, fmtMoney } from "./contract-renewals/format.js";
 import { reviewApprovalProposal } from "./contract-renewals/proposal-review-api.js";
 
@@ -85,17 +86,8 @@ const ensureContainer = () => {
   return node;
 };
 
-const showToastMessage = (text) => {
-  document.getElementById("hrmMgrApprovalToast")?.remove();
-  const toast = document.createElement("div");
-  toast.id = "hrmMgrApprovalToast";
-  toast.className =
-    "fixed bottom-5 right-5 z-[260] max-w-md rounded-lg bg-emerald-700 text-white px-4 py-3 font-body-sm text-body-sm shadow-xl";
-  toast.style.zIndex = "260";
-  toast.textContent = text;
-  document.body.appendChild(toast);
-  window.setTimeout(() => toast.remove(), 4000);
-};
+const showToastMessage = (text, type = "success") =>
+  window.showToast?.(text, type);
 
 const dash = (value) => String(value ?? "").trim() || "-";
 
@@ -309,11 +301,29 @@ const submitModal = async () => {
     return;
   }
 
-  const confirmed = await confirmAction(
-    `Xác nhận “${option.label}” cho đơn tái ký ${state.detail?.case_code || state.caseId} của ${state.detail?.employee_name || "nhân viên"}?`,
-    option.confirmLabel,
-  );
-  if (!confirmed) return;
+  let signatureData = "";
+  if (state.decision === "APPROVE") {
+    const signResult = await openDirectorSignModal({
+      title: `Ký phê duyệt đề xuất tái ký ${state.detail?.case_code || state.caseId}`,
+      subtitle: "Giám đốc vui lòng ký chữ ký điện tử để xác nhận phê duyệt đề xuất tái ký.",
+      summaryRows: [
+        ["Mã hồ sơ", state.detail?.case_code || state.caseId],
+        ["Nhân viên", `${state.detail?.employee_name || "-"} (${state.detail?.employee_code || "-"})`],
+        ["Loại HĐ đề xuất", state.detail?.proposed_contract_type || "-"],
+        ["Lương ký đề xuất", fmtMoney(state.detail?.proposed_signed_salary)],
+      ],
+      confirmLabel: "Ký & Phê duyệt",
+      checkboxLabel: "Tôi xác nhận đã kiểm tra đề xuất tái ký và đồng ý ký phê duyệt.",
+    });
+    if (!signResult?.signatureData) return;
+    signatureData = signResult.signatureData;
+  } else {
+    const confirmed = await confirmAction(
+      `Xác nhận “${option.label}” cho đơn tái ký ${state.detail?.case_code || state.caseId} của ${state.detail?.employee_name || "nhân viên"}?`,
+      option.confirmLabel,
+    );
+    if (!confirmed) return;
+  }
 
   state.busy = true;
   state.message = "Đang ghi nhận quyết định phê duyệt...";
@@ -324,6 +334,7 @@ const submitModal = async () => {
     const res = await reviewApprovalProposal(state.caseId, {
       decision: state.decision,
       reason,
+      ...(signatureData ? { signature_data: signatureData } : {}),
       idempotency_key: idempotencyKey(),
       expected_updated_at: state.detail?.updated_at,
     });

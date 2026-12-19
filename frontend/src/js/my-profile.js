@@ -11,6 +11,10 @@ import {
   initContractRenewalEmployeeSection,
   renderContractRenewalEmployeeSection,
 } from "./contract-renewals/employee.js";
+import {
+  initContractAuditEmployeeSection,
+  renderContractAuditEmployeeSection,
+} from "./contract-audit-employee.js";
 import { renderManagerEvaluationSection } from "./contract-renewals/evaluation-templates.js";
 import { initManagerEvaluationSection } from "./contract-renewals/evaluations.js";
 import { bindFaceEnrollModal, openFaceEnrollModal, setupShell } from "./home.js";
@@ -196,20 +200,8 @@ const statusBadge = (map, value) => {
 const emptyRow = (colspan) =>
   `<tr><td class="px-space-sm py-4 text-center text-on-surface-variant" colspan="${colspan}">Chưa có dữ liệu</td></tr>`;
 
-const showToast = (message, type = "success") => {
-  document.getElementById("hrmToast")?.remove();
-
-  const toast = document.createElement("div");
-  toast.id = "hrmToast";
-  toast.className = `fixed bottom-5 right-5 z-[200] max-w-sm rounded-lg px-4 py-3 font-body-sm text-body-sm shadow-lg ${type === "error"
-    ? "bg-error text-on-error"
-    : "bg-inverse-surface text-inverse-on-surface"
-    }`;
-  toast.textContent = message;
-  document.body.appendChild(toast);
-
-  window.setTimeout(() => toast.remove(), 2800);
-};
+const showToast = (message, type = "success") =>
+  window.showToast?.(message, type);
 
 const showNotice = (message) => {
   const notice = document.getElementById("profileNotice");
@@ -1803,8 +1795,10 @@ export const initMyProfile = (providedUser) => {
       hasMinScope("DEPARTMENT", user) &&
       hasPermission("contract_renewal.evaluate", user);
     renewalMount.innerHTML =
+      renderContractAuditEmployeeSection() +
       renderContractRenewalEmployeeSection() +
       (canEvaluate ? renderManagerEvaluationSection() : "");
+    initContractAuditEmployeeSection();
     initContractRenewalEmployeeSection();
     if (canEvaluate) {
       initManagerEvaluationSection();

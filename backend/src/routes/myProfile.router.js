@@ -15,10 +15,16 @@ import {
 
 const routerMyProfile = express.Router();
 
-routerMyProfile.use(
-  verifyToken,
-  requireAnyPermission(["ESS.SELF_PROFILE", "ESS.PROFILE_VIEW"]),
-);
+const requireOwnProfileAccess = (req, res, next) => {
+  if (Number(req.user?.employee_id) > 0) return next();
+  return requireAnyPermission(["ESS.SELF_PROFILE", "ESS.PROFILE_VIEW"])(
+    req,
+    res,
+    next,
+  );
+};
+
+routerMyProfile.use(verifyToken, requireOwnProfileAccess);
 
 routerMyProfile.get("/", getMyProfile);
 routerMyProfile.put("/contact", updateMyContact);

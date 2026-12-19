@@ -243,15 +243,15 @@ export function initQuanLyLamThemGio(user = getCurrentUser()) {
         }
         return `
           <tr class="hover:bg-surface-container-low">
-            <td class="px-3 py-2 font-medium">${escapeHtml(row.ot_code)}</td>
-            <td class="px-3 py-2">${escapeHtml(row.full_name)}<div class="text-xs text-on-surface-variant">${escapeHtml(row.employee_code)}</div></td>
-            <td class="px-3 py-2">${escapeHtml(row.ot_date)}<div class="text-xs text-on-surface-variant">${formatTime(row.start_time)} - ${formatTime(row.end_time)}</div></td>
-            <td class="px-3 py-2 text-right">${formatNumber(row.requested_hours)}</td>
-            <td class="px-3 py-2 text-right font-semibold">${row.actual_ot_hours === null || row.actual_ot_hours === undefined ? "—" : formatNumber(row.actual_ot_hours)}</td>
-            <td class="px-3 py-2">${escapeHtml(row.ot_type || "-")} <span class="text-xs text-on-surface-variant">${formatNumber(row.multiplier)}x</span></td>
-            <td class="px-3 py-2">${statusBadge(row.status)}</td>
-            <td class="px-3 py-2 text-xs text-on-surface-variant">${row.reject_reason ? escapeHtml(row.reject_reason) : "—"}</td>
-            <td class="px-3 py-2"><div class="flex flex-wrap gap-1">${actions.join("") || "—"}</div></td>
+            <td class="px-2 py-2 font-medium whitespace-nowrap">${escapeHtml(row.ot_code)}</td>
+            <td class="px-2 py-2">${escapeHtml(row.full_name)}<div class="text-xs text-on-surface-variant">${escapeHtml(row.employee_code)}</div></td>
+            <td class="px-2 py-2 whitespace-nowrap">${escapeHtml(row.ot_date)}<div class="text-xs text-on-surface-variant">${formatTime(row.start_time)} - ${formatTime(row.end_time)}</div></td>
+            <td class="px-2 py-2 text-right whitespace-nowrap">${formatNumber(row.requested_hours)}</td>
+            <td class="px-2 py-2 text-right font-semibold whitespace-nowrap">${row.actual_ot_hours === null || row.actual_ot_hours === undefined ? "—" : formatNumber(row.actual_ot_hours)}</td>
+            <td class="px-2 py-2 whitespace-nowrap">${escapeHtml(row.ot_type || "-")} <span class="text-xs text-on-surface-variant">${formatNumber(row.multiplier)}x</span></td>
+            <td class="px-2 py-2 whitespace-nowrap">${statusBadge(row.status)}</td>
+            <td class="px-2 py-2 text-xs text-on-surface-variant max-w-[160px] truncate" title="${row.reject_reason ? escapeHtml(row.reject_reason) : ""}">${row.reject_reason ? escapeHtml(row.reject_reason) : "—"}</td>
+            <td class="px-2 py-2"><div class="flex flex-wrap gap-1">${actions.join("") || "—"}</div></td>
           </tr>`;
       })
       .join("");

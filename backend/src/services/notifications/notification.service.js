@@ -465,6 +465,183 @@ export const sendNotification = async (data = {}) => {
   return row;
 };
 
+const ADMIN_NOTIFICATION_ROLES = new Set([
+  "DIRECTOR",
+  "HR_ADMIN",
+  "SUPER_ADMIN",
+  "MANAGER",
+  "OFFICE_ADMIN",
+]);
+
+const resolveRoleActionUrl = (
+  recipient,
+  {
+    urls = {},
+    action_url = null,
+    employeeOnlyIds = new Set(),
+    adminRecipientUserIds = new Set(),
+  } = {},
+) => {
+  const role = String(recipient?.role_id || "").toUpperCase();
+  const uid = Number(recipient?.id);
+  const isTargetEmployee =
+    recipient?.employee_id && employeeOnlyIds.has(Number(recipient.employee_id));
+  const isAdminRecipient = adminRecipientUserIds.has(uid);
+
+  // Nếu người nhận chỉ được gửi với tư cách nhân viên đứng tên hồ sơ (kể cả MANAGER/HR/DIRECTOR)
+  // hoặc không có vai trò quản trị → luôn trỏ về trang cá nhân (#/ho-so-ca-nhan)
+  if (!ADMIN_NOTIFICATION_ROLES.has(role) || (isTargetEmployee && !isAdminRecipient)) {
+    return urls.employee || "#/ho-so-ca-nhan";
+  }
+  if (role === "DIRECTOR") {
+    return urls.approver || urls.hr || urls.default || action_url || "#/hop-dong";
+  }
+  return urls.hr || urls.default || action_url || "#/hop-dong";
+};
+
+/**
+ * Hàm tập trung tạo và định tuyến thông báo theo phân quyền người nhận.
+ */
+export const notify = async (connection, options = {}) => {
+  const conn = connection || db;
+  await ensureNotificationSchema();
+
+  const {
+    roles = [],
+    hrContractManagers = false,
+    userIds = [],
+    employeeIds = [],
+    excludeUserIds = [],
+    type = "GENERAL",
+    title = "",
+    message = "",
+    priority = "MEDIUM",
+    display_mode = null,
+    payload = null,
+    action_url = null,
+    action_label = null,
+    urls = {},
+    require_action = false,
+    dedupe_key = null,
+    target_type = null,
+    target_id = null,
+    publish = true,
+  } = options;
+
+  const candidateUserIds = new Set(
+    (Array.isArray(userIds) ? userIds : [userIds])
+      .map(Number)
+      .filter((id) => Number.isSafeInteger(id) && id > 0),
+  );
+  const adminRecipientUserIds = new Set(candidateUserIds);
+  const employeeIdList = (Array.isArray(employeeIds) ? employeeIds : [employeeIds])
+    .map(Number)
+    .filter((id) => Number.isSafeInteger(id) && id > 0);
+  const employeeOnlyIds = new Set(employeeIdList);
+
+  const normalizedRoles = (Array.isArray(roles) ? roles : [roles])
+    .map((r) => String(r || "").trim().toUpperCase())
+    .filter(Boolean);
+
+  if (normalizedRoles.length) {
+    const placeholders = normalizedRoles.map(() => "?").join(", ");
+    const [rows] = await conn.query(
+      `SELECT id FROM users WHERE is_active = 1 AND role_id IN (${placeholders})`,
+      normalizedRoles,
+    );
+    rows.forEach((r) => {
+      candidateUserIds.add(Number(r.id));
+      adminRecipientUserIds.add(Number(r.id));
+    });
+  }
+
+  if (hrContractManagers) {
+    const [rows] = await conn.query(
+      `SELECT DISTINCT u.id
+         FROM users u
+         LEFT JOIN role_permissions rp ON rp.role_id = u.role_id
+         LEFT JOIN permissions p ON p.id = rp.permission_id
+        WHERE u.is_active = 1
+          AND (u.role_id IN ('HR_ADMIN', 'SUPER_ADMIN') OR p.permission_code = 'HR.CONTRACT_MANAGE')`,
+    );
+    rows.forEach((r) => {
+      candidateUserIds.add(Number(r.id));
+      adminRecipientUserIds.add(Number(r.id));
+    });
+  }
+
+  if (employeeIdList.length) {
+    const placeholders = employeeIdList.map(() => "?").join(", ");
+    const [rows] = await conn.query(
+      `SELECT id FROM users WHERE is_active = 1 AND employee_id IN (${placeholders})`,
+      employeeIdList,
+    );
+    rows.forEach((r) => candidateUserIds.add(Number(r.id)));
+  }
+
+  const excluded = new Set(
+    (Array.isArray(excludeUserIds) ? excludeUserIds : [excludeUserIds])
+      .map(Number)
+      .filter(Boolean),
+  );
+  for (const ex of excluded) candidateUserIds.delete(ex);
+
+  const finalUserIds = [...candidateUserIds];
+  if (!finalUserIds.length) return [];
+
+  const placeholders = finalUserIds.map(() => "?").join(", ");
+  const [recipients] = await conn.query(
+    `SELECT id, role_id, employee_id FROM users WHERE is_active = 1 AND id IN (${placeholders})`,
+    finalUserIds,
+  );
+  if (!recipients.length) return [];
+
+  const created = [];
+  for (const recipient of recipients) {
+    const resolvedUrl = resolveRoleActionUrl(recipient, {
+      urls,
+      action_url,
+      employeeOnlyIds,
+      adminRecipientUserIds,
+    });
+    const row = await createNotification(conn, {
+      recipient_user_id: Number(recipient.id),
+      recipient_employee_id: recipient.employee_id ? Number(recipient.employee_id) : null,
+      type,
+      title,
+      message,
+      priority,
+      display_mode: display_mode || undefined,
+      payload,
+      action_url: resolvedUrl,
+      action_label,
+      require_action,
+      audience_scope: "INDIVIDUAL",
+      target_role_id: recipient.role_id || null,
+      target_type,
+      target_id,
+      dedupe_key: dedupe_key
+        ? `${dedupe_key}:${recipient.id}`.slice(0, 150)
+        : null,
+    });
+    if (row) created.push(row);
+  }
+
+  if (publish && created.length) {
+    setImmediate(() => {
+      created.forEach((row) => {
+        try {
+          publishNotificationRow(row);
+        } catch {
+          // ignore stream push error
+        }
+      });
+    });
+  }
+
+  return created;
+};
+
 export const resolveFaceAlertsForEmployee = async (connection, employeeId) => {
   await ensureNotificationSchema();
   await connection.query(

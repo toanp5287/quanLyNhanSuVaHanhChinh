@@ -16,7 +16,10 @@ import {
 import {
   assignSigners,
   completeRenewalSigning,
+  directorApproveAndSignRenewal,
+  listPendingDirectorRenewalContracts,
   recordSignatureReference,
+  submitRenewalToDirector,
 } from "../../services/contract-renewals/contract-renewals-draft-sign.js";
 import { markSigningReady } from "../../services/contract-renewals/contract-renewals-draft-sign-ready.js";
 
@@ -189,5 +192,42 @@ export const completeSigning = async (req, res) => {
     );
   } catch (error) {
     return errorResponse(res, error, "Có lỗi khi hoàn tất ký kết hợp đồng tái ký");
+  }
+};
+
+export const submitDraftToDirector = async (req, res) => {
+  try {
+    return respond(
+      res,
+      await submitRenewalToDirector(req.user, withBodyContext(req)),
+      "Đã trình hợp đồng tái ký (nhân viên đã ký) lên Giám đốc duyệt & ký.",
+    );
+  } catch (error) {
+    return errorResponse(res, error, "Có lỗi khi trình Giám đốc duyệt & ký hợp đồng tái ký");
+  }
+};
+
+export const directorSignRenewal = async (req, res) => {
+  try {
+    return respond(
+      res,
+      await directorApproveAndSignRenewal(req.user, withBodyContext(req)),
+      "Giám đốc đã duyệt & ký chốt hợp đồng tái ký thành công.",
+    );
+  } catch (error) {
+    return errorResponse(res, error, "Có lỗi khi Giám đốc duyệt & ký hợp đồng tái ký");
+  }
+};
+
+export const getPendingDirectorRenewals = async (req, res) => {
+  try {
+    const data = await listPendingDirectorRenewalContracts(req.user);
+    return res.json({ success: true, data });
+  } catch (error) {
+    return errorResponse(
+      res,
+      error,
+      "Không thể tải danh sách hợp đồng tái ký chờ Giám đốc duyệt & ký",
+    );
   }
 };

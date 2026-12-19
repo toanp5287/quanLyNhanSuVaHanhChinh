@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta content="width=device-width, initial-scale=1.0" name="viewport" />
+    <title>Trình ký &amp; Đề xuất Giám đốc - HRM</title>
+  </head>
+  <body class="bg-surface font-body-md text-body-md text-on-surface">
+    <div id="directorSigningRoot" class="flex flex-col w-full gap-space-lg pb-space-xl">
+      <!-- Page Header -->
+      <div class="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-space-md">
+        <div class="flex flex-col gap-space-xs">
+          <div class="flex items-center gap-space-xs text-on-surface-variant font-label-md text-label-md">
+            <a class="hover:text-primary transition-colors" href="#/trang-chu">Trang chủ</a>
+            <span class="material-symbols-outlined text-[14px]">chevron_right</span>
+            <span class="text-on-surface font-semibold">Trình ký &amp; Đề xuất Giám đốc</span>
+          </div>
+          <h1 class="font-headline-lg text-headline-lg text-on-surface font-bold">
+            Trình ký &amp; Đề xuất gửi lên Giám đốc
+          </h1>
+          <p class="font-body-md text-body-md text-on-surface-variant">
+            Không gian riêng tập trung các hợp đồng chờ ký, đề xuất tái ký, phụ lục/chấm dứt và yêu cầu từ nhân viên/HR gửi lên Giám đốc.
+          </p>
+        </div>
+        <div class="flex items-center gap-space-sm flex-wrap">
+          <button
+            id="btnDirectorBatchSign"
+            type="button"
+            class="h-9 px-space-md rounded-lg bg-emerald-700 text-on-primary hover:bg-emerald-800 transition-colors font-label-md text-label-md inline-flex items-center gap-1.5 shadow-xs"
+          >
+            <span class="material-symbols-outlined text-[18px]">done_all</span>
+            <span id="btnDirectorBatchSignLabel">Ký hàng loạt</span>
+          </button>
+          <button
+            id="btnDirectorRefreshAll"
+            type="button"
+            class="h-9 px-space-md rounded-lg border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container transition-colors font-label-md text-label-md inline-flex items-center gap-1.5"
+          >
+            <span class="material-symbols-outlined text-[18px]">refresh</span>
+            <span>Làm mới</span>
+          </button>
+          <a
+            href="#/hop-dong"
+            class="h-9 px-space-md rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors font-label-md text-label-md inline-flex items-center gap-1.5"
+          >
+            <span class="material-symbols-outlined text-[18px]">description</span>
+            <span>Quản lý tất cả HĐ</span>
+          </a>
+        </div>
+      </div>
+
+      <!-- KPI Summary Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-space-md">
+        <button
+          type="button"
+          data-dir-tab="contracts"
+          class="dir-kpi-card text-left rounded-xl bg-surface-container-lowest border border-outline-variant/60 p-space-md hover:border-primary/50 transition-all shadow-xs"
+        >
+          <div class="flex items-center justify-between">
+            <span class="font-label-md text-label-md text-on-surface-variant">Hợp đồng chờ ký</span>
+            <span class="w-9 h-9 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">draw</span>
+            </span>
+          </div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="dirCountContracts" class="text-2xl font-bold text-on-surface">0</span>
+            <span class="text-xs text-emerald-700 font-medium">Duyệt &amp; ký trong 1 bước</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          data-dir-tab="renewals"
+          class="dir-kpi-card text-left rounded-xl bg-surface-container-lowest border border-outline-variant/60 p-space-md hover:border-primary/50 transition-all shadow-xs"
+        >
+          <div class="flex items-center justify-between">
+            <span class="font-label-md text-label-md text-on-surface-variant">Đề xuất tái ký HĐ</span>
+            <span class="w-9 h-9 rounded-lg bg-sky-50 text-sky-700 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">autorenew</span>
+            </span>
+          </div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="dirCountRenewals" class="text-2xl font-bold text-on-surface">0</span>
+            <span class="text-xs text-sky-700 font-medium">Từ HR / Quản lý trình lên</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          data-dir-tab="lifecycle"
+          class="dir-kpi-card text-left rounded-xl bg-surface-container-lowest border border-outline-variant/60 p-space-md hover:border-primary/50 transition-all shadow-xs"
+        >
+          <div class="flex items-center justify-between">
+            <span class="font-label-md text-label-md text-on-surface-variant">Phụ lục &amp; Chấm dứt HĐ</span>
+            <span class="w-9 h-9 rounded-lg bg-indigo-50 text-indigo-700 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">post_add</span>
+            </span>
+          </div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="dirCountLifecycle" class="text-2xl font-bold text-on-surface">0</span>
+            <span class="text-xs text-indigo-700 font-medium">Chờ duyệt / ký</span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          data-dir-tab="requests"
+          class="dir-kpi-card text-left rounded-xl bg-surface-container-lowest border border-outline-variant/60 p-space-md hover:border-primary/50 transition-all shadow-xs"
+        >
+          <div class="flex items-center justify-between">
+            <span class="font-label-md text-label-md text-on-surface-variant">Đơn từ &amp; Yêu cầu</span>
+            <span class="w-9 h-9 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center">
+              <span class="material-symbols-outlined text-[20px]">inbox</span>
+            </span>
+          </div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span id="dirCountRequests" class="text-2xl font-bold text-on-surface">0</span>
+            <span class="text-xs text-amber-700 font-medium">Gửi lên Giám đốc</span>
+          </div>
+        </button>
+      </div>
+
+      <!-- Main Card with Tabs -->
+      <div class="rounded-xl bg-surface-container-lowest border border-outline-variant/60 shadow-xs overflow-hidden">
+        <div class="flex items-center justify-between gap-space-md flex-wrap px-space-lg pt-space-md border-b border-surface-variant">
+          <div class="flex items-center gap-1 overflow-x-auto">
+            <button
+              type="button"
+              data-dir-tab="contracts"
+              class="dir-tab-btn h-10 px-space-md rounded-t-lg font-label-md text-label-md inline-flex items-center gap-2 border-b-2 border-primary-container text-primary font-semibold transition-colors whitespace-nowrap"
+            >
+              <span class="material-symbols-outlined text-[18px]">draw</span>
+              <span>Hợp đồng chờ ký</span>
+              <span id="dirTabBadgeContracts" class="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">0</span>
+            </button>
+            <button
+              type="button"
+              data-dir-tab="renewals"
+              class="dir-tab-btn h-10 px-space-md rounded-t-lg font-label-md text-label-md inline-flex items-center gap-2 border-b-2 border-transparent text-on-surface-variant hover:text-primary transition-colors whitespace-nowrap"
+            >
+              <span class="material-symbols-outlined text-[18px]">autorenew</span>
+              <span>Đề xuất tái ký HĐ</span>
+              <span id="dirTabBadgeRenewals" class="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-bold text-sky-800">0</span>
+            </button>
+            <button
+              type="button"
+              data-dir-tab="lifecycle"
+              class="dir-tab-btn h-10 px-space-md rounded-t-lg font-label-md text-label-md inline-flex items-center gap-2 border-b-2 border-transparent text-on-surface-variant hover:text-primary transition-colors whitespace-nowrap"
+            >
+              <span class="material-symbols-outlined text-[18px]">post_add</span>
+              <span>Phụ lục &amp; Chấm dứt</span>
+              <span id="dirTabBadgeLifecycle" class="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">0</span>
+            </button>
+            <button
+              type="button"
+              data-dir-tab="requests"
+              class="dir-tab-btn h-10 px-space-md rounded-t-lg font-label-md text-label-md inline-flex items-center gap-2 border-b-2 border-transparent text-on-surface-variant hover:text-primary transition-colors whitespace-nowrap"
+            >
+              <span class="material-symbols-outlined text-[18px]">inbox</span>
+              <span>Đơn từ &amp; Đề xuất</span>
+              <span id="dirTabBadgeRequests" class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">0</span>
+            </button>
+          </div>
+          <div class="pb-2">
+            <div class="relative flex items-center">
+              <span class="material-symbols-outlined absolute left-2.5 text-on-surface-variant text-[18px]">search</span>
+              <input
+                id="dirSearchInput"
+                type="text"
+                placeholder="Tìm theo mã, tên nhân viên..."
+                class="h-8 pl-8 pr-3 w-64 rounded-lg border border-outline-variant bg-surface text-body-sm font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab Panels -->
+        <div class="p-space-lg">
+          <div id="dirPanelContracts" class="dir-panel">
+            <div id="dirContractsContent"></div>
+          </div>
+          <div id="dirPanelRenewals" class="dir-panel hidden">
+            <div id="dirRenewalsContent"></div>
+          </div>
+          <div id="dirPanelLifecycle" class="dir-panel hidden">
+            <div id="dirLifecycleContent"></div>
+          </div>
+          <div id="dirPanelRequests" class="dir-panel hidden">
+            <div id="dirRequestsContent"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Director Sign & Approve Contract (1-step merged) -->
+    <div
+      class="hidden fixed inset-0 z-[130] items-center justify-center bg-black/40 p-4"
+      id="modal-director-sign"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="dirSignTitle"
+    >
+      <div class="w-full max-w-5xl rounded-xl bg-surface-container-lowest shadow-2xl max-h-[95vh] overflow-hidden flex flex-col">
+        <div class="flex items-start justify-between gap-space-md px-space-lg py-space-md border-b border-surface-variant">
+          <div>
+            <h3 class="font-headline-sm text-headline-sm font-bold text-on-surface" id="dirSignTitle">Ký &amp; Phê duyệt hợp đồng</h3>
+            <p class="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">Phê duyệt và ký chính thức trong một bước duy nhất (xác nhận nội bộ)</p>
+          </div>
+          <button class="w-8 h-8 rounded hover:bg-surface-container text-on-surface-variant flex items-center justify-center" id="btnCloseDirSign" type="button" title="Đóng">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+
+        <div class="p-space-lg flex flex-col gap-space-md overflow-y-auto">
+          <div class="rounded-lg bg-surface-container-low p-space-md grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <span class="block text-xs text-on-surface-variant">Mã hợp đồng</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="dirSignCode">—</span>
+            </div>
+            <div>
+              <span class="block text-xs text-on-surface-variant">Nhân viên</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="dirSignEmployee">—</span>
+            </div>
+            <div>
+              <span class="block text-xs text-on-surface-variant">Loại hợp đồng / Phiên bản</span>
+              <span class="font-label-md text-label-md font-bold text-on-surface" id="dirSignMeta">—</span>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-sky-300 bg-sky-50 p-space-md font-body-sm text-body-sm text-sky-900">
+            Hệ thống tự động đặt chữ ký dưới mục <strong>ĐẠI DIỆN BÊN A</strong> trên bản xem trước PDF. Bạn có thể kéo chỉnh vị trí nếu cần, rồi bấm <strong>Xác nhận duyệt &amp; ký</strong>.
+          </div>
+
+          <div id="dirSignErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-md"></div>
+
+          <div class="flex flex-col gap-space-sm">
+            <div class="flex items-center justify-between gap-space-sm flex-wrap">
+              <span class="font-label-md text-label-md font-semibold text-on-surface">Bản xem trước PDF hợp đồng</span>
+              <div class="flex items-center gap-1 flex-wrap justify-end">
+                <button class="h-8 px-2.5 rounded border border-outline-variant bg-surface-container-lowest text-on-surface hover:bg-surface-container font-label-sm text-label-sm inline-flex items-center gap-1" id="btnDirSignReload" type="button">
+                  <span class="material-symbols-outlined text-[15px]">refresh</span>
+                  <span>Tải lại PDF</span>
+                </button>
+                <button class="h-8 px-2.5 rounded border border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1" id="btnDirSignSnap" type="button">
+                  <span class="material-symbols-outlined text-[15px]">my_location</span>
+                  <span>Dưới Đại diện Bên A</span>
+                </button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnDirSignPrevPage" type="button">Trước</button>
+                <span class="font-body-sm text-body-sm text-on-surface-variant min-w-[72px] text-center" id="dirSignPageInfo">Trang -/-</span>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnDirSignNextPage" type="button">Sau</button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnDirSignZoomOut" type="button">-</button>
+                <span class="font-body-sm text-body-sm text-on-surface-variant min-w-[52px] text-center" id="dirSignZoomInfo">100%</span>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnDirSignZoomIn" type="button">+</button>
+                <button class="h-8 px-2 rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm" id="btnDirSignFitWidth" type="button">Vừa khung</button>
+              </div>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2 overflow-auto max-h-[45vh]" id="dirSignPreviewViewport">
+              <div class="relative mx-auto w-fit" id="dirSignPreviewStage">
+                <canvas id="dirSignPdfCanvas" class="block bg-white shadow-sm"></canvas>
+                <div id="dirSignPlacement" class="absolute border-2 border-sky-600 bg-white/95 cursor-move hidden" style="left:0;top:0;width:160px;height:68px;">
+                  <img id="dirSignPlacementImg" alt="Chữ ký" class="w-full h-full object-contain pointer-events-none select-none" />
+                  <div id="dirSignPlacementHandle" class="absolute -right-1.5 -bottom-1.5 w-3 h-3 bg-sky-600 border border-white cursor-se-resize"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-space-sm flex-wrap">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-label-md text-label-md font-semibold text-on-surface">Chữ ký Giám đốc <span class="text-error">*</span></span>
+                <span class="inline-flex items-center gap-1 rounded-full bg-surface-container-high px-2.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant" id="dirSignModeBadge">Đang kiểm tra chữ ký mẫu...</span>
+              </div>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button class="hidden h-8 px-space-sm rounded border border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1" id="btnDirUseSavedSig" type="button">
+                  <span class="material-symbols-outlined text-[16px]">verified</span>
+                  <span>Dùng chữ ký mẫu</span>
+                </button>
+                <button class="h-8 px-space-sm rounded bg-primary text-on-primary hover:opacity-90 font-label-sm text-label-sm inline-flex items-center gap-1" id="btnDirApplySig" type="button">
+                  <span class="material-symbols-outlined text-[16px]">check_circle</span>
+                  <span>Xác nhận chữ ký</span>
+                </button>
+                <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" id="btnDirClearSig" type="button">
+                  <span class="material-symbols-outlined text-[16px]">ink_eraser</span>
+                  <span>Xóa chữ ký</span>
+                </button>
+              </div>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2">
+              <canvas id="dirSignatureCanvas" class="block w-full h-40 rounded bg-white touch-none cursor-crosshair" style="touch-action:none;"></canvas>
+            </div>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="font-body-sm text-body-sm text-on-surface-variant" id="dirSignModeHint">Ký trực tiếp vào khung rồi bấm <strong>Xác nhận chữ ký</strong> để chèn vào dưới mục <strong>ĐẠI DIỆN BÊN A</strong>.</p>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer font-body-sm text-body-sm text-on-surface" id="dirSaveSigTemplateWrap">
+                <input class="w-4 h-4 accent-primary" id="dirSaveSigTemplateCheck" type="checkbox" />
+                <span>Lưu làm chữ ký mẫu</span>
+              </label>
+            </div>
+          </div>
+
+          <label class="flex items-start gap-2 cursor-pointer">
+            <input class="mt-0.5 w-4 h-4 accent-primary" id="dirConfirmSignCheck" type="checkbox" />
+            <span class="font-body-sm text-body-sm text-on-surface">Tôi xác nhận đã kiểm tra nội dung hợp đồng, phê duyệt và ký chính thức với tư cách Giám đốc.</span>
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label-md text-label-md font-semibold text-on-surface">Mã tham chiếu <span class="font-body-sm text-body-sm text-on-surface-variant">(không bắt buộc)</span></span>
+            <input class="w-full h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-space-sm font-body-sm text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" id="dirSignTransactionRef" maxlength="100" placeholder="Nhập mã tham chiếu nếu có" type="text" />
+          </label>
+        </div>
+
+        <div class="px-space-lg py-space-md border-t border-surface-variant flex items-center justify-end gap-space-sm">
+          <button class="h-9 px-space-md rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md" id="btnCancelDirSign" type="button">Hủy</button>
+          <button class="h-9 px-space-md rounded bg-emerald-700 text-on-primary hover:opacity-90 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnConfirmDirSign" type="button">
+            <span class="material-symbols-outlined text-[18px]">draw</span>
+            <span>Xác nhận duyệt &amp; ký</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Batch Auto-Sign Contracts -->
+    <div
+      class="hidden fixed inset-0 z-[135] items-center justify-center bg-black/40 p-4"
+      id="modal-director-batch-sign"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="dirBatchSignTitle"
+    >
+      <div class="w-full max-w-2xl rounded-xl bg-surface-container-lowest shadow-2xl max-h-[92vh] overflow-hidden flex flex-col">
+        <div class="flex items-start justify-between gap-space-md px-space-lg py-space-md border-b border-surface-variant">
+          <div>
+            <h3 class="font-headline-sm text-headline-sm font-bold text-on-surface" id="dirBatchSignTitle">Ký tự động hàng loạt</h3>
+            <p class="mt-0.5 font-body-sm text-body-sm text-on-surface-variant">Hệ thống sẽ tự động thay thế chữ ký Giám đốc vào đúng vị trí "(Chờ phê duyệt / Ký xác nhận)" trên từng hợp đồng.</p>
+          </div>
+          <button class="w-8 h-8 rounded hover:bg-surface-container text-on-surface-variant flex items-center justify-center" id="btnCloseDirBatchSign" type="button" title="Đóng">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+
+        <div class="p-space-lg flex flex-col gap-space-md overflow-y-auto">
+          <div class="rounded-lg bg-surface-container-low p-space-md">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-label-md text-label-md font-semibold text-on-surface">Danh sách hợp đồng sẽ ký (<span id="dirBatchCount">0</span>)</span>
+              <span class="text-xs text-emerald-700 font-medium">Duyệt &amp; ký tự động 1 bước</span>
+            </div>
+            <div id="dirBatchContractList" class="mt-2 max-h-32 overflow-y-auto divide-y divide-surface-variant/60 text-body-sm"></div>
+          </div>
+
+          <div id="dirBatchSignErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-sm text-body-sm text-error"></div>
+
+          <div class="flex flex-col gap-2">
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <div class="flex items-center gap-2">
+                <span class="font-label-md text-label-md font-semibold text-on-surface">Chữ ký Giám đốc <span class="text-error">*</span></span>
+                <span id="dirBatchSigBadge" class="inline-flex items-center rounded-full bg-surface-container-high px-2.5 py-0.5 font-label-sm text-label-sm text-on-surface-variant">Đang kiểm tra chữ ký mẫu...</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button class="hidden h-8 px-space-sm rounded border border-primary/40 bg-primary/5 text-primary hover:bg-primary/10 font-label-sm text-label-sm inline-flex items-center gap-1" id="btnDirBatchUseSaved" type="button">
+                  <span class="material-symbols-outlined text-[16px]">verified</span>
+                  <span>Dùng chữ ký mẫu</span>
+                </button>
+                <button class="h-8 px-space-sm rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-sm text-label-sm inline-flex items-center gap-1" id="btnDirBatchClearSig" type="button">
+                  <span class="material-symbols-outlined text-[16px]">ink_eraser</span>
+                  <span>Xóa chữ ký</span>
+                </button>
+              </div>
+            </div>
+            <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2">
+              <canvas id="dirBatchSignatureCanvas" class="block w-full h-36 rounded bg-white touch-none cursor-crosshair" style="touch-action:none;"></canvas>
+            </div>
+            <div class="flex items-center justify-between gap-2 flex-wrap">
+              <p class="font-body-sm text-body-sm text-on-surface-variant">Ký 1 lần (hoặc dùng chữ ký mẫu đã lưu) để áp dụng cho toàn bộ hợp đồng đã chọn.</p>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer font-body-sm text-body-sm text-on-surface" id="dirBatchSaveTplWrap">
+                <input class="w-4 h-4 accent-primary" id="dirBatchSaveTplCheck" type="checkbox" />
+                <span>Lưu làm chữ ký mẫu</span>
+              </label>
+            </div>
+          </div>
+
+          <label class="flex items-start gap-2 cursor-pointer">
+            <input class="mt-0.5 w-4 h-4 accent-primary" id="dirBatchConfirmCheck" type="checkbox" />
+            <span class="font-body-sm text-body-sm text-on-surface">Tôi xác nhận phê duyệt và ký chính thức tự động cho toàn bộ các hợp đồng trong danh sách trên.</span>
+          </label>
+
+          <!-- Progress panel -->
+          <div id="dirBatchProgressWrap" class="hidden rounded-lg border border-sky-200 bg-sky-50 p-space-md space-y-2">
+            <div class="flex items-center justify-between text-xs font-semibold text-sky-900">
+              <span id="dirBatchProgressText">Đang chuẩn bị...</span>
+              <span id="dirBatchProgressPct">0%</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-sky-200 overflow-hidden">
+              <div id="dirBatchProgressBar" class="h-full bg-emerald-600 transition-all duration-200" style="width:0%"></div>
+            </div>
+            <div id="dirBatchResultList" class="max-h-36 overflow-y-auto space-y-1 text-xs"></div>
+          </div>
+        </div>
+
+        <div class="px-space-lg py-space-md border-t border-surface-variant flex items-center justify-end gap-space-sm">
+          <button class="h-9 px-space-md rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md" id="btnCancelDirBatchSign" type="button">Đóng</button>
+          <button class="h-9 px-space-md rounded bg-emerald-700 text-on-primary hover:bg-emerald-800 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnConfirmDirBatchSign" type="button">
+            <span class="material-symbols-outlined text-[18px]">done_all</span>
+            <span>Ký tự động hàng loạt</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Request Revision on Contract -->
+    <div
+      class="hidden fixed inset-0 z-[140] items-center justify-center bg-black/40 p-4"
+      id="modal-director-revision"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div class="w-full max-w-lg rounded-xl bg-surface-container-lowest shadow-2xl overflow-hidden flex flex-col">
+        <div class="flex items-start justify-between gap-space-md px-space-lg py-space-md border-b border-surface-variant">
+          <div>
+            <h3 class="font-headline-sm text-headline-sm font-bold text-on-surface">Yêu cầu HR chỉnh sửa hợp đồng</h3>
+            <p class="mt-0.5 font-body-sm text-body-sm text-on-surface-variant" id="dirRevSubtitle">—</p>
+          </div>
+          <button class="w-8 h-8 rounded hover:bg-surface-container text-on-surface-variant flex items-center justify-center" id="btnCloseDirRev" type="button">
+            <span class="material-symbols-outlined text-[20px]">close</span>
+          </button>
+        </div>
+        <div class="p-space-lg flex flex-col gap-space-md">
+          <div id="dirRevErrors" class="hidden rounded-lg border border-error/30 bg-error-container/30 p-space-sm text-body-sm text-error"></div>
+          <label class="flex flex-col gap-1">
+            <span class="font-label-md text-label-md font-semibold text-on-surface">Lý do yêu cầu chỉnh sửa <span class="text-error">*</span></span>
+            <input id="dirRevReason" type="text" maxlength="500" placeholder="Ví dụ: Sai mức lương thỏa thuận, thiếu điều khoản..." class="h-9 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary" />
+          </label>
+          <label class="flex flex-col gap-1">
+            <span class="font-label-md text-label-md font-semibold text-on-surface">Nội dung cần HR chỉnh sửa <span class="text-error">*</span></span>
+            <textarea id="dirRevContent" rows="4" maxlength="1000" placeholder="Mô tả chi tiết nội dung cần điều chỉnh..." class="rounded-lg border border-outline-variant bg-surface-container-lowest p-3 text-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary"></textarea>
+          </label>
+        </div>
+        <div class="px-space-lg py-space-md border-t border-surface-variant flex items-center justify-end gap-space-sm">
+          <button class="h-9 px-space-md rounded bg-surface-container text-on-surface hover:bg-surface-container-high font-label-md text-label-md" id="btnCancelDirRev" type="button">Hủy</button>
+          <button class="h-9 px-space-md rounded bg-error text-on-error hover:opacity-90 font-label-md text-label-md inline-flex items-center gap-1.5" id="btnConfirmDirRev" type="button">
+            <span class="material-symbols-outlined text-[18px]">edit_document</span>
+            <span>Gửi yêu cầu chỉnh sửa</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

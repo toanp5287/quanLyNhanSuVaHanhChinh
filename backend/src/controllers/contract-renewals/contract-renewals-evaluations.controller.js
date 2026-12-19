@@ -6,6 +6,7 @@ import {
 } from "../../services/contract-renewals/contract-renewals.service.js";
 import {
   closeCaseWithoutRenewal,
+  submitEmployeeEvaluationFeedback,
   submitHrRenewalEvaluation,
   submitManagerRenewalEvaluation,
 } from "../../services/contract-renewals/contract-renewals-evaluations-write.js";
@@ -99,6 +100,23 @@ export const submitHrEvaluation = (req, res) =>
 
 export const submitManagerEvaluation = (req, res) =>
   submitEvaluation(req, res, "MANAGER", submitManagerRenewalEvaluation);
+
+export const postEmployeeEvaluationFeedback = async (req, res) => {
+  try {
+    const result = await submitEmployeeEvaluationFeedback(
+      req.user,
+      req.params.caseId || req.params.id,
+      req.body || {},
+    );
+    return res.status(200).json({
+      success: true,
+      message: "Đã ghi nhận phản hồi của bạn về kết quả đánh giá tái ký.",
+      data: result,
+    });
+  } catch (error) {
+    return errorResponse(res, error, "Không thể gửi phản hồi đánh giá tái ký");
+  }
+};
 
 export const closeEvaluationNoRenewal = async (req, res) => {
   try {

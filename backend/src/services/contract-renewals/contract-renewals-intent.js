@@ -1,6 +1,7 @@
 import {
   INTENT_REQUEST_ACTION_CODE,
   INTENT_REQUEST_NOTIFICATION_TYPE,
+  INTENT_SENT_STAGE_CODE,
   buildScopeClause,
   fail,
   isHrRenewalRole,
@@ -120,16 +121,16 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
     if (input.responseDueAt) {
       await connection.query(
         `UPDATE contract_renewals
-            SET response_due_at = ?, updated_by_user_id = ?
+            SET current_stage = ?, response_due_at = ?, updated_by_user_id = ?
           WHERE id = ?`,
-        [input.responseDueAt, actorUserId, input.caseId],
+        [INTENT_SENT_STAGE_CODE, input.responseDueAt, actorUserId, input.caseId],
       );
     } else {
       await connection.query(
         `UPDATE contract_renewals
-            SET updated_by_user_id = ?
+            SET current_stage = ?, updated_by_user_id = ?
           WHERE id = ?`,
-        [actorUserId, input.caseId],
+        [INTENT_SENT_STAGE_CODE, actorUserId, input.caseId],
       );
     }
 
@@ -143,7 +144,7 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
        VALUES (?, ?, ?, ?, ?, 'USER', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
       [
         input.caseId,
-        caseRow.current_stage || "STEP_1_DETECTED",
+        INTENT_SENT_STAGE_CODE,
         INTENT_REQUEST_ACTION_CODE,
         caseRow.case_status || null,
         caseRow.case_status || null,
@@ -180,6 +181,7 @@ export const sendContractRenewalIntentRequest = async (user, body = {}) => {
         display_mode: "TOAST",
         require_action: 1,
         action_label: "Xem yêu cầu",
+        action_url: "#/ho-so-ca-nhan",
         dedupe_key: `CONTRACT_RENEWAL_STEP_3_INTENT_REQUEST:${caseRow.case_id}:${insertResult.insertId}`,
         event_key: `CONTRACT_RENEWAL_STEP_3_INTENT_REQUEST:${insertResult.insertId}`,
         target_type: "CONTRACT_RENEWAL",

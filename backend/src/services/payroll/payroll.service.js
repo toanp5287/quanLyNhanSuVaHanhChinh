@@ -442,13 +442,41 @@ const payrollSelect = `
 const decoratePayrollRow = (row) => {
   const raw = parseJson(row.raw_payload_json, {}) || {};
   const snapshot = raw.snapshot || {};
+  const snapshotBreakdown = snapshot.breakdown || raw.computed || null;
+  const timesheetBreakdown = parseJson(row.salary_breakdown_json, null);
+  const timesheetMatchesRecord =
+    Boolean(timesheetBreakdown) &&
+    Math.abs(Number(timesheetBreakdown.gross_salary ?? 0) - Number(row.gross_salary ?? 0)) <= 1 &&
+    Math.abs(
+      Number(timesheetBreakdown.estimated_net_salary ?? timesheetBreakdown.net_salary ?? 0) -
+        Number(row.net_salary ?? 0),
+    ) <= 1;
+  const effectiveBreakdown =
+    snapshotBreakdown || (timesheetMatchesRecord ? timesheetBreakdown : null);
+  const snapshotStandardDays =
+    snapshotBreakdown?.standard_workdays ?? raw.input?.standard_days ?? null;
+  const snapshotPayableDays =
+    snapshotBreakdown?.payable_workdays ?? raw.input?.payable_days ?? null;
+  const inferredPayableDays =
+    !effectiveBreakdown &&
+    Number(row.base_salary || 0) > 0 &&
+    Number(row.standard_days || 0) > 0 &&
+    Number(row.workday_salary || 0) > 0
+      ? round2((Number(row.workday_salary) / Number(row.base_salary)) * Number(row.standard_days))
+      : null;
   return {
     ...row,
-    salary_breakdown:
-      parseJson(row.salary_breakdown_json, null) ||
-      snapshot.breakdown ||
-      raw.computed ||
-      null,
+    standard_days:
+      snapshotStandardDays !== null && snapshotStandardDays !== undefined
+        ? snapshotStandardDays
+        : row.standard_days,
+    total_payable_days:
+      snapshotPayableDays !== null && snapshotPayableDays !== undefined
+        ? snapshotPayableDays
+        : inferredPayableDays !== null
+          ? inferredPayableDays
+          : row.total_payable_days,
+    salary_breakdown: effectiveBreakdown,
     snapshot_id: row.snapshot_id || snapshot.id || null,
     law_config: snapshot.law_config || raw.law_config || null,
     tax_brackets: snapshot.breakdown?.tax?.brackets || [],

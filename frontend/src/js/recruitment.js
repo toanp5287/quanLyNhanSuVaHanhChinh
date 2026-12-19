@@ -117,17 +117,8 @@ const formatFileSize = (bytes) => {
   return `${(num / (1024 * 1024)).toFixed(2)} MB`;
 };
 
-const showToast = (message, isError = false) => {
-  document.getElementById("recToast")?.remove();
-  const el = document.createElement("div");
-  el.id = "recToast";
-  el.className = `fixed bottom-5 right-5 z-[250] max-w-md px-4 py-3 rounded-xl shadow-xl text-sm font-medium text-white ${
-    isError ? "bg-rose-600" : "bg-slate-900"
-  }`;
-  el.textContent = message;
-  document.body.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
-};
+const showToast = (message, isError = false) =>
+  window.showToast?.(message, isError ? "error" : "success");
 
 const openModal = (id) => {
   const m = document.getElementById(id);

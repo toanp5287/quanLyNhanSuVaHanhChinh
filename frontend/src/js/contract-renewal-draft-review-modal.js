@@ -1,14 +1,42 @@
 import api from "../services/api.js";
 import {
+  declineRenewalByEmployee,
   downloadContractDraftFile,
   fetchContractDraftFileBlob,
   fetchEmployeeContractDraft,
   recordEmployeeDraftReview,
 } from "./contract-renewals/contract-draft-api.js";
 import { esc, fmtDate, fmtMoney } from "./contract-renewals/format.js";
+import { openDirectorSignModal } from "./contract-renewals/director-signature-pad.js";
 
 export const EMPLOYEE_DRAFT_REVIEW_NOTIFICATION_TYPE =
   "CONTRACT_RENEWAL_STEP_10_EMPLOYEE_REVIEW";
+
+const CONTRACT_TYPE_VI = {
+  FIXED_TERM: "Xác định thời hạn",
+  FIXED_TERM_1Y: "Xác định thời hạn 1 năm",
+  FIXED_TERM_2Y: "Xác định thời hạn 2 năm",
+  FIXED_TERM_3Y: "Xác định thời hạn 3 năm",
+  INDEFINITE: "Không xác định thời hạn",
+  INDEFINITE_TERM: "Không xác định thời hạn",
+  PROBATION: "Thử việc",
+  INTERNSHIP: "Thực tập",
+  SEASONAL: "Thời vụ",
+  PART_TIME: "Bán thời gian",
+  FREELANCE: "Cộng tác viên",
+};
+
+const formatContractTypeVi = (raw) => {
+  const key = String(raw || "").trim().toUpperCase();
+  return CONTRACT_TYPE_VI[key] || String(raw || "").trim() || "-";
+};
+
+const DECLINE_QUICK_REASONS = [
+  "Lương/phúc lợi chưa phù hợp",
+  "Chuyển hướng công việc",
+  "Lý do cá nhân",
+  "Khác",
+];
 
 const MODAL_ID = "crEmployeeDraftReviewModal";
 const state = {
@@ -20,6 +48,10 @@ const state = {
   error: "",
   success: "",
   reason: "",
+  declineModalOpen: false,
+  declineCategory: DECLINE_QUICK_REASONS[0],
+  declineDetail: "",
+  declineError: "",
   preview: {
     fileId: null,
     fileName: "",
@@ -58,6 +90,10 @@ const closeModal = () => {
     error: "",
     success: "",
     reason: "",
+    declineModalOpen: false,
+    declineCategory: DECLINE_QUICK_REASONS[0],
+    declineDetail: "",
+    declineError: "",
     preview: {
       fileId: null,
       fileName: "",
@@ -288,11 +324,15 @@ const render = () => {
   if (state.loading) {
     bodyHtml = `<div class="py-8 text-center text-body-sm text-on-surface-variant">Đang tải thông tin hợp đồng mới...</div>`;
   } else if (state.error && !state.detail) {
-    bodyHtml = `<div class="py-6 text-center text-body-sm text-error">${esc(state.error)}</div>`;
+    bodyHtml = `
+      <div class="py-6 text-center space-y-3">
+        <div class="text-body-sm text-error">${esc(state.error)}</div>
+        <button type="button" data-emp-draft-retry class="h-8 px-4 rounded bg-primary text-on-primary text-xs font-semibold hover:opacity-90">Thử lại</button>
+      </div>`;
   } else if (state.detail) {
     const d = state.detail;
     const nc = d.new_contract || {};
-    const newType = nc.contract_type || d.proposed_contract_type || "-";
+    const newType = formatContractTypeVi(nc.contract_type || d.proposed_contract_type);
     const newStart = nc.start_date || d.proposed_start_date || "";
     const newEnd = nc.end_date || d.proposed_end_date || "";
     const newSalary = nc.signed_salary ?? d.proposed_signed_salary;
@@ -333,9 +373,21 @@ const render = () => {
         : `<div class="text-label-sm text-on-surface-variant">Chưa có tệp hợp đồng đính kèm.</div>`;
 
     const status = String(d.employee_review_status || "").trim();
-    const canRespond = status === "WAITING" && !state.success;
-    const statusBadge =
-      status === "AGREED"
+    const caseStatus = String(d.case_status || "").trim().toUpperCase();
+    const isEmployeeDeclined =
+      status === "EMPLOYEE_DECLINED" || caseStatus === "EMPLOYEE_DECLINED";
+    const canRespond =
+      !isEmployeeDeclined && status === "WAITING" && !state.success;
+    const statusBadge = isEmployeeDeclined
+      ? `<div class="rounded-lg bg-rose-50 border border-rose-300 px-3.5 py-2.5 text-label-sm text-rose-900">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-600 text-white">Đã từ chối tái ký</span>
+            ${d.declined_at ? `<span class="text-xs text-rose-700">Thời điểm: ${esc(d.declined_at)}</span>` : ""}
+          </div>
+          <div class="mt-1.5 whitespace-pre-line"><span class="font-semibold">Lý do đã gửi:</span> ${esc(d.decline_reason || d.employee_review_note || "—")}</div>
+          <div class="mt-1 text-xs text-rose-700">Hợp đồng hiện tại của bạn vẫn tiếp tục có hiệu lực đến hết ngày kết thúc. Phòng Nhân sự và Quản lý trực tiếp đã nhận được thông báo.</div>
+        </div>`
+      : status === "AGREED"
         ? `<div class="rounded bg-emerald-50 border border-emerald-200 px-3 py-2 text-label-sm text-emerald-700">Bạn đã đồng ý với hợp đồng tái ký mới.</div>`
         : status === "REVISION_REQUESTED"
           ? `<div class="rounded bg-amber-50 border border-amber-200 px-3 py-2 text-label-sm text-amber-800">Bạn đã đề nghị chỉnh sửa: ${esc(d.employee_review_note || "-")}</div>`
@@ -347,7 +399,7 @@ const render = () => {
           <div class="font-label-md text-label-md text-on-surface">Hợp đồng hiện tại (cũ)</div>
           <div class="mt-2 space-y-1 text-on-surface-variant">
             <div>Mã HĐ: <strong class="text-on-surface">${esc(d.contract_code || "-")}</strong></div>
-            <div>Loại HĐ: <strong class="text-on-surface">${esc(d.old_contract_type || "-")}</strong></div>
+            <div>Loại HĐ: <strong class="text-on-surface">${esc(formatContractTypeVi(d.old_contract_type))}</strong></div>
             <div>Thời hạn: <strong class="text-on-surface">${fmtDate(d.old_start_date)} → ${fmtDate(d.old_end_date)}</strong></div>
             <div>Lương ký HĐ: <strong class="text-on-surface">${fmtMoney(d.old_signed_salary)}</strong></div>
             <div>Lương bảo hiểm: <strong class="text-on-surface">${fmtMoney(d.old_insurance_salary)}</strong></div>
@@ -364,6 +416,17 @@ const render = () => {
           </div>
         </div>
       </div>
+      ${
+        d.conditional_goals || d.manager_recommendation === "Tái ký có điều kiện"
+          ? `<div class="mt-3 rounded-lg border border-amber-400/50 bg-amber-50 px-3 py-2.5 text-label-sm text-amber-950">
+              <div class="font-semibold flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded-full text-xs bg-amber-200 text-amber-900">Tái ký có điều kiện</span>
+                <span>Điều kiện / Mục tiêu KPI áp dụng cho hợp đồng mới</span>
+              </div>
+              <div class="mt-1 whitespace-pre-line">${esc(d.conditional_goals || "Theo thỏa thuận đánh giá tái ký")}</div>
+            </div>`
+          : ""
+      }
       ${d.proposal_note ? `<div class="mt-3 rounded bg-surface-container-low px-3 py-2 text-label-sm text-on-surface"><span class="font-medium">Ghi chú từ HR:</span> ${esc(d.proposal_note)}</div>` : ""}
       <div class="mt-3 space-y-2">
         <div class="font-label-sm text-label-sm font-semibold text-on-surface">Tệp hợp đồng đính kèm (${versions.length})</div>
@@ -378,8 +441,52 @@ const render = () => {
                 <textarea id="crEmpDraftReason" rows="2" class="mt-1 w-full px-3 py-2 rounded border border-surface-variant bg-surface-container-lowest text-on-surface">${esc(state.reason)}</textarea>
               </label>
               <div class="mt-3 flex flex-wrap justify-end gap-2">
+                <button type="button" data-emp-open-decline ${state.busy ? "disabled" : ""} class="h-9 px-4 rounded border border-rose-600 text-rose-700 hover:bg-rose-50 font-label-md text-label-md font-semibold disabled:opacity-50">Từ chối tái ký</button>
                 <button type="button" data-emp-draft-action="REQUEST_REVISION" ${state.busy ? "disabled" : ""} class="h-9 px-4 rounded border border-amber-600 text-amber-800 font-label-md text-label-md disabled:opacity-50">Đề nghị chỉnh sửa</button>
-                <button type="button" data-emp-draft-action="AGREE" ${state.busy ? "disabled" : ""} class="h-9 px-4 rounded bg-emerald-700 text-white font-label-md text-label-md disabled:opacity-50">${state.busy ? "Đang gửi..." : "Đồng ý hợp đồng"}</button>
+                <button type="button" data-emp-draft-action="AGREE" ${state.busy ? "disabled" : ""} class="h-9 px-4 rounded bg-emerald-700 text-white font-label-md text-label-md disabled:opacity-50">${state.busy ? "Đang ký..." : "Ký xác nhận hợp đồng"}</button>
+              </div>
+            </div>`
+          : ""
+      }
+      ${
+        state.declineModalOpen && canRespond
+          ? `<div class="fixed inset-0 z-[260] flex items-center justify-center bg-black/50 p-4" data-emp-decline-backdrop>
+              <div class="bg-surface-container-lowest rounded-xl shadow-2xl border border-rose-200 w-[520px] max-w-full p-5 space-y-3">
+                <div class="flex items-start justify-between gap-2 pb-2 border-b border-surface-variant">
+                  <div>
+                    <h4 class="font-headline-sm text-base font-bold text-rose-700">Xác nhận từ chối tái ký hợp đồng</h4>
+                    <p class="text-xs text-on-surface-variant mt-0.5">Hợp đồng hiện tại vẫn giữ hiệu lực đến hết ngày kết thúc. Sau khi từ chối, bản đề xuất này sẽ bị khóa ký.</p>
+                  </div>
+                  <button type="button" data-emp-decline-cancel class="h-7 w-7 rounded border border-surface-variant text-xs text-on-surface-variant hover:text-on-surface">✕</button>
+                </div>
+                <div class="space-y-2">
+                  <div class="text-label-sm font-semibold text-on-surface">Chọn lý do chính:</div>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    ${DECLINE_QUICK_REASONS.map(
+                      (reasonOpt) => `
+                        <label class="flex items-center gap-2 rounded border px-2.5 py-2 text-xs cursor-pointer ${
+                          state.declineCategory === reasonOpt
+                            ? "border-rose-500 bg-rose-50 text-rose-900 font-semibold"
+                            : "border-surface-variant bg-surface-container-lowest text-on-surface"
+                        }">
+                          <input type="radio" name="crEmpDeclineCategory" value="${esc(reasonOpt)}" ${
+                            state.declineCategory === reasonOpt ? "checked" : ""
+                          } class="accent-rose-600" />
+                          <span>${esc(reasonOpt)}</span>
+                        </label>
+                      `,
+                    ).join("")}
+                  </div>
+                </div>
+                <label class="block text-label-sm font-semibold text-on-surface">
+                  Ghi chú chi tiết <span class="text-rose-600">*</span>
+                  <textarea id="crEmpDeclineDetail" rows="3" maxlength="3000" placeholder="Vui lòng mô tả cụ thể lý do từ chối tái ký (bắt buộc)..." class="mt-1 w-full px-3 py-2 rounded border border-surface-variant bg-surface-container-lowest text-body-sm text-on-surface font-normal">${esc(state.declineDetail)}</textarea>
+                </label>
+                ${state.declineError ? `<div class="text-xs text-error font-medium">${esc(state.declineError)}</div>` : ""}
+                <div class="flex justify-end gap-2 pt-2 border-t border-surface-variant">
+                  <button type="button" data-emp-decline-cancel ${state.busy ? "disabled" : ""} class="h-9 px-4 rounded border border-surface-variant text-label-sm font-medium text-on-surface">Hủy</button>
+                  <button type="button" data-emp-decline-confirm ${state.busy ? "disabled" : ""} class="h-9 px-4 rounded bg-rose-600 text-white text-label-sm font-semibold hover:bg-rose-700 disabled:opacity-50">${state.busy ? "Đang gửi..." : "Xác nhận từ chối tái ký"}</button>
+                </div>
               </div>
             </div>`
           : ""
@@ -407,6 +514,9 @@ const render = () => {
   }
 
   node.querySelector("[data-emp-draft-close]")?.addEventListener("click", closeModal);
+  node.querySelector("[data-emp-draft-retry]")?.addEventListener("click", () => {
+    if (state.caseId) openEmployeeDraftReviewModal(state.item || state.caseId);
+  });
   node.querySelector("[data-emp-preview-close]")?.addEventListener("click", () => {
     revokePreviewUrl();
     state.preview.fileId = null;
@@ -459,6 +569,84 @@ const render = () => {
     state.reason = reasonEl.value;
   });
 
+  node.querySelector("[data-emp-open-decline]")?.addEventListener("click", () => {
+    if (state.busy) return;
+    state.declineModalOpen = true;
+    state.declineError = "";
+    render();
+  });
+
+  node.querySelectorAll("[data-emp-decline-cancel]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (state.busy) return;
+      state.declineModalOpen = false;
+      state.declineError = "";
+      render();
+    });
+  });
+
+  node.querySelectorAll("input[name='crEmpDeclineCategory']").forEach((radio) => {
+    radio.addEventListener("change", () => {
+      state.declineCategory = radio.value;
+      render();
+    });
+  });
+
+  const declineDetailEl = node.querySelector("#crEmpDeclineDetail");
+  declineDetailEl?.addEventListener("input", () => {
+    state.declineDetail = declineDetailEl.value;
+  });
+
+  node.querySelector("[data-emp-decline-confirm]")?.addEventListener("click", async () => {
+    if (state.busy || !state.detail) return;
+    const detailText = (node.querySelector("#crEmpDeclineDetail")?.value || state.declineDetail || "").trim();
+    if (!detailText) {
+      state.declineError = "Vui lòng nhập ghi chú chi tiết lý do từ chối tái ký.";
+      render();
+      return;
+    }
+    state.busy = true;
+    state.declineError = "";
+    state.error = "";
+    render();
+    try {
+      const res = await declineRenewalByEmployee(state.caseId, {
+        decline_category: state.declineCategory || "",
+        decline_reason: detailText,
+      });
+      const updated = res.data?.data || {};
+      state.detail = {
+        ...state.detail,
+        case_status: "EMPLOYEE_DECLINED",
+        current_stage: "EMPLOYEE_DECLINED",
+        employee_review_status: "EMPLOYEE_DECLINED",
+        decline_reason: updated.decline_reason || `[${state.declineCategory}] ${detailText}`,
+        declined_at: updated.declined_at || "",
+      };
+      state.declineModalOpen = false;
+      state.declineDetail = "";
+      state.success = "Bạn đã từ chối tái ký hợp đồng. Thông báo đã được gửi tới Phòng Nhân sự và Quản lý trực tiếp.";
+      if (state.item?.id) {
+        window.dispatchEvent(
+          new CustomEvent("hrm:notification-resolved", {
+            detail: { id: state.item.id },
+          }),
+        );
+      }
+      window.dispatchEvent(
+        new CustomEvent("hrm:employee-draft-reviewed", {
+          detail: { caseId: state.caseId, decision: "EMPLOYEE_DECLINED" },
+        }),
+      );
+    } catch (err) {
+      state.declineError =
+        err?.response?.data?.message || "Không thể ghi nhận từ chối tái ký hợp đồng.";
+    } finally {
+      state.busy = false;
+      render();
+    }
+  });
+
   node.querySelectorAll("[data-emp-draft-action]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (state.busy || !state.detail) return;
@@ -469,6 +657,26 @@ const render = () => {
         render();
         return;
       }
+      let signatureData = "";
+      if (decision === "AGREE") {
+        const nc = state.detail?.new_contract || {};
+        const signResult = await openDirectorSignModal({
+          title: `Nhân viên ký xác nhận hợp đồng ${nc.contract_code || state.detail?.case_code || state.caseId}`,
+          subtitle: "Vui lòng ký chữ ký điện tử của bạn để xác nhận đồng ý hợp đồng tái ký mới.",
+          badgeText: "Ký điện tử nhân viên",
+          signerLabel: "Chữ ký điện tử Nhân viên",
+          summaryRows: [
+            ["Mã hồ sơ", state.detail?.case_code || state.caseId],
+            ["Mã hợp đồng mới", nc.contract_code || "-"],
+            ["Loại hợp đồng", nc.contract_type || state.detail?.proposed_contract_type || "-"],
+            ["Lương ký", fmtMoney(nc.signed_salary ?? state.detail?.proposed_signed_salary)],
+          ],
+          confirmLabel: "Ký & Xác nhận hợp đồng",
+          checkboxLabel: "Tôi đã đọc kỹ nội dung hợp đồng tái ký mới và đồng ý ký xác nhận.",
+        });
+        if (!signResult?.signatureData) return;
+        signatureData = signResult.signatureData;
+      }
       state.busy = true;
       state.error = "";
       render();
@@ -477,11 +685,12 @@ const render = () => {
           case_id: state.caseId,
           decision,
           reason,
+          ...(signatureData ? { signature_data: signatureData } : {}),
           expected_updated_at: state.detail.updated_at || "",
         });
         state.success =
           decision === "AGREE"
-            ? "Bạn đã xác nhận đồng ý hợp đồng tái ký mới. Thông báo đã gửi về HR."
+            ? "Bạn đã ký xác nhận hợp đồng tái ký mới. Thông báo đã gửi về HR để trình Giám đốc duyệt & ký chốt."
             : "Đã gửi yêu cầu chỉnh sửa hợp đồng về HR.";
         if (state.item?.id) {
           window.dispatchEvent(
@@ -529,6 +738,10 @@ export const openEmployeeDraftReviewModal = (itemOrCaseId) => {
     error: "",
     success: "",
     reason: "",
+    declineModalOpen: false,
+    declineCategory: DECLINE_QUICK_REASONS[0],
+    declineDetail: "",
+    declineError: "",
     preview: {
       fileId: null,
       fileName: "",
@@ -548,6 +761,11 @@ export const openEmployeeDraftReviewModal = (itemOrCaseId) => {
     .then((res) => {
       state.detail = res.data?.data || null;
       state.loading = false;
+      if (!state.detail) {
+        state.error = "Không tìm thấy dữ liệu hợp đồng mới cho hồ sơ này.";
+        render();
+        return;
+      }
       render();
       const versions = Array.isArray(state.detail?.versions)
         ? state.detail.versions
@@ -559,7 +777,16 @@ export const openEmployeeDraftReviewModal = (itemOrCaseId) => {
       }
     })
     .catch((err) => {
-      state.error = err.response?.data?.message || "Không thể tải thông tin hợp đồng mới.";
+      console.error("[contract-renewal-draft-review-modal] load failed:", err);
+      const serverMsg = err?.response?.data?.message;
+      const status = err?.response?.status;
+      state.error =
+        serverMsg ||
+        (status
+          ? `Không thể tải thông tin hợp đồng mới (HTTP ${status}).`
+          : err?.message === "Network Error"
+            ? "Không thể kết nối tới máy chủ để tải thông tin hợp đồng mới."
+            : "Không thể tải thông tin hợp đồng mới.");
       state.loading = false;
       render();
     });

@@ -15,7 +15,7 @@ export const renderProposalPanel = () => `
     <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2">
       <div>
         <div class="font-label-md text-label-md text-on-surface">Lập đề xuất tái ký hợp đồng (bước 6)</div>
-        <div class="text-label-sm text-on-surface-variant">Chỉ HR lập đề xuất sau khi nhân viên đồng ý và HR/quản lý cùng đề xuất tiếp tục sử dụng. Đề xuất đã gửi bị khóa, chỉ mở lại khi được trả bổ sung.</div>
+        <div class="text-label-sm text-on-surface-variant">HR lập đề xuất tái ký (loại HĐ mới, lương, điều kiện KPI nếu có) và trình Giám đốc phê duyệt trước khi soạn dự thảo hợp đồng. Đề xuất đã gửi bị khóa, chỉ mở lại khi được trả bổ sung.</div>
       </div>
       <div class="flex flex-wrap gap-2">
         <input id="crProposalKeyword" class="h-9 px-2 rounded border border-surface-variant bg-surface-container-lowest" placeholder="Mã hồ sơ, mã NV, tên NV">
@@ -73,7 +73,7 @@ export const renderProposalPanel = () => `
       <div id="crProposalMessage" class="hidden mt-3 font-label-sm text-label-sm"></div>
       <div class="flex flex-wrap gap-2 justify-end mt-3">
         <button id="crProposalSave" type="button" class="h-9 px-4 rounded border border-surface-variant disabled:opacity-50">Lưu nháp</button>
-        <button id="crProposalSubmit" type="button" class="h-9 px-4 rounded bg-primary text-on-primary disabled:opacity-50">Gửi đề xuất</button>
+        <button id="crProposalSubmit" type="button" class="h-9 px-4 rounded bg-primary text-on-primary disabled:opacity-50">Trình Giám đốc duyệt</button>
       </div>
     </div>
   </div>`;

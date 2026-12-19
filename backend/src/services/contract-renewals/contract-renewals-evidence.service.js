@@ -284,9 +284,26 @@ export const fetchAttendanceStatsForContract = async (
     unpaidLeaveDays = 0;
   }
 
+  let approvedLateExplanations = 0;
+  try {
+    const [expRows] = await connection.query(
+      `SELECT COUNT(DISTINCT attendance_id) AS approved_late_count
+         FROM attendance_late_explanations
+        WHERE employee_id = ?
+          AND approval_status = 'APPROVED'
+          AND work_date >= ?
+          AND work_date <= ?`,
+      [employeeId, startDate, endDate],
+    );
+    approvedLateExplanations = Number(expRows[0]?.approved_late_count || 0);
+  } catch {
+    approvedLateExplanations = 0;
+  }
+
   const stat = attRows[0] || {};
   const attendedDays = Number(stat.attended_days || 0);
-  const lateCount = Number(stat.late_count || 0);
+  const rawLateCount = Number(stat.late_count || 0);
+  const lateCount = Math.max(0, rawLateCount - approvedLateExplanations);
   const onTimeDays = Math.max(0, attendedDays - lateCount);
   const onTimeRate =
     attendedDays > 0 ? round2((onTimeDays / attendedDays) * 100) : 100;
@@ -303,6 +320,8 @@ export const fetchAttendanceStatsForContract = async (
     attended_days: attendedDays,
     on_time_days: onTimeDays,
     on_time_rate: onTimeRate,
+    raw_late_count: rawLateCount,
+    approved_late_explanations: approvedLateExplanations,
     late_count: lateCount,
     total_late_minutes: Number(stat.total_late_minutes || 0),
     paid_leave_days: totalPaidLeave,
@@ -314,7 +333,30 @@ export const fetchAttendanceStatsForContract = async (
 export const fetchEmployeeProjectMetrics = async (
   connection = db,
   employeeId,
+  { contractStartDate = null, contractEndDate = null } = {},
 ) => {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const startDate =
+    contractStartDate && /^\d{4}-\d{2}-\d{2}$/.test(String(contractStartDate).slice(0, 10))
+      ? String(contractStartDate).slice(0, 10)
+      : null;
+  const rawEnd =
+    contractEndDate && /^\d{4}-\d{2}-\d{2}$/.test(String(contractEndDate).slice(0, 10))
+      ? String(contractEndDate).slice(0, 10)
+      : todayIso;
+  const endDate = rawEnd < todayIso ? rawEnd : todayIso;
+
+  const periodConditions = ["pm.employee_id = ?"];
+  const queryParams = [employeeId];
+  if (startDate) {
+    periodConditions.push(
+      "(pm.deadline_date >= ? OR pm.actual_completed_date >= ? OR pm.joined_at >= ? OR p.start_date >= ?)",
+    );
+    queryParams.push(startDate, startDate, startDate, startDate);
+  }
+  periodConditions.push("COALESCE(pm.joined_at, p.start_date, pm.deadline_date) <= ?");
+  queryParams.push(endDate);
+
   const [rows] = await connection.query(
     `SELECT pm.id,
             pm.project_id,
@@ -343,9 +385,9 @@ export const fetchEmployeeProjectMetrics = async (
        FROM project_members pm
        INNER JOIN projects p ON p.id = pm.project_id
        LEFT JOIN departments d ON d.id = p.department_id
-      WHERE pm.employee_id = ?
+      WHERE ${periodConditions.join(" AND ")}
       ORDER BY pm.deadline_date DESC, pm.id DESC`,
-    [employeeId],
+    queryParams,
   );
 
   const projects = rows.map((row) => {
@@ -424,23 +466,39 @@ export const fetchEmployeeProjectMetrics = async (
   };
 };
 
-export const calculateSystemSuggestedScore = ({ attendance, projectSummary }) => {
+export const evaluateSystemScoreSummary = ({ attendance, projectSummary }) => {
   const hasProjects = Number(projectSummary?.total_projects || 0) > 0;
   const hasAttendance = Boolean(attendance?.has_attendance_data);
 
-  // Chuyên cần hiệu chỉnh: trừ thêm 5% mỗi ngày nghỉ không phép
+  // Chuyên cần hiệu chỉnh: chỉ trừ ngày nghỉ không phép (không trừ phép năm / nghỉ ốm / đi muộn đã duyệt giải trình)
   const rawAttendanceRate = hasAttendance
     ? Number(attendance.on_time_rate ?? 100)
-    : 85;
-  const attendanceAdjusted = Math.max(
-    0,
-    Math.min(100, rawAttendanceRate - Number(attendance?.unpaid_absent_days || 0) * 5),
-  );
+    : null;
+  const attendanceAdjusted =
+    rawAttendanceRate !== null
+      ? Math.max(
+          0,
+          Math.min(100, rawAttendanceRate - Number(attendance?.unpaid_absent_days || 0) * 5),
+        )
+      : null;
+  const attendanceOnlyScore =
+    attendanceAdjusted !== null
+      ? Math.min(5, Math.max(1, round2(attendanceAdjusted / 20)))
+      : null;
 
   if (!hasProjects) {
-    // Không có dự án -> quy đổi dựa trên chuyên cần
-    const score = Math.min(5, Math.max(1, round2(attendanceAdjusted / 20)));
-    return score;
+    // 0 dự án trong kỳ: KHÔNG suy diễn thành 5.00/5.0, để system_suggested_score = null
+    return {
+      system_suggested_score: null,
+      attendance_only_score: attendanceOnlyScore,
+      has_project_data: false,
+      has_attendance_data: hasAttendance,
+      has_sufficient_data: false,
+      display_label:
+        attendanceOnlyScore !== null
+          ? `Chưa có dữ liệu dự án trong kỳ (Chỉ đối chiếu chuyên cần: ${attendanceOnlyScore.toFixed(2)} / 5.0)`
+          : "Chưa có dữ liệu dự án và chấm công trong kỳ",
+    };
   }
 
   const avgProgress = Math.max(
@@ -452,12 +510,26 @@ export const calculateSystemSuggestedScore = ({ attendance, projectSummary }) =>
     Math.min(100, Number(projectSummary.on_time_deadline_rate || 0)),
   );
 
-  // 40% tiến độ dự án + 40% đúng/sớm deadline + 20% chuyên cần đúng giờ
+  // Nếu có cả dự án và chấm công: 40% tiến độ + 40% đúng hạn + 20% chuyên cần
+  // Nếu chỉ có dự án, chưa có chấm công: 50% tiến độ + 50% đúng hạn
   const compositePercent =
-    avgProgress * 0.4 + deadlineRate * 0.4 + attendanceAdjusted * 0.2;
+    attendanceAdjusted !== null
+      ? avgProgress * 0.4 + deadlineRate * 0.4 + attendanceAdjusted * 0.2
+      : avgProgress * 0.5 + deadlineRate * 0.5;
+  const score = Math.min(5, Math.max(1, round2(compositePercent / 20)));
 
-  return Math.min(5, Math.max(1, round2(compositePercent / 20)));
+  return {
+    system_suggested_score: score,
+    attendance_only_score: attendanceOnlyScore,
+    has_project_data: true,
+    has_attendance_data: hasAttendance,
+    has_sufficient_data: true,
+    display_label: `${score.toFixed(2)} / 5.0`,
+  };
 };
+
+export const calculateSystemSuggestedScore = ({ attendance, projectSummary }) =>
+  evaluateSystemScoreSummary({ attendance, projectSummary }).system_suggested_score;
 
 export const buildEvaluationEvidenceBundle = async (
   connection = db,
@@ -471,10 +543,13 @@ export const buildEvaluationEvidenceBundle = async (
       contractStartDate,
       contractEndDate,
     ),
-    fetchEmployeeProjectMetrics(connection, employeeId),
+    fetchEmployeeProjectMetrics(connection, employeeId, {
+      contractStartDate,
+      contractEndDate,
+    }),
   ]);
 
-  const systemSuggestedScore = calculateSystemSuggestedScore({
+  const scoreSummary = evaluateSystemScoreSummary({
     attendance: attendanceSummary,
     projectSummary: projectData.summary,
   });
@@ -485,7 +560,14 @@ export const buildEvaluationEvidenceBundle = async (
     attendance_summary: attendanceSummary,
     project_summary: projectData.summary,
     projects: projectData.projects,
-    system_suggested_score: systemSuggestedScore,
-    system_suggested_grade: computeRatingGrade(systemSuggestedScore),
+    system_suggested_score: scoreSummary.system_suggested_score,
+    attendance_only_score: scoreSummary.attendance_only_score,
+    has_project_data: scoreSummary.has_project_data,
+    has_sufficient_data: scoreSummary.has_sufficient_data,
+    system_score_label: scoreSummary.display_label,
+    system_suggested_grade:
+      scoreSummary.system_suggested_score !== null
+        ? computeRatingGrade(scoreSummary.system_suggested_score)
+        : null,
   };
 };

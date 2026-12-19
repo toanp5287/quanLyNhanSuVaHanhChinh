@@ -236,8 +236,9 @@ const downloadDraftFile = async (caseId, fileId, fileName) => {
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   } catch (error) {
-    window.alert(
+    window.showToast?.(
       error.response?.data?.message || "Không thể tải tệp hợp đồng này.",
+      "error",
     );
   }
 };
@@ -297,7 +298,7 @@ const exportGeneratedContract = async (contractId, format, contractCode, button)
       error,
       "Không thể soạn và xuất file hợp đồng này.",
     );
-    window.alert(message);
+    window.showToast?.(message, "error");
   } finally {
     if (button) {
       button.disabled = false;

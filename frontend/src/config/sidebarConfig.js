@@ -17,6 +17,7 @@ export const ESS_FLAT_SIDEBAR_ITEMS = [
     label: "Hồ sơ cá nhân",
     icon: "badge",
     href: "#/ho-so-ca-nhan",
+    allowWithEmployeeId: true,
     anyPermissions: ["ESS.PROFILE_VIEW", "ESS.SELF_PROFILE"],
     match: ["#/ho-so-ca-nhan"],
   },
@@ -73,6 +74,15 @@ export const ESS_FLAT_SIDEBAR_ITEMS = [
     match: ["#/thanh-ly-hop-dong", "#/chi-tiet-thanh-ly"],
   },
   {
+    id: "ess-work-handover",
+    label: "Bàn giao công việc",
+    icon: "assignment_turned_in",
+    href: "#/ban-giao-cong-viec",
+    allowWithEmployeeId: true,
+    anyPermissions: ["ESS.SELF_PROFILE", "ESS.PROFILE_VIEW"],
+    match: ["#/ban-giao-cong-viec"],
+  },
+  {
     id: "ess-payslip",
     label: "Phiếu lương & Lịch sử",
     icon: "payments",
@@ -117,6 +127,7 @@ export const ESS_COMPACT_GROUP_ITEMS = [
     label: "Không gian cá nhân (ESS)",
     icon: "person",
     href: "#/ho-so-ca-nhan",
+    allowWithEmployeeId: true,
     anyPermissions: ["ESS.PROFILE_VIEW", "ESS.SELF_PROFILE"],
     match: ["#/ho-so-ca-nhan", "#/lich-su-cham-cong", "#/phieu-luong"],
   },
@@ -127,6 +138,15 @@ export const ESS_COMPACT_GROUP_ITEMS = [
  * Strictly gated by BOTH permissions AND minScope.
  */
 export const ADMIN_SIDEBAR_ITEMS = [
+  {
+    id: "trinh-ky-giam-doc",
+    label: "Trình ký & Đề xuất Giám đốc",
+    icon: "draw",
+    href: "#/trinh-ky-giam-doc",
+    allowedRoles: ["DIRECTOR", "SUPER_ADMIN"],
+    minScope: "ALL",
+    match: ["#/trinh-ky-giam-doc"],
+  },
   {
     id: "nhan-su",
     label: "Hồ sơ nhân sự",
@@ -153,6 +173,33 @@ export const ADMIN_SIDEBAR_ITEMS = [
     anyPermissions: ["LEAVE.APPROVE", "LEAVE.QUOTA_MANAGE", "LEAVE.VIEW_REQUEST"],
     minScope: "DEPARTMENT",
     match: ["#/duyet-don", "#/hr-don-tu", "#/giam-doc-don-tu"],
+  },
+  {
+    id: "phu-luc-thanh-ly",
+    label: "Phụ lục & Thanh lý HĐ",
+    icon: "post_add",
+    href: "#/phu-luc-hop-dong",
+    allowedRoles: ["MANAGER", "HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"],
+    minScope: "DEPARTMENT",
+    match: ["#/phu-luc-hop-dong", "#/cham-dut-hop-dong"],
+  },
+  {
+    id: "contract-audit",
+    label: "Rà soát hợp đồng (AI)",
+    icon: "gavel",
+    href: "#/contract-audit",
+    allowedRoles: ["HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"],
+    minScope: "ALL",
+    match: ["#/contract-audit"],
+  },
+  {
+    id: "ban-giao-cong-viec",
+    label: "Bàn giao công việc",
+    icon: "assignment_turned_in",
+    href: "#/ban-giao-cong-viec",
+    allowedRoles: ["MANAGER", "HR_ADMIN", "DIRECTOR", "SUPER_ADMIN"],
+    minScope: "DEPARTMENT",
+    match: ["#/ban-giao-cong-viec"],
   },
   {
     id: "thanh-ly",
@@ -354,19 +401,19 @@ export const renderDynamicSidebar = (user, currentHash = window.location.hash) =
 
   const isManagerOrAbove = hasMinScope("DEPARTMENT", effective);
 
+  const canSeeSidebarItem = (item) =>
+    (item.allowWithEmployeeId && Number(effective?.employee_id) > 0) ||
+    canAccess(item, effective);
+
   if (!isManagerOrAbove) {
     // SELF scope: flatten Module 11 ESS items directly onto sidebar, hide all M01-M10 admin modules
-    const flatItems = ESS_FLAT_SIDEBAR_ITEMS.filter((item) =>
-      canAccess(item, effective),
-    );
+    const flatItems = ESS_FLAT_SIDEBAR_ITEMS.filter(canSeeSidebarItem);
     nav.innerHTML = flatItems.map((item) => renderNavItem(item, currentHash)).join("");
     return;
   }
 
   // DEPARTMENT / ALL scope: Group 1 (Personal) + Divider + Group 2 (Management)
-  const personalItems = ESS_COMPACT_GROUP_ITEMS.filter((item) =>
-    canAccess(item, effective),
-  );
+  const personalItems = ESS_COMPACT_GROUP_ITEMS.filter(canSeeSidebarItem);
   const adminItems = ADMIN_SIDEBAR_ITEMS.filter(
     (item) =>
       canAccess(item, effective) &&
